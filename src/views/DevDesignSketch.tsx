@@ -11,7 +11,8 @@ import React, { useEffect, useRef } from 'react';
 
 type Ctx = CanvasRenderingContext2D;
 type Pt = [number, number];
-export type LayerSketchKind = 'connector' | 'discovery' | 'harness' | 'interaction' | 'spec' | 'workflow' | 'memory';
+export type LayerSketchKind = 'connector' | 'discovery' | 'harness' | 'interaction' | 'spec' | 'workflow' | 'memory'
+    | 'scatteredData' | 'missingData' | 'lostThread';
 
 const C = {
     card: '#ffffff',
@@ -290,7 +291,103 @@ function memory(ctx: Ctx) {
     line(ctx, 163, 85, 181, 85, { w: 2.6 * T, color: C.amber, seed: 851 });
 }
 
-const DRAW: Record<LayerSketchKind, (ctx: Ctx) => void> = { connector, discovery, harness, interaction, spec, workflow, memory };
+// ---------------------------------------------------------------- the challenges (messy on purpose)
+
+/** A hand-drawn question mark centred at (x, y), `s` tall. */
+function qmark(ctx: Ctx, x: number, y: number, s: number, color = C.red, seed = 0) {
+    stroke(ctx, [[x - s * 0.32, y - s * 0.28], [x - s * 0.22, y - s * 0.46], [x, y - s * 0.52], [x + s * 0.24, y - s * 0.44],
+        [x + s * 0.28, y - s * 0.24], [x + s * 0.08, y - s * 0.06], [x, y + s * 0.1]], { w: 3.2 * T, color, seed, wobble: 0.5 });
+    dot(ctx, x, y + s * 0.34, 3.4, color, { seed: seed + 1 });
+}
+
+function cylinder(ctx: Ctx, cx: number, top: number, rw: number, h: number, color: string, seed: number) {
+    const rh = rw * 0.3;
+    washRect(ctx, cx - rw, top, rw * 2, h, color, { alpha: 0.6, seed });
+    line(ctx, cx - rw, top, cx - rw, top + h, { w: 2.4 * T, seed: seed + 1 });
+    line(ctx, cx + rw, top, cx + rw, top + h, { w: 2.4 * T, seed: seed + 2 });
+    ellipse(ctx, cx, top, rw, rh, { w: 2.2 * T, seed: seed + 3 });
+    ellipse(ctx, cx, top + h, rw, rh, { w: 2.2 * T, seed: seed + 4, from: 0, sweep: Math.PI });
+}
+
+/** A dashed box: something that should be there and is not. */
+function dashedRect(ctx: Ctx, x: number, y: number, w: number, h: number, seed: number) {
+    const sides: [number, number, number, number][] = [[x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]];
+    sides.forEach(([x1, y1, x2, y2], k) => {
+        const n = Math.max(2, Math.round(Math.hypot(x2 - x1, y2 - y1) / 14));
+        for (let i = 0; i < n; i += 1) {
+            const a = i / n, b = (i + 0.55) / n;
+            line(ctx, lerp(x1, x2, a), lerp(y1, y2, a), lerp(x1, x2, b), lerp(y1, y2, b), { w: 2 * T, color: C.soft, seed: seed + k * 20 + i });
+        }
+    });
+}
+
+function lock(ctx: Ctx, x: number, y: number, seed: number) {
+    washRect(ctx, x - 9, y, 18, 14, C.ink2, { alpha: 0.85, seed });
+    ellipse(ctx, x, y, 6, 8, { w: 2.4 * T, seed: seed + 1, from: Math.PI, sweep: Math.PI });
+}
+
+/** Sources of every kind and size, wired to the agent in a tangle: data lives everywhere. */
+function scatteredData(ctx: Ctx) {
+    const agent: Pt = [128, 96];
+    // tangled wires first, so the sources sit on top
+    ([[[40, 46], 40], [[46, 146], -50], [[112, 26], 30], [[196, 70], -36], [[196, 150], 44], [[30, 100], -30]] as [Pt, number][])
+        .forEach(([[x, y], bend], i) => line(ctx, x, y, agent[0], agent[1], { w: 1.8 * T, color: C.soft, seed: 900 + i, bend }));
+    cylinder(ctx, 40, 32, 14, 22, C.blue, 910);
+    cylinder(ctx, 46, 138, 11, 14, C.teal, 920);
+    cylinder(ctx, 200, 58, 30, 96, C.amber, 930); // one far too large to load
+    // a file, a spreadsheet, a cloud
+    card(ctx, 98, 12, 26, 32, 940);
+    [20, 27, 34].forEach((y, i) => line(ctx, 104, y, 118, y, { w: 1.6 * T, color: C.soft, seed: 945 + i }));
+    card(ctx, 12, 86, 38, 30, 950);
+    [96, 106].forEach((y, i) => line(ctx, 12, y, 50, y, { w: 1.4 * T, color: C.soft, seed: 955 + i }));
+    line(ctx, 30, 86, 30, 116, { w: 1.4 * T, color: C.soft, seed: 958 });
+    ellipse(ctx, 132, 160, 18, 10, { w: 2.2 * T, seed: 960 });
+    ellipse(ctx, 148, 154, 12, 9, { w: 2.2 * T, seed: 961 });
+    line(ctx, 132, 159, 132, 140, { w: 1.6 * T, color: C.soft, seed: 962 });
+    dot(ctx, agent[0], agent[1], 11, C.card, { seed: 970 });
+    ellipse(ctx, agent[0], agent[1], 11, 11, { w: 2.6 * T, seed: 971 });
+    qmark(ctx, agent[0] + 2, agent[1] - 30, 26, C.red, 980);
+}
+
+/** Locked sources, a table that is not there, and a search that comes back empty: data is not ready. */
+function missingData(ctx: Ctx) {
+    card(ctx, 14, 22, 58, 40, 1000);
+    lock(ctx, 43, 38, 1005);
+    card(ctx, 14, 112, 58, 40, 1010);
+    lock(ctx, 43, 128, 1015);
+    dashedRect(ctx, 92, 22, 62, 46, 1020);
+    dashedRect(ctx, 92, 104, 62, 46, 1030);
+    qmark(ctx, 123, 133, 26, C.soft, 1040);
+    // a magnifier that found nothing
+    ellipse(ctx, 192, 70, 24, 24, { w: 3.4 * T, seed: 1050 });
+    line(ctx, 209, 87, 230, 110, { w: 5.4 * T, seed: 1051 });
+    qmark(ctx, 192, 74, 26, C.red, 1060);
+}
+
+/** A long chat drifting off the page beside a path that crosses itself and dead-ends: lost in a long exploration. */
+function lostThread(ctx: Ctx) {
+    for (let i = 0; i < 7; i += 1) {
+        const y = 8 + i * 24, x = i % 2 ? 26 : 12, w = i % 2 ? 46 : 52;
+        ctx.save(); ctx.globalAlpha = Math.max(0.15, 1 - i * 0.14);
+        card(ctx, x, y, w, 16, 1100 + i * 5);
+        line(ctx, x + 6, y + 8, x + w - 10, y + 8, { w: 1.6 * T, color: C.soft, seed: 1102 + i * 5 });
+        ctx.restore();
+    }
+    const path: Pt[] = [[96, 156], [110, 120], [150, 132], [138, 92], [104, 84], [120, 52], [170, 62], [182, 104], [150, 112], [160, 34], [206, 40]];
+    stroke(ctx, path, { w: 2.6 * T, color: C.ink2, seed: 1150, wobble: 1.4 });
+    // branches that went nowhere
+    ([[[150, 132], [196, 150]], [[104, 84], [86, 52]], [[182, 104], [222, 120]]] as [Pt, Pt][]).forEach(([from, to], i) => {
+        line(ctx, from[0], from[1], to[0], to[1], { w: 2 * T, color: C.soft, seed: 1160 + i * 3, bend: 6 });
+        line(ctx, to[0] - 5, to[1] - 5, to[0] + 5, to[1] + 5, { w: 2.2 * T, color: C.red, seed: 1161 + i * 3 });
+        line(ctx, to[0] + 5, to[1] - 5, to[0] - 5, to[1] + 5, { w: 2.2 * T, color: C.red, seed: 1162 + i * 3 });
+    });
+    dot(ctx, 96, 156, 6, C.blue, { seed: 1170 });
+    qmark(ctx, 216, 26, 24, C.red, 1180);
+}
+
+const DRAW: Record<LayerSketchKind, (ctx: Ctx) => void> = {
+    connector, discovery, harness, interaction, spec, workflow, memory, scatteredData, missingData, lostThread,
+};
 
 export const LayerSketch: React.FC<{ kind: LayerSketchKind; label: string }> = ({ kind, label }) => {
     const ref = useRef<HTMLCanvasElement>(null);
@@ -393,4 +490,30 @@ export const SketchBrace: React.FC<{ width: number; height: number; color?: stri
         return () => observer.disconnect();
     }, [width, height, color, flip, at]);
     return <canvas ref={ref} aria-hidden="true" style={{ width: '100%', height: '100%', display: 'block', overflow: 'visible' }} />;
+};
+
+/** A hand-drawn box filling its parent (which it sits behind), with a light wash. */
+export const SketchFrame: React.FC<{ color?: string; wash?: string; seed?: number }> = ({ color = C.ink2, wash, seed = 0 }) => {
+    const ref = useRef<HTMLCanvasElement>(null);
+    useEffect(() => {
+        const canvas = ref.current;
+        if (!canvas) return undefined;
+        const draw = () => {
+            const w = canvas.clientWidth, h = canvas.clientHeight;
+            if (!w || !h) return;
+            const dpr = Math.max(2, window.devicePixelRatio || 1);
+            canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+            const ctx = canvas.getContext('2d')!;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, w, h);
+            const inset = 6;
+            if (wash) washRect(ctx, inset, inset, w - 2 * inset, h - 2 * inset, wash, { alpha: 0.35, seed: seed + 3, amp: 1.6 });
+            rect(ctx, inset, inset, w - 2 * inset, h - 2 * inset, { w: 2.2, color, alpha: 0.8, seed: seed + 7, overshoot: 5, wobble: 0.9 });
+        };
+        draw();
+        const observer = new ResizeObserver(draw);
+        observer.observe(canvas);
+        return () => observer.disconnect();
+    }, [color, wash, seed]);
+    return <canvas ref={ref} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />;
 };

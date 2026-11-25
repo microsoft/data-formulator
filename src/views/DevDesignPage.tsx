@@ -49,8 +49,8 @@ const SKETCH_H = 60;
 const SKETCH_GAP = 6;
 /** Design-unit height of each callout title row. Row 0 meets the connector's protocol bar; each row must also
  *  meet the visible part of its slide (the discovery slide shows on the right only between y 330 and 480). */
-const ROW_Y0 = 289;
-const ROW_GAP = 170;
+const ROW_Y0 = 277;
+const ROW_GAP = 182;
 const TITLE_LINE = 32;
 
 export const MONO = '"SF Mono", ui-monospace, Menlo, Consolas, monospace';
@@ -319,9 +319,9 @@ const LAYERS: Layer[] = [
     {
         id: 'connector', depth: 3, side: 'left', row: 0, anchorX: 28, title: 'Data connector',
         points: [
-            <>A <Term>unified protocol</Term> for agents to work with databases, warehouses, lakes, semantic models, and files the same way:{' '}
-                <Code>ls</Code>, <Code>search</Code>, <Code>read</Code>, <Code>probe</Code>, <Code>load</Code>.</>,
-            <><Term>Lazy connections</Term> let Data Formulator work with large and heterogeneous data effectively.</>,
+            <>A <Term>unified protocol</Term> for agents to communicate with databases, warehouses, lakes, semantic models, and files the
+                same way.</>,
+            <>Large data is <Term>loaded virtually</Term> and pulled at compute time.</>,
         ],
         Content: ConnectorSlide, sketch: ['connector', 'Databases wired into one protocol'],
     },
@@ -330,17 +330,16 @@ const LAYERS: Layer[] = [
         points: [
             <><Term>Terminal</Term> and <Term>browser use</Term> let agents discover new data on demand, and <Term>skills</Term> keep
                 the toolbox extensible.</>,
-            <><Term>Data memo</Term> lets agents actively manage and reuse data during exploration, reducing cost and improving
-                reliability.</>,
+            <><Term>Data memo</Term> lets agents dynamically cache key discovered data for efficiency.</>,
         ],
         Content: DiscoverySlide, sketch: ['discovery', 'A browser and a terminal with a magnifier'],
     },
     {
-        id: 'harness', depth: 1, side: 'left', row: 2, anchorX: 24, title: 'Data agent harness',
+        id: 'harness', depth: 1, side: 'left', row: 2, anchorX: 24, title: 'Coding harness',
         points: [
-            <>An interactive <Term>coding harness</Term> where agents transform data, create charts, and build artifacts.</>,
-            <>The <Term>Flint language</Term> <RepoChip repo="microsoft/flint-chart" /> lets agents compose expressive, interactive charts reliably and token-efficiently.</>,
-            <><Term>Plug-in memory and workflow modules</Term> support cross-task replay.</>,
+            <>Create visualizations with the <Term>Flint language</Term> <Box component="span" sx={{ whiteSpace: 'nowrap' }}><RepoChip repo="microsoft/flint-chart" />;</Box> it's expressive, reliable and token-efficient.</>,
+            <><Term>Plug-in memory</Term> for agents to work with long tasks.</>,
+            <>Turn analysis traces into <Term>workflows</Term> for future reuse.</>,
         ],
         Content: HarnessSlide, sketch: ['harness', 'Notebook cells leading to a chart'],
     },
@@ -395,6 +394,9 @@ const Guides: React.FC<{ back: Layer; front: Layer }> = ({ back, front }) => <g>
 /** Where a layer's leader line starts on its slide, in design units. */
 const anchorPoint = (layer: Layer): [number, number] => [project(layer.anchorX, 0, layer.depth)[0], ROW_Y0 + layer.row * ROW_GAP];
 
+/** Callout text, a step above the shared body/heading sizes now that the bullets are short. */
+const CALLOUT_TYPE = { heading: 31, body: 20 } as const;
+
 const Callout: React.FC<{ layer: Layer; accent: string; highlighted: boolean; onHover: (id: string | null) => void }> = ({
     layer, accent, highlighted, onHover,
 }) => {
@@ -408,13 +410,13 @@ const Callout: React.FC<{ layer: Layer; accent: string; highlighted: boolean; on
         <Box sx={{ width: u(SKETCH_W), height: u(SKETCH_H), mb: u(SKETCH_GAP), ml: u(-6) }}>
             <LayerSketch kind={layer.sketch[0]} label={layer.sketch[1]} />
         </Box>
-        <Box sx={{ fontSize: u(TYPE.heading), lineHeight: u(TITLE_LINE), fontWeight: 600, letterSpacing: '-0.015em', whiteSpace: 'nowrap',
+        <Box sx={{ fontSize: u(CALLOUT_TYPE.heading), lineHeight: u(TITLE_LINE), fontWeight: 600, letterSpacing: '-0.015em', whiteSpace: 'nowrap',
             color: highlighted ? accent : INK, transition: 'color .25s ease' }}>
             <Box component="span" sx={{ mr: u(10), fontVariantNumeric: 'tabular-nums' }}>{layer.row + 1}</Box>
             {layer.title}
         </Box>
-        <Box component="ul" sx={{ m: 0, mt: u(12), p: 0, listStyle: 'none', fontSize: u(TYPE.body), lineHeight: 1.5, color: MUTED }}>
-            {layer.points.map((point, i) => <Box component="li" key={i} sx={{ display: 'flex', gap: u(8), mt: i > 0 ? u(12) : 0 }}>
+        <Box component="ul" sx={{ m: 0, mt: u(12), p: 0, listStyle: 'none', fontSize: u(CALLOUT_TYPE.body), lineHeight: 1.4, color: MUTED }}>
+            {layer.points.map((point, i) => <Box component="li" key={i} sx={{ display: 'flex', gap: u(8), mt: i > 0 ? u(8) : 0 }}>
                 <Box component="span" aria-hidden sx={{ color: ink(0.28), flexShrink: 0, width: '0.6em', textAlign: 'center' }}>–</Box>
                 <span>{point}</span>
             </Box>)}

@@ -61,7 +61,7 @@ _spec.loader.exec_module(build)
 
 # Session state a seed holds; the rest of a session (model settings, UI layout, messages) is not seeded.
 KEEP = ("__stateVersion", "activeWorkspace", "derivedTables", "charts", "conceptShelfItems", "textTurns",
-        "tableSemantics", "fileNodes", "focusedId", "canvasTabs", "canvasTabActive")
+        "tableSemantics", "fileNodes", "generatedReports", "focusedId", "canvasTabs", "canvasTabActive")
 EMPTY_CHANNELS = ("color", "opacity", "column", "row")
 # What the agent says before making each table: what the step is for, in its own words (never the table's
 # title again, which the card right below shows).
@@ -83,6 +83,13 @@ STEP_MESSAGES = {
     'microsoft_by_year': 'Counting Microsoft papers each year to see how its presence grew.',
     'top_microsoft_partners': 'Ranking the organizations Microsoft writes with most often.',
     'microsoft_partner_places': 'And mapping every co-authoring organization to show the reach of those ties.',
+    'microsoft_areas_2026': "Counting this year's Microsoft papers in each topic area, against the area's size.",
+    'microsoft_topics_2026': 'Then the topics inside those areas, to see what the papers are about.',
+}
+# A step's message where a story says it differently (story id, table id), e.g. a table that is not its answer's first.
+STORY_STEP_MESSAGES = {
+    ("microsoft-research", "microsoft_partner_places"):
+        "Mapping every organization Microsoft writes NeurIPS papers with, sized by papers together.",
 }
 # Seeds' thread times: a fixed day (Nov 2026), so seeds only change when their content does.
 EPOCH = 1794700000000
@@ -170,9 +177,11 @@ class Story:
         self.tables: list[dict] = []
         self.charts: list[dict] = []
         self.files: list[dict] = []
+        self.reports: list[dict] = []
         # The chapter being made: each chapter is one question of the session's thread, with its tables and files.
         self.chapter = 0
-        # Each chapter's lead file (what it opens on): its last one unless its maker says otherwise.
+        # Each chapter's lead (what it opens on): a file's name, or `chart:<id>` / `report:<id>`; its last file (else its
+        # last chart) unless its maker says otherwise.
         self.lead: str | None = None
         self.leads: dict[int, str] = {}
 
@@ -184,7 +193,10 @@ class Story:
     def lead_of(self, chapter: int) -> str:
         if chapter == self.chapter and self.lead:
             return self.lead
-        return self.leads.get(chapter) or [file for file in self.files if file["chapter"] == chapter][-1]["name"]
+        if chapter in self.leads:
+            return self.leads[chapter]
+        files = [file["name"] for file in self.files if file["chapter"] == chapter]
+        return files[-1] if files else f"chart:{[c for c in self.charts if c['chapter'] == chapter][-1]['id']}"
 
     def sql(self, query: str) -> pd.DataFrame:
         """Facts for the text, from the dataset's tables and the story's (``data/<table>.parquet``)."""
@@ -204,16 +216,35 @@ class Story:
                             "fields": fields, "frame": frame, "sources": sources, "chapter": self.chapter})
         return frame
 
-    def chart(self, table_id: str, chart_type: str, encodings: dict[str, dict], title: str, subtitle: str) -> None:
-        """A canvas chart of one of the story's tables (``encodings``: channel -> {field, dtype, …})."""
-        self.charts.append({"table": table_id, "type": chart_type, "encodings": encodings, "title": title,
-                            "subtitle": subtitle, "chapter": self.chapter})
+    def chart(self, table_id: str, chart_type: str, encodings: dict[str, dict], title: str, subtitle: str,
+              lead: bool = False) -> str:
+        """A canvas chart of one of the story's tables (``encodings``: channel -> {field, dtype, …}); returns its id,
+        for a report to draw it (``session://charts/<id>``). ``lead``: the chapter opens on it."""
+        chart_id = f"chart-{_stable(self.id, table_id, title)[:12]}"
+        self.charts.append({"id": chart_id, "table": table_id, "type": chart_type, "encodings": encodings,
+                            "title": title, "subtitle": subtitle, "chapter": self.chapter})
+        if lead:
+            self.lead = f"chart:{chart_id}"
+        return chart_id
 
-    def ranking(self, table_id: str, label: str, value: str, title: str, subtitle: str) -> None:
-        self.chart(table_id, "Bar Chart", {
+    def ranking(self, table_id: str, label: str, value: str, title: str, subtitle: str, lead: bool = False) -> str:
+        return self.chart(table_id, "Bar Chart", {
             "x": {"field": value, "dtype": "quantitative"},
             "y": {"field": label, "dtype": "nominal", "sortBy": "x", "sortOrder": "descending"},
-        }, title, subtitle)
+        }, title, subtitle, lead)
+
+    def report(self, title: str, content: str, style: str = "notes") -> str:
+        """A report (a data story) in Markdown, after the chapter's last table; the chapter opens on it. Every chart,
+        table and file it draws must be the story's own."""
+        report_id = f"report-{_stable(self.id, title)[:12]}"
+        charts = re.findall(r"session://charts/([\w-]+)", content)
+        expect(set(charts) <= {chart["id"] for chart in self.charts}, f"{title} draws charts the story does not make")
+        files = re.findall(r"\]\(files/([^)]+)\)", content)
+        expect(set(files) <= {file["name"] for file in self.files}, f"{title} draws files the story does not make")
+        self.reports.append({"id": report_id, "title": title, "style": style, "charts": charts, "chapter": self.chapter,
+                             "content": f"---\nstyle: {style}\n---\n\n{content.strip()}\n"})
+        self.lead = f"report:{report_id}"
+        return report_id
 
     def map(self, filename: str, title: str, spec: dict) -> None:
         """A map file, checked as ``write_map`` checks it against the story's tables."""
@@ -286,7 +317,7 @@ def seed_state(story: Story, index: int, chapters: list[dict], headline: str) ->
     with its tables and files; it opens on the first chapter's lead file."""
     clock = iter(range(EPOCH + index * 3_600_000, EPOCH + (index + 1) * 3_600_000, 1000))
     head = f"conversation-root:{uuid.uuid5(uuid.NAMESPACE_URL, SEED_NAMESPACE + story.id)}"
-    turns, tables, files, concepts = [], [], [], []
+    turns, tables, files, reports, concepts = [], [], [], [], []
     for number, chapter in enumerate(chapters):
         action = f"exploreDataFromNL_{EPOCH + index * 3_600_000 + number * 300_000}"
         prompt_turn = {"kind": "text", "id": f"textTurn_{action}_prompt", "displayId": f"textTurn_{action}_prompt",
@@ -305,13 +336,17 @@ def seed_state(story: Story, index: int, chapters: list[dict], headline: str) ->
         for step, table in enumerate(ordered, start=1):
             made = sorted((file for file in own_files if file["after"] == table["id"]),
                           key=lambda file: file["name"] == lead_name)
-            expect(table["id"] in STEP_MESSAGES, f"{table['id']} has no step message in STEP_MESSAGES")
-            label = STEP_MESSAGES[table["id"]]
+            label = STORY_STEP_MESSAGES.get((story.id, table["id"])) or STEP_MESSAGES.get(table["id"])
+            expect(bool(label), f"{table['id']} has no step message in STEP_MESSAGES")
             progress = [{"id": f"progress-{action}-{step}-1", "kind": "tool", "status": "completed", "tool": "create_data",
                          "label": f"Querying: {', '.join(table['sources'])}"}]
+            made_charts = [chart for chart in story.charts if chart["table"] == table["id"] and chart["chapter"] == number]
+            progress += [{"id": f"progress-{action}-{step}-{n}", "kind": "info", "status": "completed",
+                          "label": f"Chart created: {chart['title']}"}
+                         for n, chart in enumerate(made_charts, start=2)]
             progress += [{"id": f"progress-{action}-{step}-{n}", "kind": "info", "status": "completed",
                           "label": f"{'Map' if file['name'].endswith('.map.json') else 'App'} created: {file['title']}"}
-                         for n, file in enumerate(made, start=2)]
+                         for n, file in enumerate(made, start=2 + len(made_charts))]
             turn = {"kind": "text", "id": f"textTurn_{action}_step_{step}", "displayId": f"textTurn_{action}_step_{step}",
                     "textKind": "explain", "content": label, "parentNodeId": head, "actionId": action,
                     "createdAt": next(clock), "startedAt": started, "progressSteps": progress}
@@ -336,6 +371,12 @@ def seed_state(story: Story, index: int, chapters: list[dict], headline: str) ->
                               "displayName": file["title"], "contentHash": hashlib.sha256(file["content"]).hexdigest(),
                               "parentNodeId": head, "createdAt": next(clock)})
                 head = files[-1]["id"]
+        for report in (report for report in story.reports if report["chapter"] == number):
+            reports.append({"id": report["id"], "title": report["title"], "content": report["content"],
+                            "selectedChartIds": report["charts"], "createdAt": next(clock), "status": "completed",
+                            "prompt": chapter["prompt"], "parentNodeId": head, "triggerTableId": ordered[-1]["id"],
+                            "style": report["style"]})
+            head = report["id"]
         closing = {"kind": "text", "id": f"textTurn_{action}_closing_turn", "displayId": f"textTurn_{action}_closing",
                    "textKind": "explain", "content": chapter["answer"].strip(), "parentNodeId": head, "actionId": action,
                    "createdAt": next(clock), "startedAt": started, "answered": True}
@@ -346,7 +387,7 @@ def seed_state(story: Story, index: int, chapters: list[dict], headline: str) ->
     charts = []
     for spec in story.charts:
         chart = {
-            "id": f"chart-{_stable(story.id, spec['table'], spec['title'])[:12]}",
+            "id": spec["id"],
             "chartType": spec["type"],
             "encodingMap": {
                 **{channel: {"fieldID": _concept(concepts, story.id, enc["field"]),
@@ -360,11 +401,15 @@ def seed_state(story: Story, index: int, chapters: list[dict], headline: str) ->
         chart["titleKey"] = _fingerprint(chart)
         charts.append(chart)
 
-    lead = story.lead_of(0)
-    # Every map and app keeps a tab; the first chapter's lead is open.
-    tabs = [{"key": f"file:{node['path']}", "target": {"type": "file", "fileName": node["path"]},
-             "addedAt": EPOCH + n, "viewedAt": EPOCH + n + (len(files) if node["path"] == lead else 0)}
-            for n, node in enumerate(files)]
+    # Every map, app and report keeps a tab, and every chart a chapter opens on; the first chapter's lead is open.
+    lead = lead_target(story.lead_of(0))
+    leads = [lead_target(story.lead_of(number)) for number in range(len(chapters))]
+    targets = [{"type": "file", "fileName": node["path"]} for node in files]
+    targets += [target for target in leads if target["type"] == "chart"]
+    targets += [{"type": "report", "reportId": report["id"]} for report in reports]
+    tabs = [{"key": tab_key(target), "target": target,
+             "addedAt": EPOCH + n, "viewedAt": EPOCH + n + (len(targets) if target == lead else 0)}
+            for n, target in enumerate(targets)]
     return {
         "__stateVersion": SESSION_STATE_VERSION,
         "activeWorkspace": {"id": story.id, "displayName": headline},
@@ -374,10 +419,25 @@ def seed_state(story: Story, index: int, chapters: list[dict], headline: str) ->
         "textTurns": turns,
         "tableSemantics": [{"tableId": table["id"], "fields": _semantics(table["fields"])} for table in story.tables],
         "fileNodes": files,
-        "focusedId": {"type": "file", "fileName": lead},
+        "generatedReports": reports,
+        "focusedId": lead,
         "canvasTabs": tabs,
-        "canvasTabActive": f"file:{lead}",
+        "canvasTabActive": tab_key(lead),
     }
+
+
+def lead_target(lead: str) -> dict:
+    """What a chapter opens on (``Story.lead_of``), as the session's focus."""
+    kind, _, name = lead.partition(":")
+    if kind == "chart":
+        return {"type": "chart", "chartId": name}
+    if kind == "report":
+        return {"type": "report", "reportId": name}
+    return {"type": "file", "fileName": lead}
+
+
+def tab_key(target: dict) -> str:
+    return {"chart": "chart:{chartId}", "report": "report:{reportId}", "file": "file:{fileName}"}[target["type"]].format(**target)
 
 
 def write_seed(story: Story, state: dict) -> Path:
@@ -921,29 +981,7 @@ def microsoft_2026(s: Story) -> dict[str, str]:
                       "poster_position": {"semanticType": "ID", "displayName": "Poster"},
                       "microsoft_teams": {"semanticType": "Name", "displayName": "Microsoft teams"},
                       "url": {"semanticType": "ID", "displayName": "Link"}})
-    s.table("microsoft_by_year", "NeurIPS papers with Microsoft authors by year",
-            "NeurIPS papers per year since 1995 with at least one author at Microsoft (as an AI model read the "
-            "institutions), and their share of the year's papers with known affiliations (98% of papers from 2020, "
-            f"50–85% before; 2006 left out). Source: {SOURCE_ALL}.",
-            duck(f"""
-                with {MICROSOFT},
-                known as (
-                    select year, count(distinct paper_id) as known
-                    from read_parquet('data/authorships.parquet')
-                    where institution is not null group by year
-                ),
-                ms as (
-                    select year, count(distinct paper_id) as papers
-                    from read_parquet('data/authorships.parquet')
-                    where institution in (select institution from microsoft) group by year
-                )
-                select year, coalesce(ms.papers, 0) as papers,
-                       round(100.0 * coalesce(ms.papers, 0) / k.known, 1) as share
-                from known k left join ms using (year)
-                where year >= 1995 and year != 2006
-                order by year"""),
-            {**YEAR, "papers": {**PAPERS, "displayName": "Papers with Microsoft authors"},
-             "share": {**PERCENT, "displayName": "Share of papers"}})
+    microsoft_by_year(s)
     s.app("microsoft_2026.app.jsx", "Microsoft at NeurIPS 2026", ["microsoft_papers_2026", "microsoft_by_year"],
           SOURCE_2026)
     by_city = papers.city.value_counts()
@@ -958,31 +996,68 @@ def microsoft_2026(s: Story) -> dict[str, str]:
     }
 
 
-@story("m2")
-def microsoft_partners(s: Story) -> dict[str, str]:
-    only = ("and a.year >= 2020 and a.paper_id in (select paper_id from read_parquet('data/authorships.parquet') "
-            "where institution in (select institution from microsoft))\n"
-            "              and a.institution not in (select institution from microsoft)")
-    code = lambda where="", limit="": organizations_code("authorships", where, limit, only).replace(
+def microsoft_by_year(s: Story) -> pd.DataFrame:
+    return s.table("microsoft_by_year", "NeurIPS papers with Microsoft authors by year",
+                   "NeurIPS papers per year since 1995 with at least one author at Microsoft (as an AI model read the "
+                   "institutions), and their share of the year's papers with known affiliations (98% of papers from "
+                   f"2020, 50–85% before; 2006 left out). Source: {SOURCE_ALL}.",
+                   duck(f"""
+                       with {MICROSOFT},
+                       known as (
+                           select year, count(distinct paper_id) as known
+                           from read_parquet('data/authorships.parquet')
+                           where institution is not null group by year
+                       ),
+                       ms as (
+                           select year, count(distinct paper_id) as papers
+                           from read_parquet('data/authorships.parquet')
+                           where institution in (select institution from microsoft) group by year
+                       )
+                       select year, coalesce(ms.papers, 0) as papers,
+                              round(100.0 * coalesce(ms.papers, 0) / k.known, 1) as share
+                       from known k left join ms using (year)
+                       where year >= 1995 and year != 2006
+                       order by year"""),
+                   {**YEAR, "papers": {**PAPERS, "displayName": "Papers with Microsoft authors"},
+                    "share": {**PERCENT, "displayName": "Share of papers"}})
+
+
+_PARTNERS_ONLY = ("and a.year >= 2020 and a.paper_id in (select paper_id from read_parquet('data/authorships.parquet') "
+                  "where institution in (select institution from microsoft))\n"
+                  "              and a.institution not in (select institution from microsoft)")
+PARTNERS_DESCRIPTION = ("Organizations whose authors wrote NeurIPS papers with Microsoft authors, 2020–2026: papers "
+                        "together, the organization's kind and country, and where ROR places it. Organizations as an AI "
+                        f"model read the institution strings. Source: {SOURCE_ALL}; ROR.")
+PARTNERS_MAP = "microsoft_partners.map.json"
+
+
+def partners_code(where: str = "", limit: str = "") -> str:
+    return organizations_code("authorships", where, limit, _PARTNERS_ONLY).replace(
         "with groups as (", f"with {MICROSOFT},\n        groups as (")
-    description = ("Organizations whose authors wrote NeurIPS papers with Microsoft authors, 2020–2026: papers "
-                   "together, the organization's kind and country, and where ROR places it. Organizations as an AI "
-                   f"model read the institution strings. Source: {SOURCE_ALL}; ROR.")
-    top = s.table("top_microsoft_partners", "15 organizations that write the most NeurIPS papers with Microsoft",
-                  description, code(limit="\n        limit 15"), ORGANIZATION_FIELDS)
-    s.ranking("top_microsoft_partners", "organization", "papers", "Microsoft's most frequent NeurIPS co-authors",
-              f"NeurIPS papers written with Microsoft authors, 2020–2026; {SOURCE_ALL}")
+
+
+def microsoft_partner_map(s: Story) -> pd.DataFrame:
+    """Every organization Microsoft wrote 2 or more NeurIPS papers with since 2020 that ROR locates, on a bubble map."""
     placed = s.table("microsoft_partner_places", "Organizations that write NeurIPS papers with Microsoft, on a map",
-                     description + " Only organizations with 2 or more papers together that ROR locates.",
-                     code("where p.lat is not null and o.papers >= 2"),
-                     ORGANIZATION_FIELDS)
-    s.map("microsoft_partners.map.json", "Where Microsoft's NeurIPS co-authors work", {
+                     PARTNERS_DESCRIPTION + " Only organizations with 2 or more papers together that ROR locates.",
+                     partners_code("where p.lat is not null and o.papers >= 2"), ORGANIZATION_FIELDS)
+    s.map(PARTNERS_MAP, "Where Microsoft's NeurIPS co-authors work", {
         "subtitle": "Organizations by NeurIPS papers written with Microsoft authors, 2020–2026 (2 or more)",
         "source": f"{SOURCE_ALL}; ROR", "template": "bubbles", "data": {"table": "microsoft_partner_places"},
         "encoding": {"lat": "lat", "lon": "lng", "size": "papers", "color": "kind", "label": "organization",
                      "tooltip": ["organization", "country", "papers"]},
         "properties": {"geography": "world"}, "fields": ORGANIZATION_FIELDS, "view": MAP_VIEW,
     })
+    return placed
+
+
+@story("m2")
+def microsoft_partners(s: Story) -> dict[str, str]:
+    top = s.table("top_microsoft_partners", "15 organizations that write the most NeurIPS papers with Microsoft",
+                  PARTNERS_DESCRIPTION, partners_code(limit="\n        limit 15"), ORGANIZATION_FIELDS)
+    s.ranking("top_microsoft_partners", "organization", "papers", "Microsoft's most frequent NeurIPS co-authors",
+              f"NeurIPS papers written with Microsoft authors, 2020–2026; {SOURCE_ALL}")
+    placed = microsoft_partner_map(s)
     universities = placed[placed.kind == "University"]
     expect(len(placed) > 100, f"only {len(placed)} partners on the map")
     leaders = list(top[top.papers == top.papers.max()].organization)
@@ -994,6 +1069,185 @@ def microsoft_partners(s: Story) -> dict[str, str]:
 **Since 2020, Microsoft authors wrote the most NeurIPS papers with {names(list(top.organization[:3]))}.** The map shows the {fmt(len(placed), 0)} organizations they wrote 2 or more papers with, {fmt(len(universities), 0)} of them universities, sized by papers together; find yours.
 """,
     }
+
+
+# --- Microsoft's research at NeurIPS: a short analysis, as a visitor would ask it -----------------------------
+
+@story("d1")
+def microsoft_growth_chart(s: Story) -> dict[str, str]:
+    years = microsoft_by_year(s)
+    s.chart("microsoft_by_year", "Bar Chart", {
+        "x": {"field": "year", "dtype": "ordinal"},
+        "y": {"field": "papers", "dtype": "quantitative"},
+    }, "Microsoft's NeurIPS papers by year",
+        f"Papers with at least one Microsoft author, 1995–2026 (2006 left out); {SOURCE_ALL}", lead=True)
+    now, decade = years.iloc[-1], years[years.year == years.year.max() - 10].iloc[0]
+    peak = years.loc[years.share.idxmax()]
+    expect(now.papers > 3 * decade.papers, f"only {now.papers} papers in {int(now.year)}")
+    return {
+        "headline": f"Microsoft authors are on {fmt(now.papers, 0)} NeurIPS {int(now.year)} papers, "
+                    f"{fmt(now.papers / decade.papers, 0)} times as many as in {int(decade.year)}",
+        "stat": fmt(now.papers, 0), "message": f"papers with Microsoft authors in {int(now.year)}",
+        "dek": "",
+        "answer": f"""
+**Microsoft authors are on {fmt(now.papers, 0)} NeurIPS {int(now.year)} papers, up from {fmt(decade.papers, 0)} in {int(decade.year)}.** That is {fmt(now.share)}% of this year's papers; its share peaked at {fmt(peak.share)}% in {int(peak.year)}, before the conference grew tenfold. Microsoft includes its labs and companies such as GitHub and LinkedIn, as an AI model read the authors' institutions.
+""",
+    }
+
+
+@story("d2")
+def microsoft_partner_chart(s: Story) -> dict[str, str]:
+    placed = microsoft_partner_map(s)
+    universities = placed[placed.kind == "University"]
+    countries = placed.country.nunique()
+    expect(len(placed) > 100, f"only {len(placed)} partners on the map")
+    return {
+        "headline": f"Microsoft writes NeurIPS papers with {fmt(len(placed), 0)} organizations in {countries} countries",
+        "stat": fmt(len(placed), 0), "message": "co-author organizations, 2+ papers each",
+        "dek": "",
+        "answer": f"""
+**Since 2020, Microsoft authors wrote 2 or more NeurIPS papers with {fmt(len(placed), 0)} organizations in {countries} countries, {fmt(len(universities), 0)} of them universities.** The largest bubbles are {names(list(placed.organization[:3]))}; hover a bubble for its papers together, or zoom in to find yours.
+""",
+    }
+
+
+@story("d3")
+def microsoft_areas_story(s: Story) -> dict[str, str]:
+    areas = s.table("microsoft_areas_2026", "Microsoft's NeurIPS 2026 papers by topic area",
+                    "NeurIPS 2026 papers per topic area (as authors chose it) with at least one Microsoft author, all "
+                    "of the area's papers, and Microsoft's share of them. Microsoft as an AI model read the institutions, "
+                    f"its labs and companies included. Source: {SOURCE_2026}.",
+                    duck(f"""
+                        with {MICROSOFT},
+                        ms as (
+                            select distinct paper_id from read_parquet('data/authorships_2026.parquet')
+                            where institution in (select institution from microsoft)
+                        ),
+                        areas as (
+                            select topic_area as area, count(*) filter (where paper_id in (select paper_id from ms)) as papers,
+                                   count(*) as all_papers
+                            from read_parquet('data/papers_2026.parquet')
+                            where topic_area is not null
+                            group by topic_area
+                        )
+                        select area, papers, all_papers, round(100.0 * papers / all_papers, 1) as share
+                        from areas
+                        order by papers desc, area"""),
+                    {"area": {"semanticType": "Category", "displayName": "Topic area"},
+                     "papers": {**PAPERS, "displayName": "Papers with Microsoft authors"},
+                     "all_papers": {**PAPERS, "displayName": "All papers in the area"},
+                     "share": {**PERCENT, "displayName": "Microsoft's share"}})
+    topics = s.table("microsoft_topics_2026", "The 10 topics with the most Microsoft NeurIPS 2026 papers",
+                     "NeurIPS 2026 papers with at least one Microsoft author per topic (as authors chose it), with "
+                     f"its area; the 10 biggest. Source: {SOURCE_2026}.",
+                     duck(f"""
+                         with {MICROSOFT},
+                         ms as (
+                             select distinct paper_id from read_parquet('data/authorships_2026.parquet')
+                             where institution in (select institution from microsoft)
+                         )
+                         select topic_area as area,
+                                coalesce(nullif(split_part(topic, '->', 2), ''), topic_area || ' (general)') as topic,
+                                count(*) as papers
+                         from read_parquet('data/papers_2026.parquet')
+                         where topic_area is not null and paper_id in (select paper_id from ms)
+                         group by all
+                         order by papers desc, topic
+                         limit 10"""),
+                     {"area": {"semanticType": "Category", "displayName": "Topic area"},
+                      "topic": {"semanticType": "Category", "displayName": "Topic"},
+                      "papers": {**PAPERS, "displayName": "Papers with Microsoft authors"}})
+    by_area = s.ranking("microsoft_areas_2026", "area", "papers", "Microsoft's NeurIPS 2026 papers by topic area",
+                        f"Papers with at least one Microsoft author, by the area authors chose; {SOURCE_2026}")
+    by_share = s.chart("microsoft_areas_2026", "Bar Chart", {
+        "x": {"field": "share", "dtype": "quantitative"},
+        "y": {"field": "area", "dtype": "nominal", "sortBy": "x", "sortOrder": "descending"},
+    }, "Microsoft's share of each area's papers",
+        f"NeurIPS 2026 papers in the area with at least one Microsoft author, %; {SOURCE_2026}")
+    by_topic = s.chart("microsoft_topics_2026", "Bar Chart", {
+        "x": {"field": "papers", "dtype": "quantitative"},
+        "y": {"field": "topic", "dtype": "nominal", "sortBy": "x", "sortOrder": "descending"},
+        "color": {"field": "area", "dtype": "nominal"},
+    }, "The topics Microsoft publishes most on", f"Microsoft's NeurIPS 2026 papers by topic, the 10 biggest; {SOURCE_2026}")
+
+    total = int(s.sql(f"""
+        with {MICROSOFT}
+        select count(distinct paper_id) as papers from read_parquet('data/authorships_2026.parquet')
+        where institution in (select institution from microsoft)""").papers.iloc[0])
+    placed = rows(s, "microsoft_partner_places")
+    growth = rows(s, "microsoft_by_year")
+    with_area = int(areas.papers.sum())
+    present = areas[areas.papers > 0]
+    first, second = present.iloc[0], present.iloc[1]
+    top3 = present.iloc[:3]
+    sharpest = present.loc[present.share.idxmax()]
+    overall = round(100 * total / int(s.sql("select count(*) as n from read_parquet('data/papers_2026.parquet')").n.iloc[0]), 1)
+    absent = list(areas[areas.papers == 0].area)
+    topic = topics.iloc[0]
+    expect(sharpest.share > 2 * overall, f"no area stands out: {sharpest.area} {sharpest.share}% vs {overall}%")
+    title = "Microsoft's research areas at NeurIPS 2026"
+    report_id = s.report(title, f"""
+# {title}
+
+:::summary
+- Microsoft authors are on **{total}** NeurIPS 2026 papers; {with_area} of them name a topic area, spread over **{len(present)}** of the {len(areas)} areas.
+- **{first.area}** ({fmt(first.papers, 0)} papers) and **{second.area}** ({fmt(second.papers, 0)}) lead; {names(list(top3.area))} make up {fmt(100 * top3.papers.sum() / with_area, 0)}% of them.
+- Relative to its size, **{sharpest.area}** stands out: {fmt(sharpest.share)}% of its papers have a Microsoft author, against {fmt(overall)}% of all papers.
+:::
+
+:::metrics
+- **{total}** NeurIPS 2026 papers with a Microsoft author
+- **{len(present)}** topic areas they span
+- **{fmt(first.papers, 0)}** papers in {first.area}, the biggest area
+- **{fmt(sharpest.share)}%** of {sharpest.area} papers have a Microsoft author
+:::
+
+## Where Microsoft's papers are
+
+![Microsoft's NeurIPS 2026 papers by topic area](session://charts/{by_area})
+
+:::finding
+{first.area}, {second.area} and {top3.area.iloc[2]} hold {fmt(top3.papers.sum(), 0)} of the {with_area} papers with a topic area.{f" None are in {names(absent)}." if absent else ""}
+:::
+
+## Where it stands out
+
+![Microsoft's share of each area's papers](session://charts/{by_share})
+
+:::finding
+Microsoft is on {fmt(overall)}% of all NeurIPS 2026 papers, but on {fmt(sharpest.share)}% of those in {sharpest.area} ({fmt(sharpest.papers, 0)} of {fmt(sharpest.all_papers, 0)}): its share there is {fmt(sharpest.share / overall)} times its share overall.
+:::
+
+## The topics inside
+
+![The topics Microsoft publishes most on](session://charts/{by_topic})
+
+The biggest single topic is {in_sentence(topic.topic)} ({fmt(topic.papers, 0)} papers, in {topic.area}). See [every topic area](session://tables/microsoft_areas_2026) for the counts behind these charts.
+
+## Who it works with
+
+![Where Microsoft's NeurIPS co-authors work](files/{PARTNERS_MAP})
+
+The work is shared: since 2020, Microsoft authors wrote 2 or more papers with {fmt(len(placed), 0)} organizations, from {names(list(placed.organization[:3]))} to small labs worldwide. Its papers grew from {fmt(growth[growth.year == growth.year.max() - 10].papers.iloc[0], 0)} in {int(growth.year.max()) - 10} to {fmt(growth.papers.iloc[-1], 0)} this year.
+
+:::caveat
+Topic areas are the ones authors chose for their papers; {total - with_area} Microsoft papers name none and are left out of the area counts. Microsoft includes its labs and companies such as GitHub and LinkedIn, as an AI model read the authors' institutions.
+:::
+
+Source: {SOURCE_2026}; co-authors from {SOURCE_ALL}; ROR.
+""")
+    return {
+        "headline": f"{first.area} leads Microsoft's NeurIPS 2026 papers; {sharpest.area} is where it stands out",
+        "stat": fmt(len(present), 0), "message": "topic areas in Microsoft's 2026 papers",
+        "dek": "",
+        "answer": f"""
+**Microsoft's {total} NeurIPS 2026 papers span {len(present)} topic areas, led by {first.area} ({fmt(first.papers, 0)}) and {second.area} ({fmt(second.papers, 0)}).** [The data story](session://reports/{report_id}) counts the papers in each area, shows where Microsoft's share is highest ({sharpest.area}, {fmt(sharpest.share)}% of its papers), the topics inside, and who it works with.
+""",
+    }
+
+
+def microsoft_research_headline(s: Story) -> str:
+    return "Microsoft at NeurIPS: how it grew, who it writes with, what it works on"
 
 
 # Each session's own headline: what it covers, in a few words (its chapters' key figures are listed beside it).
@@ -1017,6 +1271,7 @@ def microsoft_headline(s: Story) -> str:
 
 TOPIC_HEADLINES: dict[str, Callable[[Story], str]] = {
     "this-year": this_year_headline, "since-1987": since_1987_headline, "microsoft-at-neurips": microsoft_headline,
+    "microsoft-research": microsoft_research_headline,
 }
 
 
