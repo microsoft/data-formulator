@@ -45,9 +45,10 @@ from data_formulator.datalake.workspace_metadata import (
 from data_formulator.datalake.parquet_utils import (
     safe_data_filename,
     sanitize_table_name,
+    arrow_app_type,
     get_arrow_column_info,
+    written_column_info,
     compute_arrow_table_hash,
-    get_column_info,
     compute_dataframe_hash,
     sanitize_dataframe_for_arrow,
     DEFAULT_COMPRESSION,
@@ -1498,7 +1499,7 @@ class Workspace:
             content_hash=compute_dataframe_hash(df),
             file_size=file_path.stat().st_size,
             row_count=len(df),
-            columns=get_column_info(df),
+            columns=written_column_info(arrow_table, df),
             last_synced=now,
         )
 
@@ -1558,6 +1559,19 @@ class Workspace:
     def local_parquet_file(self, table_name: str) -> Path:
         """A local filesystem path to *table_name*'s parquet file, for DuckDB to read."""
         return self.get_parquet_path(table_name)
+
+    def column_app_types(self, table_name: str) -> dict[str, str]:
+        """Each column's App Type label, read from the parquet file's schema: the data as stored, whatever wrote it
+        and whenever (labels saved in the metadata can be stale). Empty for non-parquet tables or an unreadable file."""
+        meta = self.get_table_metadata(table_name)
+        if meta is None or meta.file_type != "parquet":
+            return {}
+        try:
+            schema = pq.read_schema(self.local_parquet_file(table_name))
+        except Exception as exc:
+            logger.warning("Could not read the parquet schema of %s", table_name, exc_info=exc)
+            return {}
+        return {field.name: arrow_app_type(field.type) for field in schema}
 
     def run_parquet_sql(self, table_name: str, sql: str) -> pd.DataFrame:
         """

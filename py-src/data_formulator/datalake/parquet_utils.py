@@ -134,8 +134,8 @@ def _repair_invalid_unicode(value: Any) -> Any:
 def normalize_dtype_to_app_type(dtype_str: str) -> str:
     """Map a pandas/Arrow dtype string to a standardized App Type label.
 
-    The labels are consumed by the frontend ``mapApiTypeToAppType()`` and must
-    stay in sync with the ``Type`` enum in ``src/data/types.ts``.
+    For an Arrow type itself use ``arrow_app_type``, which goes by the type's kind. The labels are consumed by
+    the frontend ``mapApiTypeToAppType()`` and must stay in sync with the ``Type`` enum in ``src/data/types.ts``.
 
     Returns one of: 'datetime', 'date', 'time', 'duration',
                      'integer', 'number', 'boolean', 'string'.
@@ -149,6 +149,10 @@ def normalize_dtype_to_app_type(dtype_str: str) -> str:
         return 'time'
     if 'timedelta' in t or 'duration' in t:
         return 'duration'
+    # Arrow/DuckDB decimals, e.g. decimal128(38, 0) from DuckDB's SUM over integers (HUGEINT).
+    if 'decimal' in t:
+        scale = re.search(r'decimal\d*\(\s*\d+\s*,\s*(\d+)\s*\)', t)
+        return 'integer' if scale and int(scale.group(1)) == 0 else 'number'
     if 'int' in t:
         return 'integer'
     if 'float' in t or 'double' in t:
@@ -158,9 +162,41 @@ def normalize_dtype_to_app_type(dtype_str: str) -> str:
     return 'string'
 
 
+def arrow_app_type(arrow_type: pa.DataType) -> str:
+    """The App Type label of an Arrow column type, by its kind rather than its name, so every width of decimal,
+    integer or float, and dictionary-encoded columns, get the label of the values they hold."""
+    if pa.types.is_dictionary(arrow_type):
+        return arrow_app_type(arrow_type.value_type)
+    if pa.types.is_timestamp(arrow_type):
+        return 'datetime'
+    if pa.types.is_date(arrow_type):
+        return 'date'
+    if pa.types.is_time(arrow_type):
+        return 'time'
+    if pa.types.is_duration(arrow_type):
+        return 'duration'
+    if pa.types.is_boolean(arrow_type):
+        return 'boolean'
+    if pa.types.is_integer(arrow_type):
+        return 'integer'
+    # DuckDB's SUM over integers is a HUGEINT, stored as decimal128(38, 0).
+    if pa.types.is_decimal(arrow_type):
+        return 'integer' if arrow_type.scale == 0 else 'number'
+    if pa.types.is_floating(arrow_type):
+        return 'number'
+    return 'string'
+
+
 def get_arrow_column_info(table: pa.Table) -> list[ColumnInfo]:
     """Extract column information from a PyArrow Table."""
-    return [ColumnInfo(name=field.name, dtype=normalize_dtype_to_app_type(str(field.type))) for field in table.schema]
+    return [ColumnInfo(name=field.name, dtype=arrow_app_type(field.type)) for field in table.schema]
+
+
+def written_column_info(table: pa.Table, df: pd.DataFrame) -> list[ColumnInfo]:
+    """The column information of *df* as written to parquet via *table*: labelled from the Arrow types stored, not
+    pandas dtypes (an ``object`` column of Decimals is stored as a decimal), without a pandas index column."""
+    names = {str(name) for name in df.columns}
+    return [column for column in get_arrow_column_info(table) if column.name in names]
 
 
 def get_column_info(df: pd.DataFrame) -> list[ColumnInfo]:

@@ -1,10 +1,40 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Tests for normalize_dtype_to_app_type in parquet_utils."""
+"""Tests for the App Type labels of stored columns (parquet_utils, Workspace.column_app_types)."""
 
+from decimal import Decimal
+
+import pyarrow as pa
 import pytest
-from data_formulator.datalake.parquet_utils import normalize_dtype_to_app_type
+from data_formulator.datalake.parquet_utils import arrow_app_type, normalize_dtype_to_app_type
+from data_formulator.datalake.workspace import Workspace
+
+
+@pytest.mark.parametrize("arrow_type, expected", [
+    (pa.decimal128(38, 0), "integer"),   # DuckDB SUM over integers (HUGEINT)
+    (pa.decimal128(5, 1), "number"),
+    (pa.decimal256(76, 0), "integer"),
+    (pa.dictionary(pa.int8(), pa.string()), "string"),
+    (pa.dictionary(pa.int8(), pa.int64()), "integer"),
+    (pa.large_string(), "string"),
+    (pa.date32(), "date"),
+    (pa.timestamp("us", tz="UTC"), "datetime"),
+])
+def test_arrow_app_type_goes_by_kind(arrow_type, expected):
+    assert arrow_app_type(arrow_type) == expected
+
+
+def test_column_app_types_read_the_file_not_stale_labels(tmp_path):
+    workspace = Workspace("test-user", root_dir=tmp_path)
+    table = pa.table({"country": ["AUT", "BEL"],
+                      "students": pa.array([Decimal(3), Decimal(5)], type=pa.decimal128(38, 0))})
+    meta = workspace.write_parquet_from_arrow(table, "students_by_destination")
+    for column in meta.columns:
+        column.dtype = "string"  # as labelled before decimals were recognised
+    workspace.add_table_metadata(meta)
+
+    assert workspace.column_app_types("students_by_destination") == {"country": "string", "students": "integer"}
 
 
 class TestNormalizeDtypeToAppType:
@@ -66,6 +96,18 @@ class TestNormalizeDtypeToAppType:
         ("Float64", "number"),
     ])
     def test_float_types(self, dtype_str: str, expected: str):
+        assert normalize_dtype_to_app_type(dtype_str) == expected
+
+    # --- Decimal (Arrow / DuckDB): whole numbers when the scale is 0 ---
+
+    @pytest.mark.parametrize("dtype_str, expected", [
+        ("decimal128(38, 0)", "integer"),
+        ("decimal128(5, 1)", "number"),
+        ("decimal256(76, 0)", "integer"),
+        ("DECIMAL(18,3)", "number"),
+        ("decimal", "number"),
+    ])
+    def test_decimal_types(self, dtype_str: str, expected: str):
         assert normalize_dtype_to_app_type(dtype_str) == expected
 
     # --- Boolean ---
