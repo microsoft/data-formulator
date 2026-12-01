@@ -38,8 +38,9 @@ install_note: >-
   builds the example sessions on this computer (about 250 MB).
 # A screenshot of the app with an example session open, in the release's content folder.
 hero_image: hero.png
-# The UIS logotype (blue, as the brand guidelines ask), above the page title and beside the name in the app bar.
-logo: logo.png
+# The UIS logotype in monochromatic blue (one of the two versions the brand guidelines allow), vector, from the UIS
+# logo PDF (issue #529), above the page title and beside the name in the app bar.
+logo: logo.svg
 # The site's chart theme (a Flint ThemeSpec), from the UIS brand guidelines: new charts and maps use it, and the
 # stories' charts are built in it.
 chart_theme:
