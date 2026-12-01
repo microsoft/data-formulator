@@ -49,7 +49,7 @@ def test_profile_is_served_with_its_datasets_and_live_stories(tmp_path, monkeypa
 
 def test_every_image_the_profile_names_is_committed_and_nothing_else():
     profile = yaml.safe_load(build.PROFILE.read_text(encoding="utf-8"))
-    images = {name for name in spaces.referenced_files(profile) if name.endswith(".png")}
+    images = {name for name in spaces.referenced_files(profile) if name.endswith((".png", ".svg"))}
     committed = {path.relative_to(build.ASSETS).as_posix() for path in build.ASSETS.rglob("*") if path.is_file()}
     assert images == committed
 
