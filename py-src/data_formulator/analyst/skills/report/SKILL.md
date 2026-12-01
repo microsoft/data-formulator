@@ -20,7 +20,8 @@ actions:
 ## Scope and structure
 
 Match the report's scope, audience, format, and length to the user's request;
-do not force a fixed template. Use the focused thread for context and read other
+do not force a fixed template. Explicit references define the subject of the report.
+Use the focused thread for context and read other
 threads (session://threads) only when relevant. Cover the requested findings, not automatically
 every chart or step in the exploration.
 

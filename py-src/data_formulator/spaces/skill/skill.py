@@ -74,10 +74,17 @@ class SpaceSkill:
                    **({"files": [{"path": f"files/{name}", "content_hash": digest}
                                  for name, digest in result.copied_files]} if result.copied_files else {})}
 
+        def data_file(name: str) -> dict[str, str]:
+            try:
+                return {"data_file": ctx.workspace.get_relative_data_file_path(name)}
+            except FileNotFoundError:
+                return {}
+
         report = []
         for item in ids:
             dataset = datasets[item]
-            loaded = [{"table": table.name, "rows": table.rows, "description": table.description}
+            # The run's [SESSION INDEX] predates these tables, so their data files are given here.
+            loaded = [{"table": table.name, **data_file(table.name), "rows": table.rows, "description": table.description}
                       for table in result.loaded.get(item, [])]
             report.append({
                 "dataset": item, "title": dataset.title,
@@ -89,6 +96,9 @@ class SpaceSkill:
         guides = [path for paths in result.files.values() for path in paths if "guide" in path.lower()]
         note = (f"Read the data guide ({', '.join(guides)}) before choosing tables or indicators, then continue."
                 if guides else "Continue the analysis with these tables.")
+        if names:
+            note += (" In code, read a table from its data_file as written (pd.read_parquet('data/…'), or DuckDB's "
+                     "read_parquet('data/…')): a table name is not a Python variable or a DuckDB table.")
         return ("Loaded the datasets into the session.\n" if names else "Nothing new to load: these datasets are already in the session.\n") \
             + json.dumps(report, ensure_ascii=False) + "\n" + note
 

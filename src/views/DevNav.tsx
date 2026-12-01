@@ -6,7 +6,7 @@ import { Box } from '@mui/material';
 import { Link, useLocation } from 'react-router-dom';
 import { weight } from '../app/tokens';
 
-const PAGES: [string, string][] = [['/dev', 'components'], ['/dev/samples', 'sample apps'], ['/dev/maps', 'maps'], ['/dev/design', 'design'], ['/dev/about', 'about']];
+const PAGES: [string, string][] = [['/dev', 'components'], ['/dev/samples', 'sample apps'], ['/dev/maps', 'maps'], ['/dev/colors', 'colors'], ['/dev/design', 'design'], ['/dev/about', 'about']];
 
 export const DEV_NAV_HEIGHT = 36;
 

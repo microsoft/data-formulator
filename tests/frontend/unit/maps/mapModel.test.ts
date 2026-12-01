@@ -4,9 +4,10 @@ import * as d3 from 'd3';
 import { countryDetail, countryId, countyId, customGeoSet, layerGeoSet, loadGeoSet, regionId, stateId } from '../../../../src/maps/geography';
 import { pinJoins } from '../../../../src/maps/MapStylePanel';
 import { buildLayer, controlDomain, sizeRangeFor, initialParams, matchesFilter, requiredGeoSets } from '../../../../src/maps/model';
-import { colorScale, jenksBreaks, sizeScale } from '../../../../src/maps/scales';
+import { colorScale, jenksBreaks, sizeScale, skewedBreaks } from '../../../../src/maps/scales';
 import { mapGeoFiles, mapTables, parseMapSpec, type MapSpec } from '../../../../src/maps/spec';
 import { sampleMaps } from '../../../../src/maps/samples';
+import { compileTemplate } from '../../../../src/maps/templates';
 
 const spec = (body: Record<string, unknown>): MapSpec => {
     const parsed = parseMapSpec(JSON.stringify(body));
@@ -94,6 +95,41 @@ describe('region keys', () => {
 });
 
 describe('scales', () => {
+    it('draws values that name missing data as the map\'s own no-data places, one legend entry', () => {
+        const values = ['Yes', 'No', 'No data', 'Unknown', 'Yes'];
+        const scale = colorScale({ field: 'v', type: 'categorical' }, values, 'v', undefined, { noData: '#333333' });
+        expect(scale.color('No data')).toBe('#333333');
+        expect(scale.color('Unknown')).toBe('#333333');
+        expect(scale.gaps).toBe(true);
+        expect(scale.legend?.kind === 'categories' && scale.legend.items.map(item => item.value)).toEqual(['No', 'Yes']);
+        // Even a colour the map gives it: two greys and two "No data" entries would say two different things.
+        const own = colorScale({ field: 'v', type: 'categorical', colors: { 'No data': '#777777' } }, values, 'v', undefined, { noData: '#333333' });
+        expect(own.color('No data')).toBe('#333333');
+    });
+
+    it('reads a template\'s colour column as levels when its colorType is ordinal', () => {
+        const map = compileTemplate({ template: 'choropleth', data: { table: 't' }, encoding: { region: 'c', color: 'band' }, properties: { colorType: 'ordinal' } } as never);
+        expect(map.layers[0].color?.type).toBe('ordinal');
+        expect(colorScale({ field: 'band', type: 'ordinal' }, ['a', 'b'], 'band').categorical).toBe(true);
+    });
+
+    it('places ordered levels along a ramp the map names for them', () => {
+        const levels = ['Under $25k', '$25–50k', '$50–75k', '$75–100k'];
+        const scale = colorScale({ field: 'v', type: 'categorical', scheme: 'viridis' }, ['$50–75k', 'Under $25k', '$75–100k'], 'v', undefined, { order: levels });
+        const lightness = ['Under $25k', '$50–75k', '$75–100k'].map(level => d3.lab(scale.color(level)).l);
+        expect(lightness[0] < lightness[1] && lightness[1] < lightness[2]).toBe(true);
+        // Positions come from the full order, so a level keeps its colour when others are absent.
+        const fewer = colorScale({ field: 'v', type: 'categorical', scheme: 'viridis' }, ['$50–75k'], 'v', undefined, { order: levels });
+        expect(fewer.color('$50–75k')).toBe(scale.color('$50–75k'));
+    });
+
+    it('keeps pinned colours and role names when the map names a categorical scheme', () => {
+        const scale = colorScale({ field: 'v', type: 'categorical', scheme: 'set2', colors: { Lost: 'negative' } }, ['Gained', 'Lost', 'Other'], 'v', undefined,
+            { pins: { Gained: 'positive' }, roles: { positive: '#2f6b9a', negative: '#c2352b' } });
+        expect(scale.color('Gained')).toBe('#2f6b9a');
+        expect(scale.color('Lost')).toBe('#c2352b');
+    });
+
     it('classes numbers into quantiles with a legend', () => {
         const scale = colorScale({ field: 'v', classes: 4 }, [1, 2, 3, 4, 5, 6, 7, 8], 'v');
         expect(scale.legend?.kind).toBe('classes');
@@ -111,6 +147,28 @@ describe('scales', () => {
 
     it('finds natural breaks', () => {
         expect(jenksBreaks([1, 1, 2, 2, 10, 11, 12, 50, 51], 3)).toEqual([10, 50]);
+    });
+
+    it('classes a badly skewed diverging measure by quantiles up to its 95th percentile, unless the map chose its scale', () => {
+        const values = [...d3.range(40).map(index => (index - 20) / 20), 10];
+        const scale = colorScale({ field: 'm', type: 'diverging', midpoint: 0 }, values, 'm');
+        expect(scale.legend?.kind).toBe('classes');
+        // Values up to ±1 spread over the classes; the far value sits in the end class, darker than the bulk.
+        expect(scale.color(0.5)).not.toBe(scale.color(0.1));
+        expect(scale.color(10)).toBe(scale.color(1.5));
+        expect(scale.legend?.kind === 'classes' && scale.legend.items[scale.legend.items.length - 1].label).toBe('≥ 0.9');
+        // As many classes as the map asks for, fewer for few values; breaks rounded no closer than they must be.
+        const many = [...d3.range(200).map(index => (index - 100) / 100), 10];
+        expect(skewedBreaks(many, 0)).toHaveLength(6);
+        expect(skewedBreaks(many, 0, 9)).toHaveLength(8);
+        expect(skewedBreaks([...d3.range(19).map(index => (index - 9) / 9), 10], 0, 9)).toHaveLength(4);
+        expect(new Set(skewedBreaks([...d3.range(60).map(index => 0.03 + index / 6000), 10], 0)).size).toBe(6);
+        // A theme's class count (for one-way ramps) does not set the diverging classes; the map's own does.
+        expect(colorScale({ field: 'm', type: 'diverging', midpoint: 0 }, many, 'm', undefined, { classes: 5 }).legend)
+            .toMatchObject({ kind: 'classes', items: { length: 7 } });
+        // Not skewed, or the map chose: continuous.
+        expect(colorScale({ field: 'm', type: 'diverging', midpoint: 0 }, d3.range(40).map(index => index - 20), 'm').legend?.kind).toBe('gradient');
+        expect(colorScale({ field: 'm', type: 'diverging', midpoint: 0, method: 'continuous' }, values, 'm').legend?.kind).toBe('gradient');
     });
 
     it('centres diverging scales on the midpoint', () => {

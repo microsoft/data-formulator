@@ -1323,7 +1323,14 @@
     "notScheduled": "スケジュールなし",
     "instructions": "指示",
     "instructionsPlaceholder": "任意：使う入力や重視する点",
-    "runMissed": "{{time}} の実行を逃しました。クリックすると今すぐ実行します。"
+    "runMissed": "{{time}} の実行を逃しました。クリックすると今すぐ実行します。",
+    "sessions": "セッション",
+    "newSessionEachRun": "実行ごとに新しいセッション",
+    "continueSession": "前回の実行のセッションを続ける",
+    "newSessionHelp": "各実行はそれぞれ新しいセッションで始まります。",
+    "continueSessionHelp": "前回の実行が完了していれば、各実行はそのセッションに追加され、テーブル、ファイル、スレッドが積み重なります。",
+    "runsPerSession": "回 / セッション",
+    "continueSessionFact": "前回の実行のセッションを続ける（最大 {{count}} 回）"
   },
   "administration": {
     "title": "管理",

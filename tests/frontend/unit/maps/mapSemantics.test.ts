@@ -38,6 +38,15 @@ describe('field semantics', () => {
         expect(pivot).toMatchObject({ colorType: 'diverging', midpoint: 18 });
     });
 
+    it('keeps a scale one-way when the map names a one-way scheme, whatever the values\' sign', () => {
+        const altitude = [-69, 300, 5000, 9000, 11000, 37100];
+        const resolved = resolveField('altitude_m', altitude, { semanticType: 'Number', unit: 'm' });
+        expect(colorDefaults({ field: 'altitude_m', scheme: 'viridis' }, resolved).type).toBeUndefined();
+        const change = resolveField('change', [-5, 3, 8], { semanticType: 'PercentageChange' });
+        expect(colorDefaults({ field: 'change' }, change).type).toBe('diverging');
+        expect(colorDefaults({ field: 'change', scheme: 'rdBu' }, change).type).toBe('diverging');
+    });
+
     it('gives switch options that compare one scale, while another keeps its own', () => {
         const fields = { poorest: { semanticType: 'Percentage', thresholds: [20, 40, 60, 80] },
             richest: { semanticType: 'Percentage', thresholds: [20, 40, 60, 80] }, gap: { semanticType: 'Number' } };

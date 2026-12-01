@@ -43,6 +43,7 @@ def test_failures_are_classified_by_cause(error, category):
 def test_failing_action_observations_are_recognized():
     assert failure_log.observation_failure("[APP NOT CREATED] filename must be a visible file name")
     assert failure_log.observation_failure("[ERROR] Visualization execution failed: KeyError")
+    assert failure_log.observation_failure("[OBSERVATION – Step 1 FAILED]\n\nError: NameError - name 'x' is not defined")
     assert failure_log.observation_failure("Chart created.") is None
     assert failure_log.observation_failure(None) is None
     finished = "Command finished. Do not repeat it.\n"
@@ -124,3 +125,28 @@ def test_a_failed_python_call_in_a_run_is_logged(log_file, monkeypatch):
     assert (record["agent"], record["tool"], record["category"]) == ("analyst", "execute_python_script",
                                                                       "sandbox_write_denied")
     assert record["args"]["code"] == "open('x.csv', 'w')" and record["call_id"] == "call-1"
+
+
+def test_a_garbled_call_does_not_run_and_tells_the_model_why(log_file, monkeypatch):
+    ran = []
+    monkeypatch.setattr(AnalystAgent, "_run_explore_code", lambda *args: ran.append(args) or {"status": "ok"})
+    garbled = json.dumps({"purpose": "check", "code": 'import pandas as pd\n</parameter>\n<parameter name="x">1'})
+    call = SimpleNamespace(index=0, id="call-1", type="function", function=SimpleNamespace(
+        name="execute_python_script", arguments=garbled))
+    agent = AnalystAgent(client=_Client([
+        [_chunk(tool_calls=[call]), _chunk(finish_reason="tool_calls")],
+        [_chunk("Done."), _chunk(finish_reason="stop")],
+    ]), workspace=SimpleNamespace(user_home=None), skill_registry=build_registry(), identity_id=None,
+        execution_config=AnalystExecutionConfig(empty_response_backoff_seconds=0))
+    agent._loaded_skills = {"meta"}
+    agent._run_payload = {}
+    agent._delivered = False
+    messages = []
+    list(agent._tool_loop(messages, llm_calls_in_cycle=0, rlog=SimpleNamespace(log=lambda *a, **k: None),
+                          input_tables=[], outer_iteration=0))
+
+    assert not ran
+    observation = next(message["content"] for message in messages if message.get("role") == "tool")
+    assert observation.startswith("[ARGUMENTS NOT USABLE]") and "`code` contains tool-call markup" in observation
+    [record] = _records(log_file)
+    assert record["tool"] == "execute_python_script" and "markup" in record["error"]

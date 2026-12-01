@@ -83,7 +83,8 @@ as a still picture of how the map first opens (title, legend; no controls).
    gets a switch; useful category columns go in filter options. Extra `controls` (a `range` filter, `stats`) can sit
    beside a template.
 4. Read the result: `write_map` returns `warnings` (unmatched keys, missing
-   coordinates, constant controls). Fix real problems (clean names, set
+   coordinates, constant controls) and `color_scales` (each colour field's
+   spread, and places per class under breaks you set). Fix real problems (clean names, set
    `keyType`, filter out aggregates like "World") with `edit_file`.
 5. Follow-ups: decide whether the user wants the earlier map changed, the
    new view added to it (a layer, a measure switch, a time slider), or a
@@ -145,7 +146,7 @@ column. Properties (all
 optional): `geography` (`world`, `us-states`, `us-counties`, or a
 `files/…` GeoJSON with `featureKey`), `keyType`, `classes`, `method`,
 `scheme`, `reverse`, `thresholds`, `domain`, `colors`, `color`, `sizeRange`, `sizeDomain`, `markSize`, `opacity`, `density` (`hexbin` or `heatmap`), `radius`,
-`curve` (flows and routes), `direction` (flows, routes and tracks: `taper`, `arrow`, `animate`,
+`colorType`, `curve` (flows and routes), `direction` (flows, routes and tracks: `taper`, `arrow`, `animate`,
 `none`), `play` (false: no play button), `search`, `details`
 (default on), `stats` (default off), `highlight` (below). `fields`, `view`, `title`-level text
 (`subtitle`, `source`), and extra `controls` work as below. Marks are already
@@ -163,7 +164,7 @@ mark takes one colour: the theme's, unless `properties.color` (any CSS
 colour) sets it. Set it when the measure has a conventional colour — fossil
 fuels dark grey or brown, renewables green, emissions and heat warm red or
 orange, rain and water blue — or to keep a map consistent with related
-charts; leave it unset otherwise. `properties.scheme` picks the ramp for a
+charts. `properties.scheme` picks the ramp for a
 colour column, or for density (hexbins and heatmaps). A scheme you name is
 drawn exactly as designed on every style; left unset, the default ramp suits
 the style (on the dark default, a diverging ramp's middle recedes and its ends
@@ -171,14 +172,14 @@ glow, where a named diverging scheme's pale middle would be the brightest
 colour). In a layer spec, use
 `color: {"value": "#…"}` or `color: {"field", "scheme"}`.
 
-Values with a conventional colour are pinned, not left to the theme (Color in
-the visualization guidance). Categories: `properties.colors` on a template, or
-`colors` in a layer's `color`, keyed by the values as they appear in the data:
-`{"Republican": "#d62728", "Democratic": "#1f5fbf", "No race": "#d9d9d9"}`.
-Colours pinned on a field anywhere in the session (from its charts) apply on
-their own; keep them. Other category values keep the colour the session's
-charts and maps first gave them, so leave them to the map rather than
-recolouring a follow-up by hand.
+Category colours are set per value, as in Color in the visualization guidance: a
+role (`positive`, `negative`, `neutral`) for what a value means, hex for a
+thing's own colour. On a template use `properties.colors`, in a layer `colors`
+in its `color`, keyed by the values as they appear in the data:
+`{"Republican": "#d62728", "Democratic": "#1f5fbf", "No race": "neutral"}`.
+Without them, colours pinned on the field elsewhere in the session and the
+colours its values already have in the session's charts apply on their own.
+Ordered levels take `sortOrder` in `fields` (below), not `properties.domain`.
 A diverging measure with meaningful sides is set by its scheme and sign: `rdBu`
 is red for low values and blue for high, so map a Democratic-minus-Republican
 margin with `rdBu`, and state the sign in the subtitle. For the other way round
@@ -187,7 +188,8 @@ margin with `rdBu`, and state the sign in the subtitle. For the other way round
 `color`).
 
 Comparable scales: each map, and each option of a measure switch, fits its
-colours to its own data (quantiles) and bubbles to its largest value. When
+colours to its own data (quantiles; diverging measures continuous, or classed
+when a few places lie far out) and bubbles to its largest value. When
 views show the same measure in the same unit and the reader compares them (two
 groups, two years, a drill-down, an earlier map in the session), give them one
 scale with round breaks that cover all their values; otherwise let each fit.
@@ -297,17 +299,22 @@ measures, units and currency in legends and tooltips, and readable labels.
   "unemployment": {"semanticType": "Percentage"},
   "vote_margin": {"semanticType": "PercentageChange", "unit": "pts"},
   "temp_anomaly": {"semanticType": "Temperature", "unit": "°C", "divergingMidpoint": 0},
+  "completion_band": {"sortOrder": ["Under 50%", "50–75%", "75–90%", "90%+"]},
   "population": "Count"
 }
 ```
 
 Common types: `Count`, `Amount` (money totals), `Price` (money per unit or
 per person), `Percentage`, `PercentageChange`, `Profit`, `Quantity`,
-`Temperature`, `Score`, `Number`. `divergingMidpoint` declares the
+`Temperature`, `Score`, `Number`, and `Category`. `divergingMidpoint` declares the
 comparison (an average, a target). `thresholds` or `domain` gives the field
 its colour scale, for maps and switch options that compare (Comparable scales,
-above). Tables in the session usually carry these
-annotations already; `fields` overrides them. Prefer this over setting
+above). `sortOrder` lists a category's values in order, every one the data
+has, and the legend follows it. To show ordered levels (bands, tiers, Low to
+High) as a scale, read them as ordinal: `properties.colorType: "ordinal"` on a
+template, `"type": "ordinal"` in a layer's `color`. They then take places on the
+theme's ramp, as in charts; role names on their ends in `colors` say which end
+is good. Tables in the session usually carry these annotations already; `fields` overrides them. Prefer this over setting
 `scheme`, `type`, `midpoint`, `format`, or `title` by hand; set those only
 when the default is wrong.
 
@@ -356,8 +363,10 @@ Encodings:
   scheme (`rdBu`, `rdYlBu`, `rdYlGn`, `brBG`, `piYG`, `puOr`, `prGn`,
   `spectral`). Sequential schemes: `blues`, `greens`, `oranges`, `reds`,
   `purples`, `greys`, `viridis`, `magma`, `inferno`, `plasma`, `cividis`,
-  `ylOrRd`, `ylGnBu`, `buPu`, … Text fields are categorical (`tableau10`,
-  `set2`, `dark2`, `paired`, …); the legend toggles categories.
+  `ylOrRd`, `ylGnBu`, `buPu`, … Text fields are categorical: a categorical
+  scheme (`tableau10`, `set2`, `dark2`, `paired`, …) recolours their values in
+  its order (pins and roles still apply), and a sequential one places ordered
+  levels along its ramp. The legend toggles categories.
 - Bivariate: `{"type": "bivariate", "field", "field2", "scheme"}` colours
   3×3 tertile classes of two measures (`blueRed`, `purpleGold`, `greenPink`)
   with a grid legend.

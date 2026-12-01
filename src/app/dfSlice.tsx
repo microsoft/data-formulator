@@ -11,7 +11,7 @@ import { getChartTemplate, getChartChannels } from "../components/ChartTemplates
 import { vlAdaptChart, vlRecommendEncodings } from 'flint-chart';
 import { DF_STATE_VERSION, migrateState } from './stateMigrations';
 import { applyAuthoredSemantics, mergeInferredSemantics, normalizeFieldAnnotation } from './fieldSemantics';
-import { registerCategoryColors, sessionPins, type CategoryColorRegistry, type CategoryRegistration, type SessionCategoryColors } from './categoryColors';
+import { sameAssignment, savedAssignment, sessionPins, type CategoryAssignment, type SessionCategoryColors } from './categoryColors';
 import { getDataTable } from '../views/ChartUtils';
 import { getUrls, computeContentHash } from './utils';
 import { apiRequest, ApiRequestError } from './apiClient';
@@ -422,8 +422,8 @@ export interface DataFormulatorState {
     /** The title of the dataset the session was opened from (a space starter), shown in the folded workspace card. */
     workspaceTitle: string | null;
     tableSemantics: TableSemanticsInfo[];
-    /** The session's category colours: which palette slot each value of a kind of field has taken (categoryColors.ts). */
-    categoryColors: CategoryColorRegistry;
+    /** The session's category colours: each value's rank among the strong colours, per field, from the last solve (categoryColors.ts). */
+    categoryColors: CategoryAssignment;
     draftNodes: DraftNode[];
     charts: Chart[];
     
@@ -1424,7 +1424,7 @@ export const dataFormulatorSlice = createSlice({
                     ? saved.workspaceItemOrder.filter((key: unknown) => typeof key === 'string') : [],
                 workspaceTitle: typeof saved.workspaceTitle === 'string' && saved.workspaceTitle.trim() ? saved.workspaceTitle : null,
                 tableSemantics: saved.tableSemantics || [],
-                categoryColors: saved.categoryColors && typeof saved.categoryColors === 'object' ? saved.categoryColors : {},
+                categoryColors: savedAssignment(saved.categoryColors),
                 draftNodes: (saved.draftNodes || []).map((node: DraftNode) => {
                     // Mark any running/clarifying drafts as interrupted (SSE connection lost)
                     if (node.derive?.status === 'running' || node.derive?.status === 'clarifying') {
@@ -2004,9 +2004,8 @@ export const dataFormulatorSlice = createSlice({
             if (!chart) return;
             chart.themeId = action.payload.themeId;
         },
-        registerCategoryColors: (state, action: PayloadAction<CategoryRegistration>) => {
-            const next = registerCategoryColors(state.categoryColors ?? {}, action.payload);
-            if (next !== state.categoryColors) state.categoryColors = next;
+        setCategoryColors: (state, action: PayloadAction<CategoryAssignment>) => {
+            if (!sameAssignment(state.categoryColors ?? {}, action.payload)) state.categoryColors = action.payload;
         },
         updateChartEncoding: (state, action: PayloadAction<{chartId: string, channel: Channel, encoding: EncodingItem}>) => {
             let chartId = action.payload.chartId;
@@ -3319,10 +3318,10 @@ export const dfSelectors = {
         (state: DataFormulatorState): string | undefined =>
             state.chartThumbnails?.[chartId],
 
-    /** The session's category colours: the registry and every pinned colour in its tables' fields. */
+    /** The session's category colours: the last solve and every pinned colour in its tables' fields. */
     getSessionCategoryColors: createSelector(
         [(state: DataFormulatorState) => state.categoryColors, (state: DataFormulatorState) => state.tableSemantics],
-        (registry, tableSemantics): SessionCategoryColors => ({ registry: registry ?? {}, pins: sessionPins(tableSemantics ?? []) }),
+        (assignment, tableSemantics): SessionCategoryColors => ({ assignment: assignment ?? {}, pins: sessionPins(tableSemantics ?? []) }),
     ),
 
     replaceChart: (state: DataFormulatorState, chart: Chart) => {

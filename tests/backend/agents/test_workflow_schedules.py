@@ -798,3 +798,127 @@ def test_a_schedule_needs_no_inputs_its_instructions_can_name():
     assert run["setup"] == {"parameters": {}, "instructions": "Use Europe."}
     with pytest.raises(ValueError, match="Region"):
         new_run(workflow, "run", {"parameters": {}, "instructions": ""})
+
+
+# -- continuity (design-docs/79) ----------------------------------------------------------------------------------
+
+CARRIED = REPORT + "carry: [files/explorer.app.jsx]\n"
+
+
+def write_workflow(app, content, block=BLOCK):
+    from data_formulator.datalake.workspace import get_user_home
+    from data_formulator.workflows.instances import WorkflowStore, set_schedule
+    with app.test_request_context():
+        WorkflowStore(get_user_home("local:test")).save("report.yaml", set_schedule(content, block))
+
+
+def test_scheduled_runs_continue_one_session_until_it_is_full(execution_context, monkeypatch):
+    from data_formulator.workflows.agent import WorkflowAgent
+    from data_formulator.workflows.scheduler import execute_occurrence
+    from data_formulator.workspace_factory import get_workspace_manager
+    app, store, schedule, first = execution_context
+    write_workflow(app, REPORT, {**BLOCK, "continue_session": True, "max_runs_per_session": 2})
+    seen = []
+
+    # The first run starts the session; the second continues it; the session is then full.
+    def complete(agent):
+        seen.append({"continuity": agent.state.get("continuity"), "prompt": agent._build_system_prompt()})
+        agent.state.update(status="completed", message=f"Run {len(seen)}")
+        agent.checkpoint(agent.state)
+        yield {"type": "workflow_state", "run": {"status": "completed"}}
+
+    monkeypatch.setattr(WorkflowAgent, "run_workflow", complete)
+    execute_occurrence(app, store, first)
+    second, = store.claim_due(NOW + timedelta(days=1, hours=2))
+    execute_occurrence(app, store, second)
+    third, = store.claim_due(NOW + timedelta(days=2, hours=2))
+    execute_occurrence(app, store, third)
+
+    sessions = {run["id"]: run["session"] for run in store.history(schedule["id"])}
+    shared = "scheduled-" + first["id"]
+    assert sessions == {first["id"]: shared, second["id"]: shared, third["id"]: "scheduled-" + third["id"]}
+    assert seen[0]["continuity"] is None and seen[2]["continuity"] is None
+    assert seen[1]["continuity"] == {"continues_session": True, "earlier_runs": 1}
+    assert "continues a session" in seen[1]["prompt"] and "continues a session" not in seen[0]["prompt"]
+    with app.app_context():
+        manager = get_workspace_manager("local:test")
+        assert not manager.workspace_exists("scheduled-" + second["id"])
+        saved = manager.load_session_state(shared)
+    # One session, one summary per run; its name stays the first run's.
+    assert [turn["id"] for turn in saved["textTurns"]] == ["scheduled-summary-" + first["id"], "scheduled-summary-" + second["id"]]
+    assert saved["activeWorkspace"]["displayName"] == "Daily report (Sep 30, 09:00)"
+    client = app.test_client()
+    loaded = client.post("/api/sessions/load", json={"id": shared}).get_json()["data"]
+    assert [run["id"] for run in loaded["workflow_runs"]] == [first["id"], second["id"]]
+    assert loaded["workflow_run"]["id"] == second["id"]
+    # Deleting the session forgets both runs it held.
+    client.post("/api/sessions/delete", json={"id": shared})
+    assert [run["id"] for run in store.history(schedule["id"])] == [third["id"]]
+
+
+def test_a_run_after_one_that_needs_attention_starts_a_new_session(execution_context, monkeypatch):
+    from data_formulator.workflows.agent import WorkflowAgent
+    from data_formulator.workflows.scheduler import execute_occurrence
+    app, store, schedule, first = execution_context
+    write_workflow(app, REPORT, {**BLOCK, "continue_session": True})
+
+    def pause(agent):
+        agent.state.update(status="paused", message="Needs a decision")
+        agent.checkpoint(agent.state)
+        yield {"type": "workflow_state", "run": {"status": "paused"}}
+
+    monkeypatch.setattr(WorkflowAgent, "run_workflow", pause)
+    execute_occurrence(app, store, first)
+    second, = store.claim_due(NOW + timedelta(days=1, hours=2))
+    execute_occurrence(app, store, second)
+    assert {run["id"]: run["session"] for run in store.history(schedule["id"])} == {
+        first["id"]: "scheduled-" + first["id"], second["id"]: "scheduled-" + second["id"]}
+
+
+def test_a_new_session_starts_with_the_carried_files_of_the_latest_completed_run(execution_context, monkeypatch):
+    from data_formulator.workflows.agent import WorkflowAgent
+    from data_formulator.workflows.scheduler import execute_occurrence
+    from data_formulator.workspace_factory import get_workspace_manager
+    app, store, schedule, first = execution_context
+    write_workflow(app, CARRIED)
+    seen = []
+
+    def complete(agent):
+        files = agent.workspace.get_metadata().files
+        seen.append({"continuity": agent.state.get("continuity"), "prompt": agent._build_system_prompt(),
+                     "files": sorted(files)})
+        if "explorer.app.jsx" not in files:
+            agent.workspace.save_workspace_file(b"export default 1", "explorer.app.jsx", "text/jsx", agent_managed=True)
+        agent.state.update(status="completed")
+        agent.checkpoint(agent.state)
+        yield {"type": "workflow_state", "run": {"status": "completed"}}
+
+    monkeypatch.setattr(WorkflowAgent, "run_workflow", complete)
+    execute_occurrence(app, store, first)
+    second, = store.claim_due(NOW + timedelta(days=1, hours=2))
+    execute_occurrence(app, store, second)
+    assert seen[0]["files"] == [] and seen[0]["continuity"] is None
+    assert seen[1]["files"] == ["explorer.app.jsx"]
+    assert seen[1]["continuity"] == {"carried": {"files": ["files/explorer.app.jsx"], "from_session": "scheduled-" + first["id"],
+                                                 "from_run": first["id"]}}
+    assert "Carried from this workflow's latest completed run: files/explorer.app.jsx" in seen[1]["prompt"]
+    with app.app_context():
+        copy = get_workspace_manager("local:test").open_workspace("scheduled-" + second["id"], "local:test")
+        metadata, content = copy.read_workspace_file("explorer.app.jsx")
+    # The copy is the run's to edit in place.
+    assert content == b"export default 1" and (metadata.origin, metadata.edit_policy) == ("agent", "agent_editable")
+
+    # A run by hand in a new session starts with them too.
+    response = app.test_client().post("/api/workflows/run", json={"path": "report.yaml", "model": {}},
+                                      headers={"X-Workspace-Id": "manual"})
+    response.get_data()
+    assert seen[2]["files"] == ["explorer.app.jsx"]
+    assert seen[2]["continuity"]["carried"]["from_session"] == "scheduled-" + second["id"]
+
+
+def test_carry_names_workspace_files():
+    from data_formulator.workflows.instances import parse_definition
+    assert parse_definition(CARRIED)["carry"] == ["files/explorer.app.jsx"]
+    for path in ("files/_internal.md", "files/scratch/raw.json", "data/table.parquet"):
+        with pytest.raises(ValueError, match="carry"):
+            parse_definition(REPORT + f"carry: [{path}]\n")

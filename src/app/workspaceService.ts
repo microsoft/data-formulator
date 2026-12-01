@@ -251,8 +251,9 @@ export async function listWorkspaces(): Promise<WorkspaceSummary[]> {
         .sort((left, right) => (right.saved_at || '').localeCompare(left.saved_at || ''));
 }
 
-/** Load a workspace's saved state. Returns null if not found. A scheduled run's checkpoint comes back as `workflowRun`. */
-export async function loadWorkspace(id: string): Promise<{ state: Record<string, any>; displayName: string; readOnly: boolean; workflowRun?: any } | null> {
+/** Load a workspace's saved state. Returns null if not found. A scheduled-run session's checkpoints come back as
+ *  `workflowRuns`, oldest first (a session that continues earlier runs holds several; design-docs/79). */
+export async function loadWorkspace(id: string): Promise<{ state: Record<string, any>; displayName: string; readOnly: boolean; workflowRuns?: any[] } | null> {
     const generation = ++workspaceLoadGeneration;
     const ephemeral = await isEphemeralBackend();
     assertCurrentWorkspaceLoad(generation);
@@ -265,14 +266,17 @@ export async function loadWorkspace(id: string): Promise<{ state: Record<string,
         if (!data.state) return null;
         if (typeof data.revision === 'number') stateRevisions.set(id, data.revision);
         const state = migrateState(data.state);
-        if (data.workflow_run) {
+        const workflowRuns: any[] = Array.isArray(data.workflow_runs) ? data.workflow_runs : data.workflow_run ? [data.workflow_run] : [];
+        if (workflowRuns.length) {
             const workflowPanel = await import('../views/WorkflowPanel');
-            const run = data.workflow_run;
-            const turn = workflowPanel.workflowTextTurn(run, state.textTurns?.find((item: any) => item.workflow?.runId === run.id));
-            const summaryId = `scheduled-summary-${run.id}`;
-            state.textTurns = [...(state.textTurns || []).filter((item: any) => item.id !== summaryId && item.id !== turn.id), turn];
-            if (run.status !== 'completed' || !state.focusedId) {
-                state.focusedId = { type: 'text', textId: turn.id };
+            for (const run of workflowRuns) {
+                const turn = workflowPanel.workflowTextTurn(run, state.textTurns?.find((item: any) => item.workflow?.runId === run.id));
+                const summaryId = `scheduled-summary-${run.id}`;
+                state.textTurns = [...(state.textTurns || []).filter((item: any) => item.id !== summaryId && item.id !== turn.id), turn];
+            }
+            const latest = workflowRuns[workflowRuns.length - 1];
+            if (latest.status !== 'completed' || !state.focusedId) {
+                state.focusedId = { type: 'text', textId: `textTurn-workflow-${latest.id}` };
                 state.viewMode = 'editor';
             }
         }
@@ -285,7 +289,7 @@ export async function loadWorkspace(id: string): Promise<{ state: Record<string,
             await workspaceDB.save(id, displayName, createRecoveryState(state), createTableIndex(state));
         }
         return { state, displayName, readOnly: data.read_only === true || state.activeWorkspace?.readOnly === true,
-            ...(data.workflow_run ? { workflowRun: data.workflow_run } : {}) };
+            ...(workflowRuns.length ? { workflowRuns } : {}) };
     } catch (error) {
         if (error instanceof WorkspaceLoadSupersededError) throw error;
         assertCurrentWorkspaceLoad(generation);

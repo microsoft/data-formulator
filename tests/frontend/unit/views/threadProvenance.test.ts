@@ -8,7 +8,7 @@ import { ThemeProvider, createTheme } from '@mui/material';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { dataFormulatorReducer, dfActions, dfSelectors } from '../../../../src/app/dfSlice';
 import { DataThread } from '../../../../src/views/DataThread';
-import { ARTIFACT_LAYOUT_HEIGHT, THREAD_SEGMENT_BUDGET, leadPartBudget, weighThreadBlocks, wrapThreadBlocks } from '../../../../src/views/threadLayout';
+import { THREAD_PART_HEIGHT, wrapThreadBlocks } from '../../../../src/views/threadLayout';
 import { FreeDataViewFC } from '../../../../src/views/DataView';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
@@ -1350,20 +1350,16 @@ it('wraps a thread into sub-threads by what its blocks made, keeping breaks alre
   expect(wrapThreadBlocks([1, 1, 1], 5, [2])).toEqual([0, 2]);
 });
 
-it('fits the first thread\'s first part under the shelf, or leaves the shelf a column of its own', () => {
-  // Room for three artifacts under the shelf: the first part holds three, the rest wraps as usual.
-  expect(leadPartBudget(3.5 * ARTIFACT_LAYOUT_HEIGHT, 4 * ARTIFACT_LAYOUT_HEIGHT)).toBe(3);
-  expect(wrapThreadBlocks([1, 1, 1, 1, 1, 1], 5, [], 3)).toEqual([0, 3]);
-  // A thread that fits there stays whole; a long thread's first part is never held to more than the usual budget.
-  expect(wrapThreadBlocks([1, 1, 1], 5, [], 3)).toEqual([0]);
-  expect(leadPartBudget(20 * ARTIFACT_LAYOUT_HEIGHT, 21 * ARTIFACT_LAYOUT_HEIGHT)).toBe(THREAD_SEGMENT_BUDGET);
-  // Under a shelf leaving less than 60% of the column, nothing breaks early: threads sit side by side from the next
-  // column, even when two artifacts would fit there; nor when 60% holds only one.
-  expect(leadPartBudget(2.5 * ARTIFACT_LAYOUT_HEIGHT, 5 * ARTIFACT_LAYOUT_HEIGHT)).toBe(0);
-  expect(leadPartBudget(1.5 * ARTIFACT_LAYOUT_HEIGHT, 2 * ARTIFACT_LAYOUT_HEIGHT)).toBe(0);
-  expect(leadPartBudget(-50, 800)).toBe(0);
-  // A first part already made keeps its size; only the parts after it wrap.
-  expect(wrapThreadBlocks([2, 2, 1, 1, 1], 5, [2], 1)).toEqual([0, 2]);
+it('breaks a thread every four or five turns by height, whatever the column height', () => {
+  // Eight turns of about 350px: two parts of four, not a part per turn as a short column would make.
+  expect(wrapThreadBlocks(Array(8).fill(350), THREAD_PART_HEIGHT)).toEqual([0, 4]);
+  // Five such turns stay whole.
+  expect(wrapThreadBlocks(Array(5).fill(350), THREAD_PART_HEIGHT)).toEqual([0]);
+  // Never cut inside a back-and-forth: blocks 3-5 made nothing, so blocks 4-6 can't start a part and it runs on to 7.
+  const cuttable = [false, true, true, true, false, false, false, true];
+  expect(wrapThreadBlocks(Array(8).fill(350), THREAD_PART_HEIGHT, [], cuttable)).toEqual([0, 7]);
+  // A break kept from before that now falls mid-conversation is dropped.
+  expect(wrapThreadBlocks(Array(8).fill(350), THREAD_PART_HEIGHT, [5], cuttable)).toEqual([0, 7]);
 });
 
 it('breaks a long thread at its requests, keeping an answer to a question in its request\'s block', () => {
@@ -1391,15 +1387,36 @@ it('breaks a long thread at its requests, keeping an answer to a question in its
   // The answer continues its request's block rather than starting one.
   expect(entryOf('Since 2020')).toBe(entryOf('Request 4'));
   for (let index = 0; index < 8; index++) expect(screen.getAllByText(`Request ${index}`)).toHaveLength(1);
-  // The next part sits right below the first in its column, so the first part needs no link to it.
+  // The next part sits right below the first in its column, yet the first still names it: parts stay apart.
   expect(entryOf('Request 4')!.closest('[data-thread-column]')).toBe(entryOf('Request 5')!.closest('[data-thread-column]'));
-  expect(screen.queryByText('Continues in thread - 1.2')).toBeNull();
+  expect(entryOf('Continues in thread - 1.2')).toBe(entryOf('Request 4'));
   for (const button of screen.getAllByRole('button', { name: 'Collapse thread' })) fireEvent.click(button);
-  expect(screen.queryByText('Continues in thread - 1.2')).toBeNull();
+  expect(screen.getByText('Continues in thread - 1.2')).toBeTruthy();
 });
 
-it('names the part that continues a thread when it is not right below, open or collapsed', () => {
-  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+it('never starts a part right after an exchange that made nothing', () => {
+  // Requests 0-3 and 5-7 each make a table; request 4 only talks. Request 5 passes the budget, but follows a
+  // reply alone, so the part runs on and the next starts at request 6.
+  const store = configureStore({ reducer: dataFormulatorReducer });
+  let parent = CONVERSATION_ROOT_ID;
+  for (let index = 0; index < 8; index++) {
+    store.dispatch(userMessage(`ask-${index}`, `Request ${index}`, parent, index * 10));
+    store.dispatch(agentMessage(`reply-${index}`, `Response ${index}`, `ask-${index}`, index * 10 + 3));
+    parent = `reply-${index}`;
+    if (index === 4) continue;
+    store.dispatch(dfActions.addTableToStore(derivedTable(`result-${index}`, `Result ${index}`, `reply-${index}`)));
+    parent = `result-${index}`;
+  }
+  renderDataThread(store);
+  const entryOf = (text: string) => screen.getByText(text).closest('[data-thread-entry]');
+  expect(entryOf('Request 5')).toBe(entryOf('Request 0'));
+  expect(entryOf('Request 6')).not.toBe(entryOf('Request 5'));
+});
+
+it('names the part that continues a thread in the next column, open or collapsed', () => {
+  // A short column (320px) doesn't break the thread at every request: eight requests of about an artifact each
+  // break by height into parts of five and three, and the second packs into the next column.
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(320);
   onTestFinished(() => height.mockRestore());
   const store = configureStore({ reducer: dataFormulatorReducer });
   let parent = CONVERSATION_ROOT_ID;
@@ -1411,8 +1428,9 @@ it('names the part that continues a thread when it is not right below, open or c
   }
   renderDataThread(store, { denseColumns: true });
   const columnOf = (text: string) => screen.getByText(text).closest('[data-thread-column]')?.getAttribute('data-thread-column');
-  expect([columnOf('Request 0'), columnOf('Request 5')]).toEqual(['0', '1']);
-  // The first part ends by naming the part that continues it in the next column, above its collapse toggle.
+  expect([columnOf('Request 0'), columnOf('Request 4'), columnOf('Request 5')]).toEqual(['0', '0', '1']);
+  expect(screen.queryByText('Continues in thread - 1.3')).toBeNull();
+  // Part 1 ends by naming part 2 in the next column, above its collapse toggle.
   expect(columnOf('Continues in thread - 1.2')).toBe('0');
   const continuesBeforeToggle = () => {
     const continues = screen.getByText('Continues in thread - 1.2').closest('[data-thread-continues]')!;
@@ -1504,18 +1522,3 @@ it('selects only what the canvas shows on the shelf, not the table an open app c
   expect(container.querySelector('[data-table-id="quakes"] [aria-current="true"]')).toBeNull();
 });
 
-it('counts a long stretch of conversation between results as one artifact when a thread wraps', () => {
-  const chat = (count: number) => new Array<'chat'>(count).fill('chat');
-  // Six or more chat entries between results weigh one.
-  expect(weighThreadBlocks([[...chat(5)], [...chat(4), 1, 'chat'], [...chat(2)]])).toEqual([1, 1, 0]);
-  expect(weighThreadBlocks([[...chat(3), 2], [...chat(5)]])).toEqual([2, 0]);
-  // A thread like the weather session: four results, three long stretches before them → it splits.
-  const weather = weighThreadBlocks([[...chat(5)], [...chat(6), 1, 'chat'], [...chat(2)], [...chat(4), 1, ...chat(2)],
-    [...chat(2)], [...chat(3), 'skip', 2, 'chat'], [...chat(2)]]);
-  // Each stretch's unit lands on the first request inside it: the blocks after each result.
-  expect(weather).toEqual([1, 1, 1, 1, 1, 2, 0]);
-  expect(wrapThreadBlocks(weather, THREAD_SEGMENT_BUDGET)).toEqual([0, 5]);
-  expect(wrapThreadBlocks([0, 1, 0, 1, 0, 2, 0], THREAD_SEGMENT_BUDGET)).toEqual([0]);
-  // A thread of nothing but conversation is one stretch and never splits.
-  expect(wrapThreadBlocks(weighThreadBlocks(new Array(30).fill(chat(2))), THREAD_SEGMENT_BUDGET)).toEqual([0]);
-});

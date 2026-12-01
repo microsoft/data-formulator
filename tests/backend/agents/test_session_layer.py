@@ -123,6 +123,18 @@ def test_resumed_runs_hear_what_changed_since_their_last_look() -> None:
     assert SessionLayer(state).changes(seen_versions(trajectory)).endswith("Nothing in the session changed since your last look.")
 
 
+def test_changes_ignore_old_item_names_and_the_size_a_chart_draws_at() -> None:
+    from data_formulator.analyst.session_layer import SessionLayer
+    from data_formulator.analyst.session_layer.layer import seen_versions
+    before = SessionLayer(_layer_state())
+    old_names = before.index().replace("`session://charts/chart-1`", "`session/charts/chart-1.json`")
+    assert "session/charts/chart-1.json" in old_names
+    state = _layer_state()
+    state["charts"][0]["drawnSize"] = {"width": 640, "height": 360}
+    changes = SessionLayer(state).changes(seen_versions([{"role": "user", "content": "[SESSION INDEX]\n" + old_names}]))
+    assert changes.endswith("Nothing in the session changed since your last look.")
+
+
 def test_a_request_shows_the_session_as_files_with_the_question_last(tmp_path) -> None:
     from types import SimpleNamespace
     from data_formulator.analyst.session_files import render_session_context
@@ -203,6 +215,71 @@ def test_a_chart_tells_its_drawn_size_on_the_canvas_without_changing_what_is_edi
 def test_focus_resolves_to_a_view_and_a_thread(focus, path, thread) -> None:
     from data_formulator.analyst.session_layer import SessionLayer
     assert SessionLayer({**_layer_state(), "focusedId": focus}).focus() == (path, thread)
+
+
+def test_a_focused_message_takes_what_the_canvas_shows() -> None:
+    from data_formulator.analyst.session_layer import SessionLayer
+    state = {**_layer_state(), "focusedId": {"type": "text", "textId": "other"},
+             "canvasTarget": {"type": "chart", "chartId": "chart-1"}}
+    layer = SessionLayer(state)
+    assert layer.focus() == ("session://charts/chart-1", 2)
+    assert "Focus: `session://charts/chart-1` is on the canvas, the user is working in `session://threads/2`" in layer.index()
+    # Focus with a view of its own keeps it.
+    assert SessionLayer({**state, "focusedId": {"type": "report", "reportId": "r1"}}).focus()[0] == "session://reports/r1"
+
+
+@pytest.mark.parametrize("key, expected_node", [
+    ("thread-other", "correction"),
+    ("deleted-thread", "other"),
+])
+def test_conversation_focus_uses_the_current_thread_then_its_saved_nodes(key, expected_node) -> None:
+    from types import SimpleNamespace
+    from data_formulator.analyst.session_files import render_session_context
+    from data_formulator.analyst.session_layer import SessionLayer
+    state = _layer_state()
+    state["textTurns"].append({"id": "correction", "parentNodeId": "other", "createdAt": 7,
+                               "content": "Use the corrected orders count."})
+    state["focusedId"] = {"type": "conversation", "tableId": key, "nodeIds": ["other"], "anchorId": "other"}
+    layer = SessionLayer(state)
+    assert layer.focus_node() == expected_node
+    assert layer.focus() == (None, 2)
+    context = render_session_context(SimpleNamespace(workspace=None, payload={"session_layer": layer}))
+    assert "[THE THREAD YOU ARE CONTINUING] `session://threads/2`" in context
+    assert "Use the corrected orders count." in context
+
+
+def test_conversation_focus_ends_on_the_last_artifact_set_member() -> None:
+    from data_formulator.analyst.session_layer import SessionLayer
+    state = {
+        "textTurns": [{"id": "ask", "parentNodeId": "conversation-root:c", "createdAt": 1}],
+        "fileNodes": [{"id": "file-a", "path": "a.app.jsx", "createdAt": 2},
+                      {"id": "file-b", "path": "b.app.jsx", "createdAt": 3}],
+        "artifactSets": [{"id": "set", "parentNodeId": "ask", "memberIds": ["file-a", "file-b"], "createdAt": 4}],
+        "focusedId": {"type": "conversation", "tableId": "thread-ask", "nodeIds": ["ask"]},
+    }
+    layer = SessionLayer(state)
+    assert layer.focus_node() == "file-b"
+    assert layer.focus() == (None, 1)
+
+
+@pytest.mark.parametrize("count, message_size", [(40, 1800), (1100, 50)])
+def test_inline_thread_tail_keeps_the_latest_steps_past_read_limits(count, message_size) -> None:
+    from types import SimpleNamespace
+    from data_formulator.analyst.session_files import content_hash, render_session_context
+    from data_formulator.analyst.session_layer import SessionLayer
+    state = {"textTurns": [
+        {"id": f"t{i}", "content": f"Step {i}: " + "x" * message_size, "createdAt": i + 1,
+         "parentNodeId": f"t{i - 1}" if i else "conversation-root:c"} for i in range(count)
+    ], "focusedId": {"type": "text", "textId": f"t{count - 1}"}}
+    layer = SessionLayer(state)
+    full = layer.view("session://threads/1")["content"]
+    context = render_session_context(SimpleNamespace(workspace=None, payload={"session_layer": layer}))
+    tail = context.split("[THE THREAD YOU ARE CONTINUING]")[1]
+    assert content_hash(full) in tail
+    assert f"Step {count - 1}: " + "x" * message_size in tail
+    assert "Step 0: " not in tail
+    assert "earlier steps: read_file session://threads/1" in tail
+    assert len(tail) < 7000
 
 
 def test_edits_and_run_charts_are_seen_by_later_reads_and_deletions_leave(tmp_path) -> None:

@@ -1323,7 +1323,14 @@
     "notScheduled": "शेड्यूल नहीं है",
     "instructions": "निर्देश",
     "instructionsPlaceholder": "वैकल्पिक: कौन-से इनपुट, किस पर ध्यान दें",
-    "runMissed": "{{time}} छूट गया। अभी चलाने के लिए क्लिक करें।"
+    "runMissed": "{{time}} छूट गया। अभी चलाने के लिए क्लिक करें।",
+    "sessions": "सत्र",
+    "newSessionEachRun": "हर रन के लिए नया सत्र",
+    "continueSession": "पिछले रन का सत्र जारी रखें",
+    "newSessionHelp": "हर रन अपने नए सत्र में शुरू होता है।",
+    "continueSessionHelp": "पिछला रन पूरा होने पर हर रन उसी सत्र में जुड़ता है, जिससे उसकी तालिकाएँ, फ़ाइलें और थ्रेड बढ़ते जाते हैं।",
+    "runsPerSession": "रन प्रति सत्र",
+    "continueSessionFact": "पिछले रन का सत्र जारी रखें, अधिकतम {{count}} रन तक"
   },
   "administration": {
     "title": "प्रशासन",

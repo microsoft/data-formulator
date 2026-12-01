@@ -319,6 +319,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     // Items the agent asked to view, being drawn; the run resumes with their pictures.
     const [pendingView, setPendingView] = useState<{
         request: ViewRequest;
+        label: string;
         trajectory: any[];
         completedStepCount: number;
         actionId: string;
@@ -326,6 +327,9 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         lastCreatedTableId: string | null;
         sourceTableIds: string[];
     } | null>(null);
+    // Looking at what it made pauses the run's stream while the browser draws it, but the run is still working:
+    // the chat box stays held (and Stop at hand) until it goes on.
+    const agentWorking = isChatFormulating || !!pendingView;
     // An MCP tool call waiting for the user's approval; deciding resumes the run.
     const [pendingMcp, setPendingMcp] = useState<{
         proposal: McpProposal;
@@ -758,7 +762,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
 
     // Files dropped on the chat box attach like the "+" button and paste; refused while a reply runs, as the button is.
     const { active: fileDragActive, handlers: fileDropHandlers } = useFileDrop({
-        enabled: !workspaceReadOnly && !isChatFormulating,
+        enabled: !workspaceReadOnly && !agentWorking,
         onFiles: handleAttachFiles,
     });
 
@@ -1657,7 +1661,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 const steps = (currentStore.getState() as DataFormulatorState).textTurns.find(turn => turn.id === turnId)?.progressSteps || [];
                 dispatch(dfActions.updateTextTurn({ id: turnId, progressSteps: [...steps,
                     { id: `progress-${request.id}`, kind: 'tool', tool: VIEW_TOOL, toolCallId: request.id, label, status: 'running' }] }));
-                setPendingView({ request, trajectory: result.trajectory, completedStepCount: result.completed_step_count || 0,
+                setPendingView({ request, label, trajectory: result.trajectory, completedStepCount: result.completed_step_count || 0,
                     actionId, parentNodeId: turnId, lastCreatedTableId, sourceTableIds: selectedTableIds });
                 return;
             }
@@ -2715,7 +2719,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     // A sign-in card answered: continue the run it paused, with the user's answer as the message (design-docs/72).
     useEffect(() => onTurnResumeRequest((turnId, message) => {
         const turn = (currentStore.getState() as DataFormulatorState).textTurns.find(item => item.id === turnId);
-        if (!turn || turn.answered || isChatFormulating) return false;
+        if (!turn || turn.answered || agentWorking) return false;
         dispatch(dfActions.updateTextTurn({ id: turn.id, answered: true }));
         exploreFromChat(message, {
             parentNodeId: turn.id,
@@ -2728,7 +2732,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         });
         focusCanvasAfterReply();
         return true;
-    }), [currentStore, dispatch, exploreFromChat, focusCanvasAfterReply, isChatFormulating]);
+    }), [currentStore, dispatch, exploreFromChat, focusCanvasAfterReply, agentWorking]);
 
     useEffect(() => {
         setViewingToolActivity(null);
@@ -2762,7 +2766,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             seededPromptRef.current = null;
             return;
         }
-        if (!analystChatPending || isChatFormulating || attachmentUploads > 0) return;
+        if (!analystChatPending || agentWorking || attachmentUploads > 0) return;
         const { text, images, attachments } = analystChatPending;
         if (seededPromptRef.current === analystChatPending) return;
         seededPromptRef.current = analystChatPending;
@@ -2781,17 +2785,29 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             else submitChat(text, analystChatPending.displayText, sentFiles);
             autoPromptRef.current = undefined;
         }
-    }, [analystChatPending, isChatFormulating, attachmentUploads, submitChat, exploreFromChat, dispatch]);
+    }, [analystChatPending, agentWorking, attachmentUploads, submitChat, exploreFromChat, dispatch]);
+
+    /** Ends a look: its tool call and progress step take the outcome; the caller decides whether the run goes on. */
+    const settleView = useCallback((pending: NonNullable<typeof pendingView>, status: 'completed' | 'failed' | 'interrupted', results?: ViewResult[]) => {
+        setPendingView(null);
+        dispatch(dfActions.upsertTurnExecution({ turnId: pending.parentNodeId,
+            toolCall: viewCallRecord(pending.request, status, results) }));
+        const turn = (currentStore.getState() as DataFormulatorState).textTurns.find(item => item.id === pending.parentNodeId);
+        if (turn?.progressSteps) dispatch(dfActions.updateTextTurn({ id: turn.id, progressSteps: turn.progressSteps
+            .map(step => step.toolCallId === pending.request.id ? { ...step, status } : step) }));
+    }, [currentStore, dispatch]);
 
     const stopAgentNow = useCallback(() => {
         if (agentAbortRef.current) {
             agentAbortRef.current.abort();
             agentAbortRef.current = null;
         }
+        // Stopped while looking: the drawing is dropped and the run does not go on.
+        if (pendingView) settleView(pendingView, 'interrupted');
         // Always clear busy state — the async finally blocks also clear this,
         // but a direct cancel should guarantee the UI unblocks immediately.
         setIsChatFormulating(false);
-    }, []);
+    }, [pendingView, settleView]);
     // Background tasks this request started outlive it; stopping it asks whether to stop them too.
     const backgroundTasks = useBackgroundTasks();
     const runTasks = backgroundTasks.filter(task => task.status === 'running' && task.conversation_id === agentActionIdRef.current);
@@ -2829,7 +2845,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     // of the run that started the latest. Held while a run works, a message is queued, or the user writes one (their
     // message then delivers the news, with the request's task note).
     const composing = chatPrompt.trim().length > 0 || attachedImages.length > 0 || attachedFiles.length > 0;
-    useTaskWakeUps(isChatFormulating || !!analystChatPending || workspaceReadOnly || composing, due => {
+    useTaskWakeUps(agentWorking || !!analystChatPending || workspaceReadOnly || composing, due => {
         const latest = [...due].sort((left, right) => (left.ended ?? left.started) - (right.ended ?? right.started)).at(-1)!;
         dispatch(dfActions.queueAnalystTask({ ...taskWakeRequest(due, t), images: [], attachments: [], auto: 'task-wake',
             taskIds: due.map(task => task.id), parentNodeId: runThreadEnd(latest.conversation_id) }));
@@ -3076,7 +3092,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             border: `1px solid ${lineColor(theme, 0.12)}`,
             outline: 'none',
             position: 'relative',
-            overflow: isChatFormulating ? 'hidden' : 'visible',
+            overflow: agentWorking ? 'hidden' : 'visible',
             flexShrink: 0,
             transition: transition.fast,
             borderColor: chatInputFocused ? theme.palette.primary.main : lineColor(theme, 0.12),
@@ -3117,7 +3133,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 (focusedTextTurn.textKind === 'clarify' && !focusedTextTurn.answered && focusedTextTurn.options && focusedTextTurn.options.length > 0) ? (
                     // Desaturated rather than dimmed — opacity would blend it
                     // toward the background and just read as dark.
-                    <Box sx={isChatFormulating ? { pointerEvents: 'none', filter: 'grayscale(1)' } : undefined}>
+                    <Box sx={agentWorking ? { pointerEvents: 'none', filter: 'grayscale(1)' } : undefined}>
                         <ClarificationPanel
                             questions={focusedTextTurn.options}
                             dataOperation={focusedTextTurn.dataOperation}
@@ -3148,7 +3164,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 <FailedDraftPanel
                     prompt={focusedDraftPrompt}
                     error={focusedDraftError}
-                    retryDisabled={isChatFormulating || !focusedDraftPrompt}
+                    retryDisabled={agentWorking || !focusedDraftPrompt}
                     onClose={closeFocusedDraft}
                     onRetry={() => exploreFromChat(focusedDraftPrompt, {
                         parentNodeId: dropLeftoverSteps(focusedDraft),
@@ -3166,7 +3182,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             {/* Chips only for context the user added: @-mentioned tables and attached images or files, as in
                 chat and coding agents, and an earlier result the request is about. The table in view is implied
                 (the canvas tab names it) and is still sent. */}
-            {(shownReference || mentionedChipIds.length > 0 || attachedImages.length > 0 || attachedFiles.length > 0) && !isChatFormulating && (
+            {(shownReference || mentionedChipIds.length > 0 || attachedImages.length > 0 || attachedFiles.length > 0) && !agentWorking && (
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '3px', px: 0.5, pb: '2px' }}>
                     {/* The earlier result being asked about; sent as part of the message. */}
                     {shownReference && <Chip
@@ -3278,12 +3294,12 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     "& .MuiInput-underline:hover:not(.Mui-disabled):before": { borderBottom: 'none !important' },
                     "& .MuiInput-underline:after": { borderBottom: 'none !important' },
                     "& .MuiInputBase-root": { borderBottom: 'none !important' },
-                    ...(isChatFormulating ? {
+                    ...(agentWorking ? {
                         "& .MuiInput-input": { fontSize: textVar.sm, lineHeight: 1.5, color: 'text.disabled' },
                     } : {}),
                 }}
                 onChange={(event: any) => {
-                    if (isChatFormulating) return;
+                    if (agentWorking) return;
                     const val = event.target.value;
                     // Open dropdown when @ is typed
                     if (!mentionDropdownOpen && val.includes('@')) {
@@ -3336,7 +3352,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                             return;
                         }
                     }
-                    if (event.key === 'Tab' && !event.shiftKey && chatPrompt.trim() === '' && !isChatFormulating) {
+                    if (event.key === 'Tab' && !event.shiftKey && chatPrompt.trim() === '' && !agentWorking) {
                         event.preventDefault();
                         setChatPrompt(t(inputTables.length === 0 && !hasFocusedExternalReference
                             ? 'chartRec.emptyAnalysisInputsPrompt'
@@ -3344,7 +3360,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     }
                     if (event.key === 'Enter' && !event.shiftKey) {
                         event.preventDefault();
-                        if (canSend && !isChatFormulating) {
+                        if (canSend && !agentWorking) {
                             submitChat(chatPrompt);
                         }
                     }
@@ -3360,7 +3376,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 onBlur={() => setChatInputFocused(false)}
                 slotProps={{ 
                     inputLabel: { shrink: true },
-                    input: { readOnly: isChatFormulating },
+                    input: { readOnly: agentWorking },
                 }}
                 inputRef={chatInputRef}
                 value={chatPrompt}
@@ -3388,7 +3404,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     <Tooltip title="Attach file">
                         <span>
                             <IconButton size="small" aria-label="Attach file"
-                                disabled={workspaceReadOnly || isChatFormulating || attachmentUploads > 0}
+                                disabled={workspaceReadOnly || agentWorking || attachmentUploads > 0}
                                 onClick={() => fileInputRef.current?.click()}>
                                 {attachmentUploads > 0 ? <CircularProgress size={16} /> : <AttachFileIcon sx={{ fontSize: iconVar.lg }} />}
                             </IconButton>
@@ -3397,7 +3413,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     <ToolsAccessButton />
                 </Box>
                 <Box sx={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 0.25, flexShrink: 0 }}>
-                {isChatFormulating ? (
+                {agentWorking ? (
                     <CircularProgress size={18} sx={{ m: 0.5 }} />
                 ) : (
                     <>
@@ -3409,7 +3425,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                                     aria-label={t('chartRec.quickActions')}
                                     aria-haspopup="menu"
                                     aria-expanded={!!quickActionAnchor}
-                                    disabled={workspaceReadOnly || isChatFormulating || attachmentUploads > 0}
+                                    disabled={workspaceReadOnly || agentWorking || attachmentUploads > 0}
                                     onClick={event => setQuickActionAnchor(event.currentTarget)}
                                 >
                                     <EditOutlinedIcon sx={{ fontSize: iconVar.lg }} />
@@ -3446,7 +3462,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                                     size="small"
                                     sx={{ p: 0.5, color: theme.palette.primary.main }}
                                     aria-label={t('chartRec.getIdeaSuggestions')}
-                                    disabled={workspaceReadOnly || (!focusedTableId && !hasFocusedExternalReference) || isChatFormulating}
+                                    disabled={workspaceReadOnly || (!focusedTableId && !hasFocusedExternalReference) || agentWorking}
                                     onClick={() => submitChat(t('chartRec.exploreIdeasPrompt'), t('chartRec.askedForRecommendations'))}
                                 >
                                     <TipsAndUpdatesIcon sx={{ fontSize: iconVar.lg }} />
@@ -3493,15 +3509,15 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 explanation / clarification panel above stays readable. Bleeds
                 past the card's padding so the veil and its progress bar still
                 meet the card edge — the card clips it to the rounded corner. */}
-            {isChatFormulating && (
+            {agentWorking && (
                 <AgentWorkingOverlay 
-                    message={draftNodes.find(d => d.derive?.status === 'running' && draftBelongsToFocusedThread(d))
+                    message={pendingView?.label ?? draftNodes.find(d => d.derive?.status === 'running' && draftBelongsToFocusedThread(d))
                             ?.derive?.runningPlan}
                     theme={theme}
                     color={'primary'}
                     onCancel={cancelAgent}
                     // While the session's tasks run, the user can ask the working run for an update without stopping it.
-                    checkIn={sessionTasksRunning ? { onCheckIn: askForUpdate, sent: checkInSent } : undefined}
+                    checkIn={sessionTasksRunning && isChatFormulating ? { onCheckIn: askForUpdate, sent: checkInSent } : undefined}
                     latest={{ count: unseenResults.count, onShow: showLatestResult }}
                     sx={{
                         left: -10, right: -10, bottom: -4, borderRadius: 0,
@@ -3531,7 +3547,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     const showGettingStarted = !!focusedRootTableId
         && !workspaceReadOnly
         && !chatWorkflow
-        && !isChatFormulating
+        && !agentWorking
         && !focusedTextTurn
         && !focusedDraft
         && (starterLoading || (focusedStarterEntry?.questions?.length ?? 0) > 0);
@@ -3620,7 +3636,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     const calloutLine = frameColor(theme, 0.08);
     const calloutShadow = ambientShadow('0 8px 24px rgba(32, 33, 36, 0.14), 0 2px 6px rgba(32, 33, 36, 0.08)');
     const calloutPillShadow = ambientShadow('0 4px 12px rgba(32, 33, 36, 0.14), 0 1px 3px rgba(32, 33, 36, 0.08)');
-    const showFollowUps = !!exampleFollowUps && !workspaceReadOnly && !chatWorkflow && !isChatFormulating;
+    const showFollowUps = !!exampleFollowUps && !workspaceReadOnly && !chatWorkflow && !agentWorking;
     const followUpsBlock = showFollowUps && exampleFollowUps ? (
         <Popper open={!!followUpsAnchor} anchorEl={followUpsAnchor} placement="top-start" style={{ zIndex: 1250 }}
             modifiers={[{ name: 'offset', options: {
@@ -3752,13 +3768,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 {pendingView && !isChatFormulating && <React.Suspense fallback={null}><AgentViewHost key={pendingView.request.id} request={pendingView.request}
                     onDone={results => {
                         const pending = pendingView;
-                        setPendingView(null);
-                        const status = results.some(item => item.image) ? 'completed' : 'failed';
-                        dispatch(dfActions.upsertTurnExecution({ turnId: pending.parentNodeId,
-                            toolCall: viewCallRecord(pending.request, status, results) }));
-                        const turn = (currentStore.getState() as DataFormulatorState).textTurns.find(item => item.id === pending.parentNodeId);
-                        if (turn?.progressSteps) dispatch(dfActions.updateTextTurn({ id: turn.id, progressSteps: turn.progressSteps
-                            .map(step => step.toolCallId === pending.request.id ? { ...step, status } : step) }));
+                        settleView(pending, results.some(item => item.image) ? 'completed' : 'failed', results);
                         exploreFromChat('Continue with the drawn items.', {
                             ...pending,
                             viewResponse: { request_id: pending.request.id, results, problems: pending.request.problems },

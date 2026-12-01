@@ -186,3 +186,27 @@ class TestSampleTableAggregateOrdering:
         )
         assert list(rows["region"]) == ["b", "a"]
         assert total == 2
+
+    def test_names_the_fields_it_ignored_so_apps_can_report_them(self, client, sales_table):
+        result = _sample(client, sales_table, size=5, method="head", select_fields=["regoin"],
+                         aggregate_fields_and_functions=[["amount", "sum"]],
+                         order_by_fields=["amount_sum"],
+                         filters=[{"field": "Region", "op": "in", "values": ["a"]},
+                                  {"field": "amount", "op": "range", "min": 1}])
+        assert result["ignored_fields"] == [
+            {"field": "regoin", "use": "columns"},
+            {"field": "Region", "use": "filters"},
+        ]
+        # A request naming only real columns (and aggregate outputs) says nothing.
+        clean = _sample(client, sales_table, size=5, method="head", select_fields=["region"],
+                        aggregate_fields_and_functions=[["amount", "sum"]], order_by_fields=["amount_sum"])
+        assert "ignored_fields" not in clean
+
+    def test_follows_the_selection_on_its_own_columns_and_names_the_rest(self, client, sales_table):
+        result = _sample(client, sales_table, size=5, method="head", select_fields=["region"],
+                         aggregate_fields_and_functions=[["amount", "sum"]], order_by_fields=["region"],
+                         selection=[{"field": "region", "op": "in", "values": ["b", "c"]},
+                                    {"field": "State", "op": "in", "values": ["GEORGIA"]}])
+        assert [row["region"] for row in result["rows"]] == ["b", "c"]
+        assert result["unlinked_fields"] == ["State"]
+        assert "ignored_fields" not in result

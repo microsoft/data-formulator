@@ -29,6 +29,17 @@ describe('session files', () => {
         expect(sent).not.toHaveProperty('models');
     });
 
+    it('sends what the canvas showed when a message was focused', () => {
+        const turn = { kind: 'text', id: 't1', textKind: 'explain', content: 'Done.', parentNodeId: 'by_region', createdAt: 2,
+            canvasTarget: { type: 'chart', chartId: 'chart-1' } };
+        const state = { ...dataFormulatorReducer(undefined, { type: 'init' }),
+            derivedTables: [table('by_region')], charts: [chart], textTurns: [turn] } as any;
+        const sent = agentSessionState(state, { type: 'text', textId: 't1' });
+        expect(sent.focusedId).toEqual({ type: 'text', textId: 't1' });
+        expect(sent.canvasTarget).toEqual({ type: 'chart', chartId: 'chart-1' });
+        expect(agentSessionState({ ...state, focusedId: undefined }).canvasTarget).toBeNull();
+    });
+
     it('gives an app the charts on the tables it declares, as chart files', () => {
         const tables = [table('by_region'), table('other')];
         const charts = [chart, { ...chart, id: 'chart-2', tableRef: 'other' }, { ...chart, id: 'chart-3', chartType: 'Auto' }];

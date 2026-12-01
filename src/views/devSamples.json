@@ -12,7 +12,10 @@
   "failed": [
    "tablesFit"
   ],
-  "notes": "Regenerated: rankings in half-width tiles; tick labels can still be 8–9 px (Flint issue 7)."
+  "notes": "Regenerated: rankings in half-width tiles; tick labels can still be 8–9 px (Flint issue 7).",
+  "flint": "storm_monitor.flint.app.jsx",
+  "d3": "storm_monitor.d3.app.jsx",
+  "tunedNotes": "One monitor: KPI strip with change vs the previous month, a month picker and Damage/Injuries/Deaths switch driving every view, ranked states and event types with the leader in the accent and values at bar ends, headings that state the finding for the chosen month."
  },
  {
   "id": "movies-explore",
@@ -25,7 +28,10 @@
   "seconds": 32.4,
   "tokens": 81889,
   "failed": [],
-  "notes": "Regenerated after the width rule: the scatter is 643 px with the film list beside it."
+  "notes": "Regenerated after the width rule: the scatter is 643 px with the film list beside it.",
+  "flint": "movies.flint.app.jsx",
+  "d3": "movies.d3.app.jsx",
+  "tunedNotes": "Headline = share of films that made back their budget for the current filters; log-log scatter with a labelled break-even diagonal (above blue, below red, filtered-out grey) and the biggest hits and flops named; a sortable list with profit bars linked both ways."
  },
  {
   "id": "energy-story",
@@ -40,7 +46,10 @@
   "failed": [
    "noLooseGaps"
   ],
-  "notes": "Regenerated after the story rules: normal density (16 px text), text centred beside 340 px charts."
+  "notes": "Regenerated after the story rules: normal density (16 px text), text centred beside 340 px charts.",
+  "tunedNotes": "Steps that each change one thing on the same chart (one source in colour, the rest grey); lines named at their ends with values, no legend; a slope chart for countries, labelled only where the step points; every headline and number computed from the data.",
+  "d3": "electricity_transition.d3.app.jsx",
+  "flint": "electricity_transition.flint.app.jsx"
  },
  {
   "id": "space-slides",
@@ -53,7 +62,10 @@
   "seconds": 76.6,
   "tokens": 343356,
   "failed": [],
-  "notes": "Draws a session chart by id (needs the session's charts). Action titles per slide."
+  "notes": "Draws a session chart by id (needs the session's charts). Action titles per slide.",
+  "flint": "space_launch_history.flint.app.jsx",
+  "d3": "space_launch_history.d3.app.jsx",
+  "tunedNotes": "A real 16:9 deck (dots, arrows, keys) with five different computed findings, each on its own chart that highlights exactly what the headline says; the agent reused one chart per slide with long paragraphs."
  },
  {
   "id": "lifeexp-panel",
@@ -68,7 +80,10 @@
   "failed": [
    "noTextOverlap"
   ],
-  "notes": "Economist look and finding titles. Text overlap flagged in a chart; small multiples are tight."
+  "notes": "Economist look and finding titles. Text overlap flagged in a chart; small multiples are tight.",
+  "flint": "life_expectancy_one_page.flint.app.jsx",
+  "d3": "life_expectancy_one_page.d3.app.jsx",
+  "tunedNotes": "Computed headline over a 2×2 Economist spread whose bold titles state findings: a dumbbell by group with World singled out, the rich–poor gap shaded and measured at both ends, a COVID callout, and the female advantage over time."
  },
  {
   "id": "stocks-compare",
@@ -81,7 +96,10 @@
   "seconds": 34.7,
   "tokens": 80211,
   "failed": [],
-  "notes": "Indexed comparison and drawdowns side by side; good structure."
+  "notes": "Indexed comparison and drawdowns side by side; good structure.",
+  "d3": "stock_compare.d3.app.jsx",
+  "flint": "stock_compare.flint.app.jsx",
+  "tunedNotes": "Pick any two of the six stocks and a period: indexed lines for the pair in two neutral colours with the others grey behind, drawdowns with each stock's worst point marked, and a head-to-head of change, drawdown, best/worst day and volatility."
  },
  {
   "id": "cpi-report",
@@ -98,7 +116,10 @@
    "filterBarUsed",
    "readableLines"
   ],
-  "notes": "Chinese report with a finding as its title. A one-control filter bar and loose gaps were flagged."
+  "notes": "Chinese report with a finding as its title. A one-control filter bar and loose gaps were flagged.",
+  "d3": "household_prices.d3.app.jsx",
+  "flint": "household_prices.flint.app.jsx",
+  "tunedNotes": "Headline names the two biggest risers; three key numbers; ranked rises with the median item marked and the items above it in the accent, click to see one item's price line with its peak; small multiples of every item on one scale."
  },
  {
   "id": "quakes-map",
@@ -113,7 +134,10 @@
   "failed": [
    "readableType"
   ],
-  "notes": "Map with points and a strongest-events list. Smallest map labels are below 8 px."
+  "notes": "Map with points and a strongest-events list. Smallest map labels are below 8 px.",
+  "flint": "earthquake_review.flint.app.jsx",
+  "d3": "earthquake_review.d3.app.jsx",
+  "tunedNotes": "Opens at 4.5+, quakes in one colour sized by area with the strongest named; a time × magnitude timeline you drag to pick a period; the ten strongest listed in plain words; one computed caveat line."
  },
  {
   "id": "netflix-linked",
@@ -128,7 +152,10 @@
   "failed": [
    "narrowNoCrushedText"
   ],
-  "notes": "Linked charts with a heatmap. Tight at 600 px; the leading titles chart is left untitled."
+  "notes": "Linked charts with a heatmap. Tight at 600 px; the leading titles chart is left untitled.",
+  "flint": "netflix_watch_patterns.flint.app.jsx",
+  "d3": "netflix_watch_patterns.d3.app.jsx",
+  "tunedNotes": "One accent highlights the picked type or month everywhere (nothing filtered away) with a Showing · Clear chip; headings restate the finding for the selection; the hours-vs-views contrast is the headline."
  },
  {
   "id": "sakila-exec",
@@ -144,6 +171,23 @@
    "balancedTiles",
    "narrowNoCrushedText"
   ],
-  "notes": "Dark theme. Month axis shows raw timestamps (\"2005-05-01T00:00:00.000\"); one tile shows an error state as content; revenue lacks a currency."
+  "notes": "Dark theme. Month axis shows raw timestamps (\"2005-05-01T00:00:00.000\"); one tile shows an error state as content; revenue lacks a currency.",
+  "flint": "rental_executive.flint.app.jsx",
+  "d3": "rental_executive.d3.app.jsx",
+  "tunedNotes": "Dark executive page on the real calendar with the empty months left empty; every heading a computed finding; films explained in one line (rentals point to copies, not films) with the catalogue shown instead."
+ },
+ {
+  "id": "neurips-explorer",
+  "workspace": "ttest-neurips-ctry",
+  "file": "neurips_2026_country_explorer.app.jsx",
+  "style": "Explorer (NeurIPS)",
+  "dataset": "neurips",
+  "prompt": "Also build the same country explorer as a regular interactive app (write_app, not plain HTML), using Flint charts that colour by country.",
+  "model": "",
+  "failed": [],
+  "notes": "Agent version: Flint bar charts at 10 px text, an eight-bar chart for a part-to-whole split, a table repeating the bars.",
+  "tunedNotes": "The country list is the picker; one 100% bar per country shows the organization mix, the picked one drawn in full with its shares written in and the rest faint for comparison; institutions coloured by kind with the key as coloured words; headings state the finding for the picked country.",
+  "d3": "neurips_2026_country_explorer.d3.app.jsx",
+  "flint": "neurips_2026_country_explorer.flint.app.jsx"
  }
 ]

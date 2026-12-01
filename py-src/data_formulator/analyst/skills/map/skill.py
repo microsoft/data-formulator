@@ -49,7 +49,7 @@ def check_map_revision(filename: str, content: Any, ctx: SkillContext) -> dict[s
     except ValueError as error:
         raise ValueError(f"[MAP NOT UPDATED] {error}") from error
     title = spec.get("title") if isinstance(spec.get("title"), str) and spec.get("title").strip() else filename
-    return {"title": title.strip(), "tables": result["tables"], "warnings": result["warnings"]}
+    return {"title": title.strip(), "tables": result["tables"], "warnings": result["warnings"], "color_scales": result["color_scales"]}
 
 
 class MapSkill:
@@ -77,6 +77,7 @@ class MapSkill:
             **{key: file[key] for key in ("name", "path", "display_name", "content_hash")},
             "tables": result["tables"],
             "warnings": result["warnings"],
+            **({"color_scales": result["color_scales"]} if result["color_scales"] else {}),
             "revise_with": "Small changes: edit_file with this path and content_hash (targeted replacements on the JSON). "
                            "Larger rewrites: write_map with path and expected_content_hash.",
         }, ensure_ascii=False)

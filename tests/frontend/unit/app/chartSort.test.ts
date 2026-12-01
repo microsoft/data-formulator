@@ -55,4 +55,17 @@ describe('resolveColumnSorts', () => {
         const scale = spec.layer ? 'y' : 'concat_0_y';
         expect(view.scale(scale).domain()).toEqual(expected);
     });
+
+    it('keeps a value sort when the datawrapper theme puts long category names on rows of their own', async () => {
+        const named = rows.map(row => ({ ...row, region: `${row.region}, a region with a long name` }));
+        const spec = assembleVegaLite({ data: { values: named }, semantic_types: {}, chart_spec: { chartType: 'Bar Chart',
+            encodings: { x: { field: 'value', type: 'quantitative' }, y: { field: 'region', type: 'nominal', sortBy: 'x', sortOrder: 'descending' } } },
+            theme_spec: 'datawrapper' } as any) as any;
+        // The names layer draws at x = 0, with no field of its own to sort by.
+        expect(JSON.stringify(spec)).toContain('"value":0');
+        const view = new vega.View(vega.parse(compile(mergeableLayerSorts(spec)).spec), { renderer: 'none' });
+        await view.runAsync();
+        const scale = spec.layer ? 'y' : 'concat_0_y';
+        expect(view.scale(scale).domain().map((name: string) => name[0])).toEqual(['B', 'C', 'A']);
+    });
 });

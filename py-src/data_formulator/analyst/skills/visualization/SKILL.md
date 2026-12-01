@@ -54,23 +54,38 @@ All encoded fields must exist in the output DataFrame.
 
 ## Color
 
-Leave colors to the theme unless the values carry a meaning readers already tie
-to a color; then pin them, so a meaningful color never lands on the wrong value.
-Category values keep their colors across the session on their own: a country,
-product or group drawn once keeps its color in later charts and maps that add
-other values, so do not recolor follow-up charts by hand.
+Color what carries meaning; plain names are colored by the theme. Set colors
+with `colors` on the field in `field_metadata`, keyed by the values as they
+appear in the data; they apply wherever the field appears in the session, in
+charts, maps and apps.
 
-- Categories with conventional colors: political parties (US Republican red,
-  Democratic blue), outcomes (win/loss, pass/fail, yes/no: green and red),
-  traffic-light status, energy sources (coal dark grey, solar yellow, wind light
-  blue), a brand's or team's own color. Set `colors` on the field in
-  `field_metadata`, keyed by the values as they appear in the data:
-  `{"party": {"semantic_type": "Category", "colors": {"Republican": "#d62728",
-  "Democratic": "#1f5fbf", "Independent": "#8c8c8c"}}}`. Give non-answers (no
-  race, not called, unknown, other) neutral greys so they do not read as a side.
-  Pin them the first time the values appear: the colors then apply across the
-  session, to the same kind of field in any table and in maps and apps; when a
-  column already lists `colors`, keep them.
+- Sides (included/excluded, gain/loss, pass/fail, on time/late, a `true` that
+  is bad news): name each side by role, `positive`, `negative` or `neutral`.
+  Roles are the theme's own colors, so they suit any theme. Which side is good
+  depends on the data (a rise in costs is negative); decide it:
+  `{"status": {"semantic_type": "Category", "colors": {"Included": "positive",
+  "Excluded": "negative", "Pending": "neutral"}}}`.
+- Two values with no better side (girls/boys, urban/rural, yes/no as plain
+  facts) take the theme's first two colors. In some themes those are blue and
+  red, which can read as good and bad; judge whether it would here, and if so
+  give each a hex color: `{"sex": {"semantic_type": "Category", "colors":
+  {"Girls": "#7b5cd6", "Boys": "#18a87b"}}}`.
+- Ordered levels (low/medium/high, bins, quintiles, Likert): give `sort_order`,
+  which orders them. Whether a chart shows them as a scale is the chart's
+  reading: set the color channel's `type` to `ordinal` and the levels take fixed
+  places on the theme's ramp; leave it nominal and they keep distinct colors.
+  Bins typed `Range` read as a scale on their own. When an end is good or bad, name the
+  ends by role (and `neutral` only on a level that is neither, such as Medium;
+  levels between the ends lean to their side): `{"risk": {"semantic_type":
+  "Category", "sort_order": ["Low", "Medium", "High"], "colors": {"Low":
+  "positive", "High": "negative"}}}`.
+- Things with their own color (a party, brand, team, energy source): hex, the
+  same in every theme: `{"party": {"semantic_type": "Category", "colors":
+  {"Republican": "#d62728", "Democratic": "#1f5fbf"}}}`.
+- Plain names (countries, products, segments): the theme colors them, and they
+  keep their colors across the session's charts and maps. About ten colors are
+  as many as readers tell apart; past that, keep the leading values and group
+  the rest as "Other", which takes the theme's grey.
 - A diverging measure whose sides mean something (a party margin, surplus versus
   deficit): match each side's color. A diverging scheme runs from the low end:
   `redblue` is red for low values and blue for high. Orient the measure so the

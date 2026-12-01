@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import bridgeSource from '../../../../../src/app/htmlApp/dfAppRuntime.js?raw';
 import { createDfTheme } from '../../../../../src/app/theme';
-import { FlintChart, annotationLayers, chartErrorMessage, chartFilters, explicitChannelSorts, fitChartToWidth, hideLayers, flintChartInput, focusLayers, inFieldTerms, resolveChartProps, selectPreset, selectedInFieldTerms, selectionFocus, surfaceBehind, viewLayers } from '../../../../../src/app/reactApp/runtime/chart';
+import { FlintChart, annotationLayers, chartErrorMessage, chartFilters, explicitChannelSorts, fitChartToWidth, hideLayers, flintChartInput, focusLayers, inFieldTerms, linkProblems, loadColorDomain, resolveChartProps, selectPreset, selectedInFieldTerms, selectionFocus, surfaceBehind, viewLayers } from '../../../../../src/app/reactApp/runtime/chart';
 import { pageLook } from '../../../../../src/app/reactApp/runtime/appTheme';
 import { clearQueryCache, useQuery } from '../../../../../src/app/reactApp/runtime/data';
 import { mount, requireModule } from '../../../../../src/app/reactApp/runtime/index';
@@ -14,6 +14,8 @@ import { DataTable } from '../../../../../src/app/reactApp/runtime/table';
 import { QueryView } from '../../../../../src/app/reactApp/runtime/states';
 import { AppThemeProvider, resolveAppTheme } from '../../../../../src/app/reactApp/runtime/appTheme';
 import { BOARD_PAGE, BOARD_PALETTE, boardTheme, tokenVars, useInks } from '../../../../../src/app/reactApp/runtime/board';
+import { themeCategoryInk } from '../../../../../src/app/categoryColors';
+import { resolveThemeSpec } from 'flint-chart';
 
 let realFormat: unknown;
 const deferred = <T,>() => {
@@ -220,6 +222,44 @@ describe('FlintChart', () => {
         expect(input.interaction_spec).toEqual({ interactions: [{ type: 'inspect-index' }, { type: 'brush-x', options: { mode: 'stateful' } }] });
     });
 
+    it('colours category values as the session does, in the chart\'s own theme', () => {
+        const assignment = { 'country|Country': { japan: 2, china: 0 } };
+        (window as any).__DF_APP_CONFIG__ = { semantics: { trade: { country: { semanticType: 'Country' } } },
+            categoryColors: { assignment, pins: { byKind: {}, byValue: {} } } };
+        const rows = [{ country: 'Japan', value: 1 }, { country: 'China', value: 2 }];
+        const draw = (props: object) => (flintChartInput({ chartType: 'Bar Chart', table: 'trade',
+            encodings: { x: 'country', y: 'value', color: 'country' }, ...props } as any, rows, 400) as any).chart_spec.encodings.color;
+        const { palette } = themeCategoryInk(resolveThemeSpec('economist') as any);
+        expect(draw({ theme: 'economist' }).colors).toEqual({ Japan: palette[2], China: palette[0] });
+        // The chart's own colours pin their values; a scheme leaves the channel to the theme.
+        expect(draw({ theme: 'economist', encodings: { x: 'country', y: 'value', color: { field: 'country', colors: { China: '#000000' } } } }).colors)
+            .toEqual({ Japan: palette[2], China: '#000000' });
+        expect(draw({ theme: 'economist', encodings: { x: 'country', y: 'value', color: { field: 'country', scheme: 'set2' } } }).colors).toBeUndefined();
+        delete (window as any).__DF_APP_CONFIG__.categoryColors;
+        expect(draw({ theme: 'economist' }).colors).toBeUndefined();
+    });
+
+    it('colours an app\'s values from their full list, whatever its filters show first', async () => {
+        const regions = ['East', 'North', 'South', 'West'];
+        const query = vi.fn(async () => ({ rows: regions.map(region => ({ region, _count: 1 })), totalRowCount: regions.length }));
+        const draw = (shown: string[], key: string) => (flintChartInput({ chartType: 'Bar Chart', table: 'sales', encodings: { x: 'region', y: 'revenue', color: 'region' } } as any,
+            shown.map(region => ({ region, revenue: 1 })), 400, undefined, key) as any).chart_spec.encodings.color.colors;
+        const open = async (order: string[], domain: boolean) => {
+            installBridge({ query });
+            (window as any).__DF_APP_CONFIG__ = { semantics: { sales: { region: { semanticType: 'Category' } } },
+                categoryColors: { assignment: {}, pins: { byKind: {}, byValue: {} } } };
+            if (domain) await loadColorDomain('sales', 'region', { semanticType: 'Category' });
+            // Two charts, each showing one region as a filter leaves it.
+            return Object.assign({}, ...order.map((region, index) => draw([region], `chart-${index}`)));
+        };
+        const westFirst = await open(['West', 'East'], true);
+        const eastFirst = await open(['East', 'West'], true);
+        expect(westFirst).toEqual(eastFirst);
+        expect(query).toHaveBeenCalledWith('sales', expect.objectContaining({ columns: ['region'] }));
+        // Without the list, the first value shown takes the first colour.
+        expect(await open(['West', 'East'], false)).not.toEqual(await open(['East', 'West'], false));
+    });
+
     it('passes the chart\'s own headline, deck, kicker and source to Flint', () => {
         const input = flintChartInput({ chartType: 'Bar Chart', encodings: { x: 'region', y: 'revenue' }, title: 'West sold the most',
             subtitle: 'Revenue by region, USD', kicker: 'Sales', source: 'sales table' }, [{ region: 'West', revenue: 1 }], 400) as any;
@@ -405,6 +445,41 @@ describe('controls steer a chart in place', () => {
         // With select taking the drag, a view only frames.
         const selecting = flintChartInput({ chartType: 'Line Chart', encodings: { x: 'date', y: 'price' }, view: { date: null }, select: 'range' }, rows, 600) as any;
         expect(selecting.interaction_spec.interactions.map((entry: any) => entry.type)).toEqual(['brush-x', 'navigate']);
+    });
+});
+
+describe('links that have no effect on a chart', () => {
+    const byState = [{ State: 'TEXAS', damage: 5 }, { State: 'Ohio', damage: 3 }];
+    const byYear = [{ year: 2019, date: '2019-06-01', rate: 2 }, { year: 2020, date: '2020-06-01', rate: 3 }];
+
+    it('reports a focus that names none of the chart\'s fields, but not one it partly shows', () => {
+        expect(linkProblems('focus', { EventType: { in: ['Drought'] } }, byState)[0])
+            .toMatch(/focus on "EventType" does nothing here: this chart's rows have no such field \(they have "State", "damage"\)/);
+        expect(linkProblems('focus', { State: { in: ['TEXAS'] }, EventType: ['Drought'] }, byState)).toEqual([]);
+    });
+
+    it('reports each filter field the rows lack, since that filter is silently not applied', () => {
+        expect(linkProblems('filter', { State: ['TEXAS'], month: { range: ['2007-01', '2007-03'] } }, byState))
+            .toEqual([expect.stringMatching(/^filter on "month" does nothing here/)]);
+    });
+
+    it('reports a value written unlike the rows\' (case, date precision), not one the data simply lacks', () => {
+        expect(linkProblems('focus', { State: 'texas' }, byState)[0]).toContain('focus value "texas" on "State" matches no row; the rows write it "TEXAS"');
+        expect(linkProblems('focus', { date: '2020-06-01T00:00:00' }, byYear)[0]).toContain('the rows write it "2020-06-01"');
+        expect(linkProblems('focus', { State: 'GEORGIA' }, byState)).toEqual([]);
+    });
+
+    it('reports a range that compares years with dates, not one that only falls outside the data', () => {
+        expect(linkProblems('filter', { date: { range: [2019, 2020] } }, byYear)[0])
+            .toContain('filter range [2019, 2020] on "date" cannot be compared with its values, written like "2019-06-01"');
+        expect(linkProblems('filter', { year: { range: [2030, 2040] } }, byYear)).toEqual([]);
+    });
+
+    it('takes empty values as no focus, as controls do, rather than a focus that dims every mark', () => {
+        expect(focusLayers({ State: '' }, byState, 'Bar Chart', { x: 'State', y: 'damage' })).toEqual([]);
+        expect(focusLayers({ State: [], damage: { range: [null, null] } }, byState, 'Bar Chart', { x: 'State', y: 'damage' })).toEqual([]);
+        expect(hideLayers({ State: null }, byState)).toEqual([]);
+        expect(linkProblems('focus', { State: '', EventType: [] }, byState)).toEqual([]);
     });
 });
 

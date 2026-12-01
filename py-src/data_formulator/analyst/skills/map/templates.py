@@ -57,7 +57,7 @@ def _css_color(value: Any) -> bool:
 
 
 def colors_ok(value: Any) -> bool:
-    """Colours pinned to category values: ``{"Republican": "#d62728"}``."""
+    """Colours pinned to category values: CSS colours or theme roles, ``{"Republican": "#d62728", "Excluded": "negative"}``."""
     return isinstance(value, dict) and all(isinstance(key, str) and _css_color(color) for key, color in value.items())
 
 
@@ -164,16 +164,20 @@ def template_errors(spec: dict[str, Any]) -> list[str]:
     if "color" in properties and not _css_color(properties["color"]):
         errors.append('properties.color must be a CSS colour, such as "#4e79a7" or "darkslategray".')
     if "colors" in properties and not colors_ok(properties["colors"]):
-        errors.append('properties.colors must map category values to CSS colours, such as {"Republican": "#d62728"}.')
+        errors.append('properties.colors must map category values to CSS colours or roles (positive, negative, neutral), such as {"Republican": "#d62728", "Excluded": "negative"}.')
     if "thresholds" in properties and not (isinstance(properties["thresholds"], list) and properties["thresholds"]
                                            and all(_finite(item) for item in properties["thresholds"])):
         errors.append("properties.thresholds must list the colour class breaks as numbers, such as [10, 25, 50].")
     domain = properties.get("domain")
     if "domain" in properties and not (isinstance(domain, list) and len(domain) == 2 and all(_finite(item) for item in domain)
                                        and domain[0] < domain[1]):
-        errors.append("properties.domain must be [min, max] numbers with min < max.")
+        levels = isinstance(domain, list) and any(isinstance(item, str) for item in domain)
+        errors.append("properties.domain must be [min, max] numbers with min < max"
+                      + ("; to order category levels, list them in fields.<column>.sortOrder." if levels else "."))
     if "reverse" in properties and not isinstance(properties["reverse"], bool):
         errors.append("properties.reverse must be true or false.")
+    if "colorType" in properties and properties["colorType"] not in ("categorical", "ordinal"):
+        errors.append('properties.colorType must be "ordinal" (levels on a ramp) or "categorical".')
     if "sizeDomain" in properties and not size_domain_ok(properties["sizeDomain"]):
         errors.append("properties.sizeDomain must be [low, high] numbers with 0 ≤ low < high.")
     if "sizeRange" in properties and not size_range_ok(properties["sizeRange"]):
@@ -268,7 +272,8 @@ def compile_template(spec: dict[str, Any]) -> dict[str, Any]:
     if name == "bivariate":
         layer["color"] = {"type": "bivariate", "field": field_of("color"), "field2": field_of("color2")}
     elif encoding.get("color"):
-        layer["color"] = {"field": field_of("color")}
+        layer["color"] = {"field": field_of("color"), **({"type": properties["colorType"]} if properties.get("colorType") else {}),
+                          **{key: properties[key] for key in ("method", "domain", "thresholds", "scheme") if key in properties}}
     if encoding.get("size"):
         layer["size"] = {"field": field_of("size")}
     if encoding.get("label"):

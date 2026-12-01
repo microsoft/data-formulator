@@ -73,7 +73,8 @@ export interface ColorEncoding {
     field2?: FieldRef;
     /** A constant colour (a CSS colour) when there is no field. */
     value?: string;
-    type?: 'quantitative' | 'categorical' | 'diverging' | 'bivariate';
+    /** `ordinal`: categories read as a scale, their levels (in `sortOrder`) on the theme's ramp. */
+    type?: 'quantitative' | 'categorical' | 'ordinal' | 'diverging' | 'bivariate';
     scheme?: string;
     /** Categorical: colours pinned to values (trimmed, case-insensitive); other values take the palette. */
     colors?: Record<string, string>;
@@ -344,6 +345,10 @@ export function parseMapSpec(text: string): ParsedMap {
             if (annotation.thresholds !== undefined && !(Array.isArray(annotation.thresholds) && annotation.thresholds.length > 0
                 && annotation.thresholds.every(value => typeof value === 'number'))) {
                 errors.push(`fields.${name}.thresholds must list colour class breaks as numbers, such as [20, 40, 60, 80].`);
+            }
+            const order = annotation.sortOrder;
+            if (order !== undefined && !(Array.isArray(order) && order.length > 0 && order.every(value => typeof value === 'string' || typeof value === 'number'))) {
+                errors.push(`fields.${name}.sortOrder must list the field's values in order, such as ["Low", "Medium", "High"].`);
             }
             const domain = annotation.domain;
             if (domain !== undefined && !(Array.isArray(domain) && domain.length === 2 && domain.every(value => typeof value === 'number')

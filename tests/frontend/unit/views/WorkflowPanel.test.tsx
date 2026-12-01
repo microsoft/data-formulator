@@ -170,11 +170,20 @@ describe('Workflow session publication', () => {
             // Edits stay a draft until Save writes the file's schedule block.
             fireEvent.change(within(box).getByRole('textbox', { name: 'Instructions' }), { target: { value: 'Use subscription prod' } });
             fireEvent.click(within(box).getByRole('checkbox', { name: 'Approve requests automatically' }));
+            // Runs can build up in one session, up to a number of runs.
+            expect(within(box).getByRole('combobox', { name: 'Sessions' })).toHaveTextContent('A new session each run');
+            expect(within(box).queryByRole('spinbutton', { name: 'runs per session' })).toBeNull();
+            fireEvent.mouseDown(within(box).getByRole('combobox', { name: 'Sessions' }));
+            fireEvent.click(await screen.findByRole('option', { name: "Continue the last run's session" }));
+            const runs = within(box).getByRole('spinbutton', { name: 'runs per session' });
+            expect(runs).toHaveValue(30);
+            fireEvent.change(runs, { target: { value: '14' } });
             expect(saves()).toHaveLength(0);
             fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
             await waitFor(() => expect(saves()).toHaveLength(1));
             expect(lastSave()).toMatchObject({ path: 'review.yaml', content_hash: 'file-hash', schedule: { enabled: true, time: '09:00',
-                weekdays: [0, 1, 2, 3, 4], model_id: 'server-selected', auto_approve: false, setup: { instructions: 'Use subscription prod' } } });
+                weekdays: [0, 1, 2, 3, 4], model_id: 'server-selected', auto_approve: false, setup: { instructions: 'Use subscription prod' },
+                continue_session: true, max_runs_per_session: 14 } });
             await waitFor(() => expect(within(editor).queryByRole('button', { name: 'Save' })).toBeNull());
             // The switch pauses at once: the block is kept, the rest of the settings fold away, and the box and card say so.
             fireEvent.click(within(box).getByRole('checkbox', { name: 'Run on a schedule' }));

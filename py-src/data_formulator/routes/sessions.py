@@ -46,16 +46,39 @@ logger = logging.getLogger(__name__)
 session_bp = Blueprint("sessions", __name__, url_prefix="/api/sessions")
 
 
-def scheduled_checkpoint(manager, workspace_id: str, identity_id: str) -> dict | None:
+def scheduled_checkpoint(manager, workspace_id: str, identity_id: str, run_id: str | None = None) -> dict | None:
+    """A scheduled run's checkpoint: ``run_id``'s, by default the run the session is named after."""
     from data_formulator.routes.workflows import run_path
     from data_formulator.workflows.agent import public_run
     try:
         workspace = manager.open_workspace(workspace_id, identity_id)
-        path = run_path(workspace, workspace_id.removeprefix("scheduled-"))
+        path = run_path(workspace, run_id or workspace_id.removeprefix("scheduled-"))
         return public_run(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
     except (OSError, ValueError, AppError):
         logger.warning("Scheduled checkpoint unavailable for %s", workspace_id)
         return None
+
+
+def session_workflow_runs(manager, workspace_id: str, identity_id: str, state: dict) -> list[dict]:
+    """The runs a scheduled-run session shows, oldest first: each run not yet in its saved threads, and always the
+    latest. A session that continues earlier runs (design-docs/79) holds several."""
+    from data_formulator.workflows.agent import public_run
+    try:
+        directory = manager.open_workspace(workspace_id, identity_id).confined_internal.resolve("workflow_runs")
+    except (OSError, ValueError, AppError):
+        logger.warning("Scheduled checkpoints unavailable for %s", workspace_id)
+        return []
+    runs = []
+    for path in directory.glob("*.json") if directory.exists() else []:
+        if path.is_symlink():
+            continue
+        try:
+            runs.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    runs.sort(key=lambda run: run.get("started_at") or "")
+    saved = {(turn.get("workflow") or {}).get("runId") for turn in state.get("textTurns") or []}
+    return [public_run(run) for index, run in enumerate(runs) if run.get("id") not in saved or index == len(runs) - 1]
 
 
 # ---------------------------------------------------------------------------
@@ -266,8 +289,9 @@ def load_session():
     revision = mgr.state_revision(workspace_id)
 
     if workspace_id.startswith("scheduled-") and state.get("activeWorkspace", {}).get("scheduledRun"):
+        runs = session_workflow_runs(mgr, workspace_id, identity_id, state)
         return json_ok({"id": workspace_id, "state": state, "revision": revision,
-                        "workflow_run": scheduled_checkpoint(mgr, workspace_id, identity_id)})
+                        "workflow_run": runs[-1] if runs else None, "workflow_runs": runs})
     return json_ok({"id": workspace_id, "state": state, "revision": revision})
 
 
@@ -287,7 +311,7 @@ def delete_session():
     if workspace_id.startswith("scheduled-") and is_local_mode():
         from data_formulator.workflows.scheduler import schedule_store, scheduling_available
         if scheduling_available():
-            schedule_store().forget(workspace_id.removeprefix("scheduled-"))
+            schedule_store().forget_session(workspace_id)
 
     return json_ok({"id": workspace_id})
 

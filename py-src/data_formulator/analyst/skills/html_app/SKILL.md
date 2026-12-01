@@ -25,6 +25,12 @@ actions:
 
 ## Plan
 
+Build the app from what the user points at: a referenced item, then the thread
+they work in; read other threads only when they bear on it. A request to change
+an app revises that app (read the code you change), keeping its form unless the
+user asks for another; the session's other charts are material for it, not
+replacements.
+
 Ground the app in workspace data before writing it. Confirm the tables and
 exact column names and types it needs; load, create, or derive missing tables
 first (for example a cleaned or pre-aggregated table from `create_data`).
@@ -35,7 +41,7 @@ that work together, and only the controls that change them.
 
 Use what the session already shows, as ideas rather than rules:
 
-- Continue the analysis: earlier questions, findings, and the session's charts
+- Continue the focused analysis: its earlier questions, findings, and charts
   ([SESSION INDEX], session://charts) show what the user cares about. Reuse the
   tables behind those charts.
 - Dimensions, metrics, and periods the user switched between make natural
@@ -46,7 +52,8 @@ Use what the session already shows, as ideas rather than rules:
 - Compute headline numbers from the data, not from the conversation; a
   caveat that changes how a number reads (Words, below) goes in the closing
   note.
-- With little context, build a broad overview of the key measures.
+- When the user requests an overview without a specific reference or thread
+  scope, build a broad overview of the key measures.
 
 ## Choose the form
 
@@ -59,11 +66,12 @@ the form for what the reader does, and combine forms when it helps:
   charts gathered, a summary, a one-pager, or an overview without saying
   they want to filter or explore.
 - **Dashboard** (monitor, get an overview): a `FilterBar`, a row of KPIs,
-  then a lead chart and the charts that explain it in a `Grid`, linked
-  through one focus in state (Linking charts, below).
+  then a lead chart and the charts that explain it in a `Grid`, all linked
+  through the app's selection, with no state of your own (Linked dashboards,
+  below).
 - **Explorer** (find patterns, drill down): controls and charts drive the
-  queries; a chart is a control through `select` and `onSelect`; a `DataTable`
-  shows the rows behind the selection.
+  queries through the app's selection (Linked dashboards, below); a
+  `DataTable` shows the rows behind the selection.
 - **Data story** (explain one finding, as a news graphic does), when the user
   asks to explain, tell, or walk someone through a finding, and the data has
   3 or more distinct things to show: each step's text beside its own chart,
@@ -414,9 +422,9 @@ without tiles; **slides** use `maxWidth="md"` and one tile per slide.
 
 ## `@df/chart`, `@df/format`, `@df/icons`
 
-- `FlintChart {chart | spec | chartType + encodings, data | query, table,
+- `FlintChart {chart | spec | chartType + encodings, data | query | sql + params, table,
   semanticTypes, labels, title, subtitle, kicker, source, theme, height = 260 | "fill", chartProperties,
-  annotations, select, onFocus, onSelect, focus, note, view, onView, filter}` is the same chart engine
+  annotations, select, onFocus, onSelect, focus, note, view, onView, filter, link}` is the same chart engine
   as the DF canvas, live in the app: it shows a tooltip on hover and fits the
   width of its container (it never pushes it wider). `height="fill"` takes the
   height its container gives it (a tile with a set height, a box with a set
@@ -433,7 +441,8 @@ without tiles; **slides** use `maxWidth="md"` and one tile per slide.
   Lollipop Chart, Slope Chart, Bump Chart, Range Area Chart, Map
   (`latitude`/`longitude`, with `size`/`color`), Choropleth (country or US state
   names or codes as `id`). Maps draw world or US boundaries offline; a
-  Choropleth is drawn static, without selection or focus.
+  Choropleth is drawn static, without selection, focus, or view (its `filter`
+  narrows its rows).
 - `DataTable {data | query, columns: [{field, label, format, align, bar, heat,
   total}], maxHeight, sortable, groupBy, collapsed}`: a sortable table.
   `format` is `"number"`, `"number:2"`, `"compact"`, `"percent"`, `"delta"`,
@@ -535,11 +544,13 @@ without tiles; **slides** use `maxWidth="md"` and one tile per slide.
   `Country`, `State`, or `City`; `{semanticType, unit: "USD"}` adds a unit when
   the data establishes it. A share or rate held as 0–1 takes `{semanticType:
   "Percentage", intrinsicDomain: [0, 1]}` so it reads as 16% rather than 0.16. A year column takes `Year` and no `type`: a
-  `type: "quantitative"` year is drawn as a number ("2,020"). Categories with a
-  conventional colour (parties, win/loss) take `{semanticType: "Category",
-  colors: {Republican: "#d62728", Democratic: "#1f5fbf"}}`; a `table` column's
-  stored colours apply on their own (Color in the visualization guidance).
-- Keep it legible: about 12 categories on an axis and 8 colours at most; cut
+  `type: "quantitative"` year is drawn as a number ("2,020"). Category colours
+  follow Color in the visualization guidance: a role (`positive`, `negative`,
+  `neutral`) for what a value means, hex for a thing's own colour, e.g.
+  `{semanticType: "Category", colors: {Included: "positive", Excluded:
+  "negative"}}`; without them, a `table` column's stored colours and the
+  session's colours for its values apply on their own.
+- Keep it legible: about 12 categories on an axis and about ten colours; cut
   the rest in the query (`orderBy` with `limit`). One measure per chart.
 - Comparable scales: charts fit their own data. When charts compare the same
   measure (two groups, two years), put the series in one chart (on `color`, or
@@ -591,9 +602,12 @@ when the app needs a view the canvas does not have.
 Every chart in an app shows a tooltip on hover. Beyond that, apps do one thing
 with charts: put the **focus** on part of one, keeping those marks at full
 ink and muting the rest. A focus names marks by their values:
-`{region: 'West'}`, `{model: ['A', 'B']}`, `{year: {range: [2010, 2020]}}`.
-Fields a chart's rows do not carry are left out for that chart, so one focus
-can apply to several different charts.
+`{region: 'West'}`, `{model: ['A', 'B']}`, `{year: {range: [2010, 2020]}}`;
+an empty value (`''`, `null`, `[]`) focuses nothing. Fields a chart's rows
+do not carry are left out for that chart, so one focus can apply to several
+different charts; a chart whose rows carry none of them is reported as an app
+error, as is a value written unlike the rows' (`'west'` for `West`, `2020` for
+`'2020-03-01'`).
 
 - `select`: the reader picks marks on the chart. `select` lets them click a
   mark (a bar, a slice, a point, a line's series; shift-click adds);
@@ -616,7 +630,9 @@ can apply to several different charts.
   in (double-click goes back), reported in the same shape.
 - `filter`: rows to keep, in the shapes controls hold (`{ grade: chosen, date:
   { range: period } }`; empty values keep all). The chart narrows its own
-  rows, and its scales and totals follow.
+  rows, and its scales and totals follow. Every field it names must be in the
+  chart's rows (a field they lack is reported as an app error); for one they
+  lack, filter the query instead.
 
 No other chart controls or drawn lines: a chart changes by its focus, view,
 or filter, or the app shows another chart.
@@ -648,13 +664,57 @@ redrawing, and its own gestures can drive the control back.
   (`queryFilters`): load a chart's rows once, unfiltered (up to a few
   thousand), and steer it; filter in the query only what must be recomputed.
 
+### Linked dashboards
+
+In a dashboard or explorer, let the runtime keep what the reader chose (the
+app's selection) instead of `useState`: every view then follows every filter
+and every pick, and you wire nothing.
+
+```jsx
+const totals = useSql('SELECT count(*) AS events, sum(damage) AS damage FROM storms');
+// ...
+<FilterBar>
+  <ValueSelect table="storms" column="State" label="State" />
+  <DateRange table="storms" column="begin_date" />
+</FilterBar>
+<FocusChips />
+<FlintChart link select chartType="Bar Chart" height="fill"
+  sql="SELECT State, sum(damage) AS damage FROM storms GROUP BY 1 ORDER BY 2 DESC LIMIT 10"
+  encodings={{ y: { field: 'State', sortBy: 'x', sortOrder: 'descending' }, x: 'damage' }} />
+<FlintChart chartType="Line Chart" table="storms"
+  encodings={{ x: { field: 'begin_date', type: 'temporal' }, y: { field: 'damage', aggregate: 'sum' } }} />
+```
+
+- A filter control without `value` and `onChange` (`ValueSelect`,
+  `ValueChips`, `DateRange`, `NumberRange`) joins the selection on its
+  `column`; its own choices follow the other controls.
+- `link` on a chart with `select` adds the reader's pick: every other view
+  follows it, while the chart highlights it and keeps its own rows. A linked
+  chart reads its rows itself: `table` with its encodings, or `sql`.
+- Queries follow on their own: `useQuery` and `useSql` see each table
+  narrowed by the selection's fields it has, before your SQL aggregates, so
+  KPIs and tables need no wiring. `{ link: false }` keeps one whole (the total
+  a share is taken of); `link={false}` does the same for a chart.
+- Charts follow in place where that is exact and query again otherwise; a
+  chart whose tables lack a field says "Not filtered by …" on itself.
+- Prefer `table` charts aggregating in their encodings for tables of up to a
+  few thousand rows: they follow in place, instantly. A `sql` chart follows a
+  field it draws in place too when its SQL passes the field through (a plain
+  column in the SELECT and GROUP BY) without LIMIT, window functions, joins,
+  CTEs, or subqueries; otherwise it queries again. So keep top-N, ranks, and
+  shares in the charts that need them, and write the rest plainly.
+- `<FocusChips />` and `AppHeader` without `where` show the selection;
+  `useSelection()` gives `{ where, set, clear }` to read or set it in code.
+- A control given `value` and `onChange` stays the app's own, as below.
+
 ### Linking charts
 
-Keep one focus in state; let the charts the reader picks on set it with
-`onFocus`, and pass it to every chart as `focus`. Each chart emphasizes the
-marks that match on the fields its rows carry and ignores the rest, so a bar
-chart by region and a scatter of countries with `region` on `color` follow
-the same focus:
+For a highlight the app manages itself (a comparison, a story step, a chart
+that drives a detail panel), keep one focus in state; let the charts the
+reader picks on set it with `onFocus`, and pass it to every chart as `focus`.
+Each chart emphasizes the marks that match on the fields its rows carry and
+ignores the rest, so a bar chart by region and a scatter of countries with
+`region` on `color` follow the same focus:
 
 ```jsx
 const [focus, setFocus] = useState(null);
@@ -666,6 +726,10 @@ const [focus, setFocus] = useState(null);
 
 - A chart takes part when its rows carry the field: group its query by the
   field too (a monthly line per `region`), or encode the field on `detail`.
+  Pass the focus only to charts that take part: one whose rows carry none of
+  its fields (a bar of event types under a focus on `State`) shows nothing
+  and is reported; to make it follow, filter its query by the focus instead
+  (`queryFilters(focus)`).
 - Filter a table or a KPI by the focus with a small `inFocus(row, focus)`:
   each field `in` its list, or within its `range`.
 - A control sets the focus too: `setFocus(value ? {region: {in: [value]}} : null)`.

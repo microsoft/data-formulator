@@ -9,7 +9,7 @@
  * into query filters (queryFilters) or test rows against them (inFocus). All are thin MUI wrappers.
  */
 
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Autocomplete from '@mui/material/Autocomplete';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -27,6 +27,9 @@ import type { SxProps, Theme } from '@mui/material/styles';
 
 import { bridge, type QueryOptions, type Row } from './bridge';
 import { useDistinct, useQuery, type QueryResult } from './data';
+import {
+    clearSelection, clausesWhere, othersThan, removeField, setSourceClauses, sourceValue, useClauses, type Clause,
+} from './selection';
 import { QueryView } from './states';
 import { formatValue } from './table';
 import { useDensity, type DensityMetrics } from './density';
@@ -96,6 +99,29 @@ export function inFocus(row: Row, where: Where | null | undefined): boolean {
     });
 }
 
+// ── The app's selection ─────────────────────────────────────────────────
+
+/**
+ * A filter control given neither `value` nor `onChange` is the app's selection's (design-docs/81): it holds
+ * one clause on its `column`, which every view but itself follows, and its choices follow the other clauses.
+ * With `value`/`onChange` it is the app's own, as before.
+ */
+function useLinkedControl(column: string | undefined, controlled: boolean) {
+    const source = useId();
+    const clauses = useClauses();
+    const linked = !controlled && !!column;
+    // A linked control that goes away takes its clause with it.
+    useEffect(() => (linked ? () => setSourceClauses(source, null) : undefined), [linked, source]);
+    return {
+        linked,
+        /** What the control holds: a list (`in`) or `[from, to]` (`range`), or undefined when unset. */
+        held: linked ? sourceValue(clauses, source, column!) : undefined,
+        /** The clauses its choices follow: the others' when linked; the whole selection when not. */
+        others: linked ? othersThan(clauses, source) : undefined as readonly Clause[] | undefined,
+        set: (value: unknown) => { if (linked) setSourceClauses(source, { [column!]: value }); },
+    };
+}
+
 // ── Filter bar ──────────────────────────────────────────────────────────
 
 const BORDER = 'var(--df-rule, rgba(0, 0, 0, 0.12))';
@@ -148,9 +174,9 @@ interface Placement { width?: number; grow?: boolean; sx?: SxProps<Theme> }
 
 export interface ValueSelectProps extends ColumnSource, Placement {
     label?: React.ReactNode;
-    /** The chosen value; `''` for all. */
-    value: Value;
-    onChange: (value: Value) => void;
+    /** The chosen value; `''` for all. Without `value` and `onChange`, the choice is the app's selection's. */
+    value?: Value;
+    onChange?: (value: Value) => void;
     /** Choices instead of the column's values: values or `{value, label}`. */
     options?: Option[];
     /** The "all" choice's label; `null` for no such choice. */
@@ -158,9 +184,12 @@ export interface ValueSelectProps extends ColumnSource, Placement {
 }
 
 /** A dropdown of a column's distinct values (or `options`), with an "All" choice. */
-export function ValueSelect({ table, column, where, label, value, onChange, options, allLabel = 'All', width, grow, sx }: ValueSelectProps) {
+export function ValueSelect({ table, column, where, label, value: given, onChange: report, options, allLabel = 'All', width, grow, sx }: ValueSelectProps) {
     const m = useDensity();
-    const distinct = useDistinct(options ? null : table, column ?? '', { filters: queryFilters(where) });
+    const link = useLinkedControl(column, given !== undefined || report !== undefined);
+    const value: Value = link.linked ? ((link.held as Value[] | undefined)?.[0] ?? '') : given ?? '';
+    const onChange = (next: Value) => (link.linked ? link.set(next) : report?.(next));
+    const distinct = useDistinct(options ? null : table, column ?? '', { filters: queryFilters(where), ...(link.others ? { clauses: link.others } : {}) });
     const choices: Option[] = options ?? distinct.values;
     const values = choices.map(optionValue);
     const current = values.some(item => String(item) === String(value)) ? String(value) : '';
@@ -181,18 +210,21 @@ export function ValueSelect({ table, column, where, label, value, onChange, opti
 
 export interface ValueChipsProps extends ColumnSource, Placement {
     label?: React.ReactNode;
-    /** The chosen values; `[]` for all. */
-    value: Value[];
-    onChange: (value: Value[]) => void;
+    /** The chosen values; `[]` for all. Without `value` and `onChange`, the choice is the app's selection's. */
+    value?: Value[];
+    onChange?: (value: Value[]) => void;
     options?: Option[];
     /** Up to this many choices show as chips to toggle; more become a multi-select with type-ahead. */
     chipLimit?: number;
 }
 
 /** Several of a column's values: chips to toggle when there are few, a multi-select with type-ahead when many. */
-export function ValueChips({ table, column, where, label, value, onChange, options, chipLimit = 6, width, grow, sx }: ValueChipsProps) {
+export function ValueChips({ table, column, where, label, value: given, onChange: report, options, chipLimit = 6, width, grow, sx }: ValueChipsProps) {
     const m = useDensity();
-    const distinct = useDistinct(options ? null : table, column ?? '', { filters: queryFilters(where) });
+    const link = useLinkedControl(column, given !== undefined || report !== undefined);
+    const value: Value[] = link.linked ? ((link.held as Value[] | undefined) ?? []) : given ?? [];
+    const onChange = (next: Value[]) => (link.linked ? link.set(next) : report?.(next));
+    const distinct = useDistinct(options ? null : table, column ?? '', { filters: queryFilters(where), ...(link.others ? { clauses: link.others } : {}) });
     const choices: Option[] = options ?? distinct.values;
     const chosen = new Set((value ?? []).map(String));
     if (choices.length > chipLimit) {
@@ -289,6 +321,8 @@ function useExtent(table: string | undefined, column: string | undefined, where:
     const query = useQuery(ask ? table : null, {
         aggregates: [{ op: 'min', field: column }, { op: 'max', field: column }] as QueryOptions['aggregates'],
         ...(where ? { filters: queryFilters(where) } : {}),
+        // A slider keeps its scale while the reader narrows other things.
+        link: false,
     });
     const row = query.rows[0] ?? {};
     return { min: min ?? row[`${column}_min`], max: max ?? row[`${column}_max`], loading: !!ask && query.loading };
@@ -321,9 +355,9 @@ function RangeField({ label, summary, count, from, to, onDraft, onCommit, step, 
 
 export interface NumberRangeProps extends ColumnSource, Placement {
     label?: React.ReactNode;
-    /** `[from, to]`, or null for the whole range. */
-    value: [number, number] | null;
-    onChange: (value: [number, number] | null) => void;
+    /** `[from, to]`, or null for the whole range. Without `value` and `onChange`, the range is the app's selection's. */
+    value?: [number, number] | null;
+    onChange?: (value: [number, number] | null) => void;
     /** The ends instead of the column's extent. */
     min?: number;
     max?: number;
@@ -333,7 +367,10 @@ export interface NumberRangeProps extends ColumnSource, Placement {
 }
 
 /** A range slider over a number column's extent (or `min`/`max`); null when it spans everything. */
-export function NumberRange({ table, column, where, label, value, onChange, min, max, step, format, width, grow, sx }: NumberRangeProps) {
+export function NumberRange({ table, column, where, label, value: given, onChange: report, min, max, step, format, width, grow, sx }: NumberRangeProps) {
+    const link = useLinkedControl(column, given !== undefined || report !== undefined);
+    const value = link.linked ? ((link.held as [number, number] | undefined) ?? null) : given ?? null;
+    const onChange = (next: [number, number] | null) => (link.linked ? link.set(next ? { range: next } : null) : report?.(next));
     const extent = useExtent(table, column, where, min, max);
     const low = Number(extent.min);
     const high = Number(extent.max);
@@ -404,9 +441,12 @@ const periodLabel = (period: string) => {
 
 export interface DateRangeProps extends ColumnSource, Placement {
     label?: React.ReactNode;
-    /** `[from, to]` in the column's own format (a year number, "2024", "2024-03", or "2024-03-15"), or null for all. */
-    value: [Value | null, Value | null] | null;
-    onChange: (value: [Value | null, Value | null] | null) => void;
+    /**
+     * `[from, to]` in the column's own format (a year number, "2024", "2024-03", or "2024-03-15"), or null for all.
+     * Without `value` and `onChange`, the period is the app's selection's.
+     */
+    value?: [Value | null, Value | null] | null;
+    onChange?: (value: [Value | null, Value | null] | null) => void;
     /** What the slider steps by: whole years or months (default: as the column writes dates). */
     granularity?: 'year' | 'month';
     /** The ends instead of the column's extent. */
@@ -419,7 +459,10 @@ export interface DateRangeProps extends ColumnSource, Placement {
  * 2024"). Values are in the column's own format, a month or year taking its whole span, so
  * `queryFilters({ date: { range } })` compares like with like; null when it spans everything.
  */
-export function DateRange({ table, column, where, label = 'Period', value, onChange, granularity, min, max, width, grow, sx }: DateRangeProps) {
+export function DateRange({ table, column, where, label = 'Period', value: given, onChange: report, granularity, min, max, width, grow, sx }: DateRangeProps) {
+    const link = useLinkedControl(column, given !== undefined || report !== undefined);
+    const value = link.linked ? ((link.held as [Value | null, Value | null] | undefined) ?? null) : given ?? null;
+    const onChange = (next: [Value | null, Value | null] | null) => (link.linked ? link.set(next ? { range: next } : null) : report?.(next));
     const extent = useExtent(table, column, where, min, max);
     const format = dateFormatOf(extent.max ?? extent.min);
     const unit = granularity ?? (format === 'year' || format === 'year-text' ? 'year' : 'month');
@@ -520,7 +563,8 @@ export function AppHeader({ kicker, title, deck, period, asOf, count, source, wh
         count ? `${bridge().format.number(count.value)} ${count.noun}` : null,
         source ? <>Source: {source}</> : null,
     ].filter(item => item !== null && item !== '');
-    const filters = filterSummary(where, labels);
+    const clauses = useClauses();
+    const filters = filterSummary(where === undefined ? clausesWhere(clauses) : where, labels);
     const editorial = variant === 'editorial';
     return (
         <Stack data-df-header direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between"
@@ -658,8 +702,9 @@ export function TargetBar({ value, target, label, goodDirection = 'up' }: Target
 }
 
 export interface FocusChipsProps {
-    focus: Where | null | undefined;
-    onChange: (focus: Where | null) => void;
+    /** The focus to show; without `focus` and `onChange`, the chips show (and remove from) the app's selection. */
+    focus?: Where | null;
+    onChange?: (focus: Where | null) => void;
     /** Names for fields, e.g. { gdp: 'GDP per person' }. */
     labels?: Record<string, string>;
     /** How a range's ends read. */
@@ -667,14 +712,19 @@ export interface FocusChipsProps {
 }
 
 /** The shared focus as chips, one per field, each removable, with a way to clear them all. Nothing when no focus. */
-export function FocusChips({ focus, onChange, labels, format }: FocusChipsProps) {
+export function FocusChips({ focus: given, onChange, labels, format }: FocusChipsProps) {
+    const clauses = useClauses();
+    const linked = given === undefined && onChange === undefined;
+    const focus = linked ? clausesWhere(clauses) : given;
     const parts = Object.entries(focus ?? {}).map(([field, value]) => [field, partOf(value)] as const).filter(([, part]) => part);
     if (!parts.length) return null;
     const show = (value: unknown, field: string) => (format ? format(value, field) : typeof value === 'number' ? bridge().format.number(value) : String(value));
     const remove = (field: string) => {
+        if (linked) return removeField(field);
         const next = Object.fromEntries(Object.entries(focus ?? {}).filter(([key]) => key !== field));
-        onChange(Object.keys(next).length ? next : null);
+        onChange?.(Object.keys(next).length ? next : null);
     };
+    const clearAll = () => (linked ? clearSelection() : onChange?.(null));
     return (
         <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
             {parts.map(([field, part]) => {
@@ -682,7 +732,7 @@ export function FocusChips({ focus, onChange, labels, format }: FocusChipsProps)
                     : `${part!.range[0] === null ? '…' : show(part!.range[0], field)} – ${part!.range[1] === null ? '…' : show(part!.range[1], field)}`;
                 return <Chip key={field} size="small" color="primary" variant="outlined" label={<>{labels?.[field] ?? field}: {text}</>} onDelete={() => remove(field)} />;
             })}
-            {parts.length > 1 && <Button size="small" onClick={() => onChange(null)}>Clear all</Button>}
+            {parts.length > 1 && <Button size="small" onClick={clearAll}>Clear all</Button>}
         </Stack>
     );
 }

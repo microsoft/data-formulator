@@ -12,9 +12,9 @@ from typing import Any
 ALLOWED_KEYS = (
     "inputTables", "derivedTables", "loadedTableNodes", "fileNodes", "artifactSets",
     "externalTableReferences", "tableSemantics", "draftNodes", "charts", "conceptShelfItems",
-    "focusedId", "generatedReports", "textTurns", "activeWorkspace",
+    "focusedId", "canvasTarget", "generatedReports", "textTurns", "activeWorkspace",
 )
-_LIST_KEYS = tuple(key for key in ALLOWED_KEYS if key not in ("focusedId", "activeWorkspace"))
+_LIST_KEYS = tuple(key for key in ALLOWED_KEYS if key not in ("focusedId", "canvasTarget", "activeWorkspace"))
 _DROPPED = frozenset({"rows", "thumbnail", "chartThumbnails"})
 
 
@@ -77,8 +77,8 @@ def normalize_state(state: Any) -> dict[str, Any]:
         value = source.get(key)
         normalized[key] = _slim([item for item in value if isinstance(item, dict)]) if isinstance(value, list) else []
     _reply_legacy_answers(normalized)
-    focus = source.get("focusedId")
-    normalized["focusedId"] = focus if isinstance(focus, dict) else None
+    for key in ("focusedId", "canvasTarget"):
+        normalized[key] = source.get(key) if isinstance(source.get(key), dict) else None
     workspace = source.get("activeWorkspace")
     normalized["activeWorkspace"] = {"id": workspace.get("id"), "displayName": workspace.get("displayName")} \
         if isinstance(workspace, dict) else None

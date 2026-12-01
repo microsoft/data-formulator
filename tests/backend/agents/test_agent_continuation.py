@@ -196,8 +196,8 @@ def test_a_request_starts_fresh_when_continuing_would_not_pay(workspace, monkeyp
     turn = [{"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
     store.commit("m", turn, continued=False)
     assert store.continuable("m") == (turn, "continuing")
-    assert store.continuable("other-model") == (None, "model changed")
 
+    # Too large, or large once the cache expired, with no summary ready: a fresh start.
     big = [{"role": "user", "content": "x" * 50_000}, {"role": "tool", "tool_call_id": "t", "content": "y" * 700_000},
            {"role": "user", "content": "q"}, {"role": "assistant", "content": "a"}]
     store.commit("m", big, continued=False)
@@ -210,6 +210,98 @@ def test_a_request_starts_fresh_when_continuing_would_not_pay(workspace, monkeyp
 
     monkeypatch.setenv("DF_AGENT_CONTINUATION", "off")
     assert store.continuable("m") == (None, "continuation off")
+
+
+def test_another_model_continues_without_the_previous_models_reasoning(workspace) -> None:
+    seen: list = []
+    _run(_agent(workspace, ["Sales lead in the North."], seen, model="model-a"), "Which region leads?")
+    store = SessionHistory(workspace)
+    data = store.load()
+    data["messages"][-1]["reasoning_items"] = [{"id": "rs_1", "encrypted_content": "only model-a reads this"}]
+    store._save(data)
+
+    _run(_agent(workspace, ["Because of Q4."], seen, model="model-b"), "Why?")
+    sent = seen[-1]
+    assert {"role": "assistant", "content": "Sales lead in the North."} in sent
+    assert not any("reasoning_items" in message for message in sent)
+    assert sent[-1]["content"].startswith("[SESSION CHANGES]")
+    stored = store.load()
+    assert stored["model"] == "model-b" and not any("reasoning_items" in message for message in stored["messages"])
+    assert [m["content"] for m in stored["messages"] if m["role"] == "assistant"] == [
+        "Sales lead in the North.", "Because of Q4."]
+
+
+def _long_conversation(store: SessionHistory, turns: int = 4) -> None:
+    for index in range(turns):
+        store.commit("m", [{"role": "user", "content": f"[USER QUESTION]\n\nquestion {index} " + "x" * 4_000},
+                           {"role": "assistant", "content": None, "tool_calls": [
+                               {"id": f"c{index}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]},
+                           {"role": "tool", "tool_call_id": f"c{index}", "content": "y" * 8_000},
+                           {"role": "assistant", "content": f"answer {index}"}], continued=True)
+
+
+def test_a_large_conversation_continues_from_its_summary(workspace, monkeypatch) -> None:
+    monkeypatch.setattr(history_module, "SUMMARY_TOKENS", 1_000)
+    store = SessionHistory(workspace)
+    _long_conversation(store)
+    due = store.summary_due()
+    # The turns before the last two are summarized; the last two stay as they are.
+    assert due["previous"] is None and due["covers"] == 8 and len(due["messages"]) == 8
+    store.store_summary("The user compared regions; North leads.", due["covers"], due["fingerprint"])
+    assert store.summary_due() is None
+
+    monkeypatch.setattr(history_module, "MAX_TOKENS", 5_000)
+    messages, why = store.continuable("m")
+    assert why == "summarized"
+    assert messages[0]["content"].startswith(history_module.SUMMARY_LABEL) and "North leads" in messages[0]["content"]
+    assert [m.get("content") for m in messages if m["role"] == "assistant" and m.get("content")] == ["answer 2", "answer 3"]
+    # The summary now stands in for those turns.
+    stored = store.load()
+    assert stored["messages"] == messages and stored["turn_starts"] == [0, 1, 5] and "summary" not in stored
+
+    seen: list = []
+    monkeypatch.setattr(history_module, "MAX_TOKENS", 10**9)
+    _run(_agent(workspace, ["Done."], seen, model="m"), "next")
+    sent = seen[-1]
+    assert sent[1]["content"].startswith(history_module.SUMMARY_LABEL)
+    # Nothing in the conversation shows the session any more, so the request shows it whole.
+    assert "[SESSION INDEX]" in sent[-1]["content"]
+
+
+def test_a_summary_of_other_turns_is_not_used(workspace, monkeypatch) -> None:
+    monkeypatch.setattr(history_module, "SUMMARY_TOKENS", 1_000)
+    store = SessionHistory(workspace)
+    _long_conversation(store)
+    due = store.summary_due()
+    # The conversation started over before the summary was ready: it is not kept.
+    store.commit("m", [{"role": "user", "content": "fresh"}], continued=False)
+    store.store_summary("stale", due["covers"], due["fingerprint"])
+    assert "summary" not in store.load()
+
+
+def test_a_finished_request_refreshes_the_summary_in_the_background(workspace, monkeypatch) -> None:
+    from data_formulator.analyst import agent as agent_module
+    monkeypatch.setattr(history_module, "SUMMARY_TOKENS", 1_000)
+    _long_conversation(SessionHistory(workspace), turns=3)
+    made = []
+
+    def summarize(client, previous, messages):
+        made.append(history_module.transcript(messages))
+        return "summary"
+
+    class Now:
+        def __init__(self, target, args=(), **kwargs):
+            self.run = lambda: target(*args)
+
+        def start(self):
+            self.run()
+
+    monkeypatch.setattr(agent_module, "summarize", summarize)
+    monkeypatch.setattr(agent_module.threading, "Thread", Now)
+    _run(_agent(workspace, ["Done."], [], model="m"), "next")
+    stored = SessionHistory(workspace).load()
+    assert stored["summary"]["text"] == "summary" and stored["summary"]["covers"] == stored["turn_starts"][-2]
+    assert "USER: question 0" in made[0] and "AGENT CALLS read_file: {}" in made[0] and "RESULT: yyy" in made[0]
 
 
 def test_older_tool_output_is_shortened_once_the_conversation_is_large(workspace, monkeypatch) -> None:
@@ -354,6 +446,105 @@ def test_a_continued_turn_shows_what_is_new_to_the_conversation(workspace) -> No
     # The user moved to another thread since: its latest steps come along.
     elsewhere = [{**seen[0], "content": seen[0]["content"].replace("session://threads/1", "session://threads/2")}, seen[1]]
     assert "[THE THREAD YOU ARE CONTINUING] `session://threads/1`" in context(STATE, elsewhere)
+
+
+def test_a_changed_focused_thread_is_refreshed_without_unrelated_threads(workspace) -> None:
+    from types import SimpleNamespace
+    from data_formulator.analyst.session_files import render_session_context, render_turn_context
+    from data_formulator.analyst.session_layer import SessionLayer
+    state = json.loads(json.dumps(STATE))
+    before = SessionLayer(state, workspace)
+    history = [{"role": "user", "content": render_session_context(
+        SimpleNamespace(workspace=workspace, payload={"session_layer": before}))}]
+    state["textTurns"] += [
+        {"id": "correction", "parentNodeId": "t-sales", "createdAt": 3,
+         "content": "Correction: South leads, not North."},
+        {"id": "unrelated", "parentNodeId": "conversation-root:other", "createdAt": 4,
+         "content": "Unrelated weather findings."},
+    ]
+    layer = SessionLayer(state, workspace)
+    context = render_turn_context(SimpleNamespace(workspace=workspace, payload={"session_layer": layer}), history)
+    assert "[THE THREAD YOU ARE CONTINUING] `session://threads/1`" in context
+    assert "Correction: South leads, not North." in context
+    assert "Unrelated weather findings." not in context
+    assert "[ON THE CANVAS]" not in context
+    # Only what the conversation has not seen: the request it already holds is not repeated.
+    assert "compare regions" not in context
+
+
+def test_a_thread_grown_by_the_conversation_itself_is_not_resent(workspace) -> None:
+    from types import SimpleNamespace
+    from data_formulator.analyst.session_files import render_session_context, render_turn_context
+    from data_formulator.analyst.session_layer import SessionLayer
+    state = json.loads(json.dumps(STATE))
+    history = [{"role": "user", "content": render_session_context(
+        SimpleNamespace(workspace=workspace, payload={"session_layer": SessionLayer(state, workspace)}))},
+               {"role": "user", "content": "[USER QUESTION]\n\nWhy did the North lead?"},
+               {"role": "assistant", "content": "Because of a strong Q4 in the North."}]
+    state["textTurns"].append({"id": "why", "parentNodeId": "t-sales", "createdAt": 3,
+                               "prompt": "Why did the North lead?", "content": "Because of a strong Q4 in the North."})
+    layer = SessionLayer(state, workspace)
+    context = render_turn_context(SimpleNamespace(workspace=workspace, payload={"session_layer": layer}), history)
+    assert "- changed `session://threads/1`" in context
+    assert "[THE THREAD YOU ARE CONTINUING]" not in context
+
+
+def test_only_steps_after_what_the_conversation_saw_are_news(workspace) -> None:
+    from types import SimpleNamespace
+    from data_formulator.analyst.session_files import render_turn_context
+    from data_formulator.analyst.session_layer import SessionLayer
+    # A long thread whose start the conversation never saw: it was shown only the thread's latest steps.
+    state = {"textTurns": [{"id": f"t{i}", "content": f"Finding number {i} about regional sales.", "createdAt": i + 1,
+                            "parentNodeId": f"t{i - 1}" if i else "conversation-root:c"} for i in range(6)],
+             "focusedId": {"type": "text", "textId": "t5"}}
+    before = SessionLayer(json.loads(json.dumps(state)), workspace)
+    history = [{"role": "user", "content": "[SESSION INDEX]\n" + before.index() + "\n[THE THREAD YOU ARE CONTINUING]\n"
+                + "\n".join(f"- **Agent:** Finding number {i} about regional sales." for i in (3, 4, 5))}]
+    state["textTurns"].append({"id": "t6", "parentNodeId": "t5", "createdAt": 7,
+                               "content": "A workflow refreshed the poster numbers."})
+    layer = SessionLayer(state, workspace)
+    context = render_turn_context(SimpleNamespace(workspace=workspace, payload={"session_layer": layer}), history)
+    thread = context.split("[THE THREAD YOU ARE CONTINUING]")[1]
+    assert "A workflow refreshed the poster numbers." in thread
+    assert "Finding number 0" not in thread and "Finding number 5" not in thread
+
+
+def test_a_paused_run_resumes_with_new_findings_in_its_focused_thread(workspace) -> None:
+    seen: list = []
+    _run(_agent(workspace, ["Done."], seen), "First")
+    events = _run(_agent(workspace, [("ask", "Which year?")], seen), "Second")
+    interact = next(event for event in events if event["type"] == "interact")
+    state = json.loads(json.dumps(STATE))
+    state["textTurns"].append({"id": "correction", "parentNodeId": "t-sales", "createdAt": 3,
+                               "content": "The 2024 totals were corrected."})
+    _run(_agent(workspace, ["Using corrected totals."], seen), "2024", state, conversation_id="Second",
+         trajectory=interact["trajectory"] + [{"role": "user", "content": "2024"}])
+    changes = seen[-1][-2]["content"]
+    assert "[THE THREAD YOU ARE CONTINUING] `session://threads/1`" in changes
+    assert "The 2024 totals were corrected." in changes
+    assert seen[-1][-1]["content"] == "2024"
+
+
+def test_a_reference_comes_with_its_current_outline_unless_shown_whole(workspace) -> None:
+    from types import SimpleNamespace
+    from data_formulator.analyst.session_layer import SessionLayer
+    app = ('// @df-app {"version": 2, "title": "Sales", "tables": ["d_sales"]}\n'
+           "function Dots({ rows }) {\n  return <svg />;\n}\n\nexport default function App() {\n  return (\n"
+           "    <Stack>\n      <AppHeader\n        title=\"Sales by region\"\n      />\n      <Dots rows={[]} />\n"
+           "    </Stack>\n  );\n}\n")
+    workspace.save_workspace_file(app.encode(), "sales.app.jsx", "text/jsx", agent_managed=True)
+    state = {**json.loads(json.dumps(STATE)),
+             "fileNodes": [{"id": "file-sales", "path": "sales.app.jsx", "parentNodeId": "t-sales", "createdAt": 3}]}
+    agent = SimpleNamespace(workspace=workspace, _run_payload={"session_layer": SessionLayer(state, workspace)},
+                            _references=[{"id": "file-sales", "label": "Sales"}])
+    note = AnalystAgent._reference_note(agent)
+    assert '- `files/sales.app.jsx` "Sales"' in note and "Now (15 lines, content_hash " in note
+    for landmark in ("1: // @df-app", "2: function Dots", "6: export default function App", "9: <AppHeader",
+                     '10: title="Sales by region"', "12: <Dots rows={[]} />"):
+        assert landmark in note
+    assert "<Stack>" not in note
+    shown = AnalystAgent._reference_note(agent, "[ON THE CANVAS] `files/sales.app.jsx` (content_hash x)\n" + app)
+    assert "Now (" not in shown and '- `files/sales.app.jsx` "Sales"' in shown
 
 
 def test_the_model_stream_reports_what_the_agent_is_doing(workspace, monkeypatch) -> None:

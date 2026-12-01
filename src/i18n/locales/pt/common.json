@@ -1323,7 +1323,14 @@
     "notScheduled": "Sem agendamento",
     "instructions": "Instruções",
     "instructionsPlaceholder": "Opcional: quais entradas usar, no que focar",
-    "runMissed": "Perdida em {{time}}. Clique para executar agora."
+    "runMissed": "Perdida em {{time}}. Clique para executar agora.",
+    "sessions": "Sessões",
+    "newSessionEachRun": "Uma nova sessão a cada execução",
+    "continueSession": "Continuar a sessão da última execução",
+    "newSessionHelp": "Cada execução começa na sua própria sessão nova.",
+    "continueSessionHelp": "Cada execução se soma à sessão da anterior quando ela foi concluída, de modo que suas tabelas, arquivos e conversas se acumulam.",
+    "runsPerSession": "execuções por sessão",
+    "continueSessionFact": "Continuar a sessão da última execução, até {{count}} execuções"
   },
   "administration": {
     "title": "Administração",

@@ -310,13 +310,69 @@ def test_template_colour_property_is_checked() -> None:
         'properties.color must be a CSS colour, such as "#4e79a7" or "darkslategray".']
 
 
+def test_ordered_levels_are_declared_by_sort_order(workspace) -> None:
+    from data_formulator.analyst.skills.map.templates import template_errors
+    workspace.write_parquet(pd.DataFrame({"country": ["France", "Brazil", "Chad"], "band": ["90%+", "75–90%", "No data"]}), "bands")
+    spec = {"template": "choropleth", "data": {"table": "bands"}, "encoding": {"region": "country", "color": "band"},
+            "fields": {"band": {"sortOrder": ["Under 50%", "75–90%", "90%+"]}}}
+    assert validate_map(spec, workspace)["warnings"] and "No data" in validate_map(spec, workspace)["warnings"][0]
+    full = {**spec, "fields": {"band": {"sortOrder": ["Under 50%", "75–90%", "90%+", "No data"]}}}
+    assert validate_map(full, workspace)["warnings"] == []
+    errors, _ = check_structure({"fields": {"band": {"sortOrder": "Under 50%"}}, "layers": []})
+    assert any("fields.band.sortOrder" in error for error in errors)
+    assert any("colorType" in error for error in template_errors({**spec, "properties": {"colorType": "levels"}}))
+    from data_formulator.analyst.skills.map.templates import compile_template
+    assert compile_template({**spec, "properties": {"colorType": "ordinal"}})["layers"][0]["color"]["type"] == "ordinal"
+    # Ordering categories through properties.domain points to sortOrder.
+    assert any("sortOrder" in error for error in template_errors({**spec, "properties": {"domain": ["Under 50%", "90%+"]}}))
+
+
+def test_a_forced_continuous_scale_on_skewed_data_is_flagged(workspace) -> None:
+    workspace.write_parquet(pd.DataFrame({"country": [f"C{i}" for i in range(41)],
+                                          "change": [(i - 20) / 20 for i in range(40)] + [10.0]}), "changes")
+    spec = {"template": "choropleth", "data": {"table": "changes"}, "encoding": {"region": "country", "color": "change"},
+            "properties": {"scheme": "rdBu", "method": "continuous"}}
+    assert any("skewed" in warning for warning in validate_map(spec, workspace)["warnings"])
+    left = {**spec, "properties": {"scheme": "rdBu"}}
+    assert not any("skewed" in warning for warning in validate_map(left, workspace)["warnings"])
+    # A named one-way scheme keeps the scale one-way: not a diverging measure, so no skew warning.
+    one_way = {**spec, "properties": {"scheme": "viridis", "method": "continuous"}}
+    assert not any("skewed" in warning for warning in validate_map(one_way, workspace)["warnings"])
+
+
+def test_thresholds_that_crowd_one_class_are_flagged_with_the_spread(workspace) -> None:
+    workspace.write_parquet(pd.DataFrame({"country": [f"C{i}" for i in range(20)],
+                                          "change": [-30.0, -5.0, 5.0, 20.0] + [100.0 + 50 * i for i in range(16)]}), "growth")
+    spec = {"template": "choropleth", "data": {"table": "growth"}, "encoding": {"region": "country", "color": "change"},
+            "properties": {"thresholds": [-10, 0, 10, 50]}}
+    result = validate_map(spec, workspace)
+    assert any("16 of 20 places (80%) in one class (50 and above)" in warning for warning in result["warnings"])
+    assert "put 1 / 1 / 1 / 1 / 16 places" in result["color_scales"][0]
+    split = {**spec, "properties": {"thresholds": [0, 200, 400, 600]}}
+    result = validate_map(split, workspace)
+    assert not any("one class" in warning for warning in result["warnings"])
+    assert "quartiles" in result["color_scales"][0]
+    # Breaks cannot split ties: a class crowded by one repeated value is not flagged.
+    workspace.write_parquet(pd.DataFrame({"country": [f"C{i}" for i in range(20)],
+                                          "change": [0.0] * 14 + [20.0, 60.0, 120.0, 300.0, 600.0, 900.0]}), "growth")
+    assert not any("one class" in warning for warning in validate_map(spec, workspace)["warnings"])
+
+
+def test_too_many_map_categories_are_flagged(workspace) -> None:
+    workspace.write_parquet(pd.DataFrame({"lon": [float(i) for i in range(30)], "lat": [0.0] * 30,
+                                          "org": [f"Org {i}" for i in range(30)]}), "orgs")
+    spec = {"template": "points", "data": {"table": "orgs"}, "encoding": {"lon": "lon", "lat": "lat", "color": "org"}}
+    assert any("30 categories" in warning for warning in validate_map(spec, workspace)["warnings"])
+
+
 def test_pinned_category_colours_are_checked() -> None:
     from data_formulator.analyst.skills.map.templates import template_errors
     from data_formulator.analyst.skills.map.validate import check_structure
     base = {"template": "choropleth", "data": {"table": "t"}, "encoding": {"region": "state", "color": "winner"}}
     assert template_errors({**base, "properties": {"colors": {"Republican": "#d62728", "Democratic": "#1f5fbf"}}}) == []
+    assert template_errors({**base, "properties": {"colors": {"Excluded": "negative", "Included": "positive"}}}) == []
     assert template_errors({**base, "properties": {"colors": ["#d62728"]}}) == [
-        'properties.colors must map category values to CSS colours, such as {"Republican": "#d62728"}.']
+        'properties.colors must map category values to CSS colours or roles (positive, negative, neutral), such as {"Republican": "#d62728", "Excluded": "negative"}.']
     errors, _ = check_structure({"data": {"t": {"table": "t"}}, "layers": [
         {"type": "regions", "data": "t", "key": "state", "color": {"field": "winner", "colors": {"Republican": 3}}}]})
     assert any("color.colors must map category values" in error for error in errors)

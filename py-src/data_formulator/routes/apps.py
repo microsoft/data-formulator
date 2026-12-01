@@ -30,7 +30,7 @@ def app_sql():
     content = _request_json()
     try:
         result = run_app_sql(get_workspace(get_identity_id()), content.get("tables"), content.get("sql"),
-                             content.get("params"), content.get("limit"))
+                             content.get("params"), content.get("limit"), content.get("selection"))
     except (ValueError, FileNotFoundError) as error:
         raise AppError(ErrorCode.INVALID_REQUEST, str(error)) from error
     return json_ok(result)

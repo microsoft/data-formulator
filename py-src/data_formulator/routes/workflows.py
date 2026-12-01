@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import logging
 import threading
 from contextvars import copy_context
 from pathlib import Path
@@ -17,9 +18,11 @@ from data_formulator.configuration import is_managed_mode
 from data_formulator.datalake.workspace import get_user_home
 from data_formulator.error_handler import json_ok, stream_error_event, classify_and_wrap_llm_error
 from data_formulator.errors import AppError, ErrorCode
-from data_formulator.workspace_factory import get_workspace, get_active_workspace_id
+from data_formulator.workspace_factory import get_workspace, get_active_workspace_id, get_workspace_manager
 from data_formulator.workflows.instances import WorkflowStore, parse_definition, set_schedule
 from data_formulator.workflows.agent import WorkflowAgent, new_run, public_run
+
+logger = logging.getLogger(__name__)
 
 workflow_bp = Blueprint("workflows", __name__, url_prefix="/api/workflows")
 _cancellations: dict[str, threading.Event] = {}
@@ -443,6 +446,11 @@ def run_instance():
             if isinstance(body.get("path"), str):
                 state["workflow_path"] = body["path"]
                 _clear_missed(identity, body["path"])
+                from data_formulator.workflows.continuity import carry_files
+                carried = carry_files(get_workspace_manager(identity), identity, workspace, get_active_workspace_id(),
+                                      state["definition"], body["path"])
+                if carried:
+                    state["continuity"] = {"carried": carried}
         if "external_references" in body:
             from data_formulator.analyst.workspace_inputs import normalize_external_references
 
@@ -529,6 +537,12 @@ def run_instance():
                     yield state_event(event["run"])
                     continue
                 yield json.dumps(event, ensure_ascii=False) + "\n"
+            if state.get("status") == "completed" and isinstance(state.get("workflow_path"), str):
+                from data_formulator.workflows.continuity import record_completed_run
+                try:
+                    record_completed_run(identity, state["workflow_path"], get_active_workspace_id() or "", state["id"])
+                except OSError:
+                    logger.warning("Could not record the completed run of %s", state["workflow_path"], exc_info=True)
         except Exception as exc:
             error = classify_and_wrap_llm_error(exc)
             state.update(status="paused", message=error.message, execution_error=error.to_dict())

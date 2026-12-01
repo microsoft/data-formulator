@@ -878,7 +878,14 @@ MAX_TABLES_CHARS = 10000
 
 def _inline(label: str, path: str, files: "SessionFiles", limit: int, tail: bool = False) -> str | None:
     try:
-        read = files.read(path, 1, 2000)
+        if tail:
+            # Thread views are already in memory; select their true tail, not the tail of a capped read.
+            view = files.session_view(path)
+            if view is None:
+                return None
+            read = {**view, "content_hash": content_hash(view["content"])}
+        else:
+            read = files.read(path, 1, 2000)
     except ValueError:
         return None
     text = read["content"]
@@ -894,11 +901,117 @@ def _inline(label: str, path: str, files: "SessionFiles", limit: int, tail: bool
     return f"{label} `{path}` ({meta})\n{text.rstrip()}"
 
 
+def _plain(text: str) -> str:
+    return " ".join(text.split())
+
+
+MAX_OUTLINE_CHARS = 2500
+# What an app's code is made of: its components, header, headings, titled steps, charts and tables.
+_APP_LANDMARK = re.compile(
+    r"^\s*(?:(?:export\s+default\s+)?function\s+[A-Z]|(?:export\s+)?const\s+[A-Z]\w*\s*=\s*(?:\(|memo\b|forwardRef\b)"
+    r"|<(?:AppHeader|FlintChart|DataTable|FilterBar|Tabs|svg|canvas)\b|<[A-Z]\w*\s+title="
+    r"|(?:kicker|title|deck|subtitle|caption)=[{'\"`]|<Typography\b[^>]*variant=[\"']h\d)")
+_HTML_LANDMARK = re.compile(r"<(?:title|h[1-3]|section|canvas|svg)\b|\bDF\.(?:chart|query|table)\b", re.IGNORECASE)
+_MARKDOWN_LANDMARK = re.compile(r"^(?:#{1,4}\s|!\[|:::\w)")
+
+
+def outline(path: str, files: "SessionFiles") -> str | None:
+    """A short current outline of an item, to know what it is now without reading it whole: an app's or a
+    document's landmarks with their line numbers, or a small item (a chart) as it is."""
+    try:
+        text = files.text(path)
+    except (FileNotFoundError, ValueError):
+        return None
+    lines = text.splitlines()
+    pattern = (_APP_LANDMARK if path.endswith((".jsx", ".tsx", ".js")) else
+               _HTML_LANDMARK if path.endswith((".html", ".htm")) else
+               _MARKDOWN_LANDMARK if path.startswith(names.SESSION + "reports/") or path.endswith((".md", ".markdown"))
+               else None)
+    if pattern is _APP_LANDMARK:
+        # Where the app uses its own components (a step, a custom visual) shows what each part holds.
+        own = re.findall(r"^\s*(?:export\s+(?:default\s+)?)?(?:function|const)\s+([A-Z]\w*)", text, re.MULTILINE)
+        if own:
+            pattern = re.compile(f"{_APP_LANDMARK.pattern}|<(?:{'|'.join(own)})\\b")
+    if pattern is None:
+        shown = text if len(text) <= MAX_OUTLINE_CHARS else text[:MAX_OUTLINE_CHARS] + "\n…"
+        kind = "as it is" if len(text) <= MAX_OUTLINE_CHARS else "its start"
+    else:
+        picked = [f"{number}: {line.strip()[:140]}" for number, line in enumerate(lines, start=1)
+                  if (number == 1 and line.strip()) or pattern.search(line)]
+        kept, used = [], 0
+        for line in picked:
+            if used + len(line) > MAX_OUTLINE_CHARS:
+                kept.append(f"… {len(picked) - len(kept)} more")
+                break
+            kept.append(line)
+            used += len(line) + 1
+        shown, kind = "\n".join(kept), "its outline, by line number"
+    digest = content_hash(text) if path.startswith(names.SESSION) else files._file_hash(path, text)
+    return (f"Now ({len(lines)} lines, content_hash {digest}; {kind}; read_file what you rely on):\n"
+            + shown.rstrip())
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def conversation_text(messages: list[dict[str, Any]]) -> str:
+    """Everything a conversation said, as plain text: messages, tool results, and the arguments of its calls."""
+    parts: list[str] = []
+    for message in messages:
+        parts.extend(_strings(message.get("content")))
+        for call in message.get("tool_calls") or []:
+            arguments = (call.get("function") or {}).get("arguments") if isinstance(call, dict) else None
+            try:
+                arguments = json.loads(arguments) if isinstance(arguments, str) else arguments
+            except ValueError:
+                pass
+            parts.extend(_strings(arguments))
+    return _plain("\n".join(parts))
+
+
+def _said(key: str, said: str) -> bool:
+    words = _plain(key)[:60].rstrip("…").strip()
+    if not words:
+        return True
+    if " " in words:
+        return words in said
+    return re.search(rf"(?<![\w-]){re.escape(words)}(?![\w-])", said) is not None
+
+
+def _thread_news(path: str, number: int, files: "SessionFiles", said: str) -> str | None:
+    """The steps of a thread after the last one the conversation holds (made outside it: the user's edits,
+    other runs). Earlier steps it does not hold (before the tail it was shown) are not news."""
+    layer = files.layer
+    view = files.session_view(path)
+    if layer is None or view is None:
+        return None
+    steps = layer.thread_steps(number)
+    known = [index for index, (_, keys) in enumerate(steps) if all(_said(key, said) for key in keys)]
+    new = [line for lines, keys in steps[(known[-1] + 1 if known else 0):]
+           if not all(_said(key, said) for key in keys) for line in lines]
+    if not new:
+        return None
+    head = view["content"].split("\n", 1)[0]
+    body = "\n".join(new)
+    if len(body) > MAX_THREAD_CHARS:
+        body = "…\n" + body[-MAX_THREAD_CHARS:].split("\n", 1)[-1]
+    return (f"[THE THREAD YOU ARE CONTINUING] `{path}` (content_hash {content_hash(view['content'])})\n{head}\n"
+            f"Its steps since the last one this conversation has seen (read_file {path} for all of it):\n{body}")
+
+
 def render_turn_context(ctx: Any, history: list[dict[str, Any]]) -> str:
     """What a continued request adds to the conversation (design-docs/63): what changed since the agent last
     looked and where the user is now; what is on the canvas when it is new or changed, with the data behind it
-    the conversation has not seen; the thread's latest steps when the user moved to another thread; and the
-    notes when they changed."""
+    the conversation has not seen; the thread's latest steps when the user moved to another thread, or its
+    steps the conversation has not seen when it changed; and the notes when they changed."""
     from data_formulator.analyst.session_layer import session_layer
     from data_formulator.analyst.session_layer.layer import seen_versions
 
@@ -927,6 +1040,8 @@ def render_turn_context(ctx: Any, history: list[dict[str, Any]]) -> str:
     focus_lines = [line for line in said.replace("\\n", "\n").split("\n") if line.startswith("Focus: ")]
     if thread_path and (not focus_lines or thread_path not in focus_lines[-1]):
         parts.append(_inline("[THE THREAD YOU ARE CONTINUING]", thread_path, files, MAX_THREAD_CHARS, tail=True))
+    elif thread_path and seen.get(thread_path) != current.get(thread_path):
+        parts.append(_thread_news(thread_path, thread, files, conversation_text(history)))
     if any(name.startswith("files/" + NOTES_FOLDER) and current.get(name) != seen.get(name) for name in current):
         parts.append(render_session_notes(getattr(ctx, "workspace", None)))
     return "\n\n".join(part for part in parts if part)

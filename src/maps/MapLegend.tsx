@@ -51,8 +51,9 @@ export const MapLegend: FC<{
         {legend.kind === 'categories' && <Box sx={thin
             ? { display: 'flex', flexWrap: 'wrap', columnGap: 1.25, rowGap: '2px', maxWidth: 560 }
             : compact
-            ? { display: 'grid', gridTemplateColumns: legend.items.length > 4 ? 'repeat(2, minmax(0, 76px))' : 'minmax(0, 150px)', columnGap: 0.5, rowGap: '1px', maxHeight: 96, overflowY: 'auto' }
-            : { display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: 180, overflowY: 'auto' }}>
+            ? { display: 'grid', gridTemplateColumns: legend.items.length > 4 ? 'repeat(2, minmax(0, 76px))' : 'minmax(0, 150px)', columnGap: 0.5, rowGap: '1px', maxHeight: 96, overflowY: 'auto', scrollbarWidth: 'thin' }
+            // A crowded list shows about six and a half rows, the cut row saying it scrolls.
+            : { display: 'flex', flexDirection: 'column', gap: '2px', maxHeight: dense ? 120 : 180, overflowY: 'auto', scrollbarWidth: 'thin' }}>
             {legend.items.map(item => {
                 const off = hidden?.has(item.value);
                 return <Box key={item.value} component={onToggle ? 'button' : 'div'} type={onToggle ? 'button' : undefined}

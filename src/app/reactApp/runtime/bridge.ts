@@ -19,6 +19,18 @@ export interface QueryOptions {
     descending?: boolean;
     limit?: number;
     offset?: number;
+    /** The app's linked selection as filters (design-docs/81), applied to the columns the table has. */
+    selection?: Record<string, unknown>[];
+}
+
+/** What a query returns: its rows, and the selection's fields its tables do not have. */
+export interface BridgeResult {
+    rows: Row[];
+    totalRowCount: number;
+    truncated?: boolean;
+    unlinked?: string[];
+    /** SQL only: output columns a filter narrows the same after the query as before it (design-docs/81). */
+    filterable?: string[];
 }
 
 /** A live connected-source query, in the data-loading shape (see data_operations/models.py LoadQuery). */
@@ -44,8 +56,8 @@ export interface DfBridge {
     ready: Promise<void>;
     manifest: { version: number; title: string; tables: string[]; sources?: string[] };
     theme: { palette: string[]; primary: string; [key: string]: unknown };
-    query(table: string, options?: QueryOptions): Promise<{ rows: Row[]; totalRowCount: number }>;
-    sql(sql: string, params?: unknown[], options?: { limit?: number }): Promise<{ rows: Row[]; totalRowCount: number; truncated: boolean }>;
+    query(table: string, options?: QueryOptions): Promise<BridgeResult>;
+    sql(sql: string, params?: unknown[], options?: { limit?: number; selection?: Record<string, unknown>[] }): Promise<BridgeResult>;
     sourceQuery(source: string, query?: SourceQuery, options?: { limit?: number }): Promise<{ rows: Row[]; totalRowCount: number; truncated: boolean }>;
     chart(target: Element, spec: Record<string, unknown>): Promise<{ finalize(): void }>;
     sparkline(target: Element, rows: Row[], options: { x: string; y: string; color?: string; height?: number }): Promise<{ finalize(): void }>;
@@ -62,6 +74,8 @@ export interface ReactAppConfig {
     semantics?: Record<string, Record<string, FieldSemanticsInfo>>;
     /** The user's saved chart themes (Flint ThemeSpecs), by id: usable wherever a preset id is. */
     themes?: Record<string, Record<string, unknown>>;
+    /** The session's category colours (categoryColors.ts), so values keep the colours they have on the canvas. */
+    categoryColors?: import('../../categoryColors').SessionCategoryColors;
     /** The session's charts on the declared tables, by id, as in `session://charts/<id>`. */
     charts?: Record<string, import('./chart').ChartSpec>;
     /** The app's density unless it sets its own with `<AppTheme density>`: compact by default. */

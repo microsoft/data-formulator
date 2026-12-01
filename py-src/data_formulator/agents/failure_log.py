@@ -50,7 +50,7 @@ CATEGORIES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((name, re.compile(pa
     ("python_error", r"\b\w+Error\b|Traceback"),
 ))
 # An action's observation that reports failure: [ERROR], [SKILL ERROR], [APP NOT CREATED], [MAP NOT UPDATED], ...
-_FAILED_OBSERVATION = re.compile(r"^\[[A-Z ]*(ERROR|NOT [A-Z]+)\]")
+_FAILED_OBSERVATION = re.compile(r"^\[(?:[A-Z ]*(?:ERROR|NOT [A-Z]+)|OBSERVATION\b[^\]\n]*\bFAILED)\]")
 _TERMINAL_OBSERVATION = re.compile(r"^Command finished\b[^\n]*\n(\{.*\})\s*$", re.DOTALL)
 
 _lock = threading.Lock()

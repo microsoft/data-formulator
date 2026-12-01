@@ -478,18 +478,21 @@ class SkillRegistry:
                 out.append(spec)
         return out
 
+    def action_parameters(self, name: str) -> dict[str, Any] | None:
+        """The JSON schema of the action ``name``'s arguments (None if unknown or a third party's)."""
+        if name in self.external_actions:
+            return None
+        for skill_name in self.names():
+            for spec in self._specs_split(skill_name)[1]:
+                if spec.get("function", {}).get("name") == name:
+                    return spec.get("function", {}).get("parameters") or {}
+        return None
+
     def action_required_fields(self, name: str) -> tuple[str, ...]:
         """Return the required argument names for the action ``name`` (empty if
         unknown), read from the action schema's ``parameters.required``. Used for
         a cheap pre-dispatch completeness check."""
-        if name in self.external_actions:
-            return ()
-        for skill_name in self.names():
-            for spec in self._specs_split(skill_name)[1]:
-                if spec.get("function", {}).get("name") == name:
-                    params = spec.get("function", {}).get("parameters") or {}
-                    return tuple(params.get("required") or ())
-        return ()
+        return tuple((self.action_parameters(name) or {}).get("required") or ())
 
     def action_names(self) -> set[str]:
         """All committing-action names declared by any skill's frontmatter

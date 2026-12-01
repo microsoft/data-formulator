@@ -21,7 +21,9 @@ import {
     CONTAINER_DOCUMENT,
     collectLinks,
     collectRowLinks,
+    ignoredFieldsMessage,
     normalizeAppQuery,
+    normalizeSelection,
     stripRowIds,
     webLink,
     type HtmlAppManifest,
@@ -257,8 +259,10 @@ export const AppSandbox: FC<AppSandboxProps> = ({ title, manifest, buildDocument
                 if (typeof job.sql !== 'string' || !job.sql.trim()) throw new Error('Pass the SQL text to run.');
                 if (!manifest.tables.length) throw new Error('Declare the tables the SQL reads in the app manifest.');
                 if (!Array.isArray(job.params) || job.params.length > 100) throw new Error('params must be a list of at most 100 values.');
+                const selection = (job.options as { selection?: unknown } | undefined)?.selection;
                 return { label: 'DF.sql', url: getUrls().APP_SQL, body: {
-                    tables: manifest.tables, sql: job.sql, params: job.params, limit: requestLimit(job.options) } };
+                    tables: manifest.tables, sql: job.sql, params: job.params, limit: requestLimit(job.options),
+                    ...(selection !== undefined && selection !== null ? { selection: normalizeSelection(selection) } : {}) } };
             }
             const declared = typeof job.source === 'string' && (manifest.sources ?? []).includes(job.source);
             const target = declared ? resolveSourceRef.current?.(job.source as string) : undefined;
@@ -282,7 +286,8 @@ export const AppSandbox: FC<AppSandboxProps> = ({ title, manifest, buildDocument
                     post({ type: 'result', id: job.id, error: (error as Error).message });
                     continue;
                 }
-                apiRequest<{ rows: unknown; total_row_count?: number; truncated?: boolean }>(request.url, {
+                apiRequest<{ rows: unknown; total_row_count?: number; truncated?: boolean; ignored_fields?: { field: string; use: string }[];
+                    unlinked_fields?: string[]; filterable_columns?: string[] }>(request.url, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}) },
                     body: JSON.stringify(request.body),
@@ -290,8 +295,11 @@ export const AppSandbox: FC<AppSandboxProps> = ({ title, manifest, buildDocument
                     .then(({ data }) => {
                         const rows = stripRowIds(data.rows);
                         if (servesStoredValues(job)) collectRowLinks(rows, knownLinks);
+                        if (job.kind === 'query' && data.ignored_fields?.length) reportError(ignoredFieldsMessage(job.table, data.ignored_fields));
                         post({ type: 'result', id: job.id, rows, totalRowCount: data.total_row_count ?? (Array.isArray(rows) ? rows.length : 0),
-                            ...(data.truncated !== undefined ? { truncated: data.truncated } : {}) });
+                            ...(data.truncated !== undefined ? { truncated: data.truncated } : {}),
+                            ...(Array.isArray(data.unlinked_fields) ? { unlinked: data.unlinked_fields } : {}),
+                            ...(Array.isArray(data.filterable_columns) ? { filterable: data.filterable_columns } : {}) });
                     })
                     .catch(error => {
                         const message = error instanceof Error ? error.message : 'Query failed';

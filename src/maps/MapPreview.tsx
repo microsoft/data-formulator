@@ -85,13 +85,10 @@ export function useMapInputs(spec: MapSpec | null, reloadKey = 0) {
 
 /** What a map's look follows besides its spec: the default chart theme, its tables' field annotations, and the session's category colours. */
 export function useMapLook(spec: MapSpec | null) {
-    const dispatch = useDispatch();
     const defaultTheme = useSelector((state: DataFormulatorState) => resolveDefaultChartTheme(state.config, spaceChartThemeId(state)));
     const tableSemantics = useSelector((state: DataFormulatorState) => state.tableSemantics);
     const session = useSelector(dfSelectors.getSessionCategoryColors);
-    const categoryColors = useMemo<MapCategoryColors>(() => ({
-        session, register: registration => dispatch(dfActions.registerCategoryColors(registration)),
-    }), [session, dispatch]);
+    const categoryColors = useMemo<MapCategoryColors>(() => ({ session }), [session]);
     const tablesKey = spec ? mapTables(spec).join('\u0000') : '';
     const annotations = useMemo(() => {
         const tables = new Set(tablesKey.split('\u0000').filter(Boolean));

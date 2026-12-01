@@ -61,6 +61,11 @@ def _same_timing(left: dict, right: dict) -> bool:
                else left.get(key) == right.get(key) for key in TIMING)
 
 
+def session_of(occurrence: dict) -> str:
+    """The session an occurrence ran in: its own ``scheduled-<id>``, unless it continued an earlier one."""
+    return occurrence.get("session") or "scheduled-" + occurrence["id"]
+
+
 class ScheduleStore:
     """The scheduler's index of workflow schedules, and their run history.
 
@@ -97,6 +102,9 @@ class ScheduleStore:
                 connection.execute("ALTER TABLE schedules ADD COLUMN scheduled INTEGER NOT NULL DEFAULT 1")
                 connection.execute("UPDATE schedules SET site = COALESCE(json_extract(config, '$.site'), ''), "
                                    "workflow = COALESCE(json_extract(config, '$.workflow'), '')")
+            if "session" not in {row["name"] for row in connection.execute("PRAGMA table_info(occurrences)")}:
+                # The session a run worked in; NULL is its own `scheduled-<id>` (design-docs/79).
+                connection.execute("ALTER TABLE occurrences ADD COLUMN session TEXT")
 
     @contextmanager
     def connection(self):
@@ -204,9 +212,27 @@ class ScheduleStore:
 
     def history(self, identifier: str) -> list[dict]:
         with self.connection() as connection:
-            return [dict(row) for row in connection.execute(
+            return [{**dict(row), "session": session_of(dict(row))} for row in connection.execute(
                 "SELECT * FROM occurrences WHERE schedule_id = ? ORDER BY scheduled_for DESC LIMIT 50",
                 (identifier,))]
+
+    def set_session(self, identifier: str, session: str):
+        with self.connection() as connection:
+            connection.execute("UPDATE occurrences SET session = ? WHERE id = ?", (session, identifier))
+
+    def session_of(self, identifier: str) -> str:
+        with self.connection() as connection:
+            row = connection.execute("SELECT * FROM occurrences WHERE id = ?", (identifier,)).fetchone()
+            return session_of(dict(row)) if row else "scheduled-" + identifier
+
+    def previous_run(self, schedule_id: str, before: str) -> dict | None:
+        """The schedule's last run before ``before`` that ran (not missed or skipped), with its session."""
+        with self.connection() as connection:
+            row = connection.execute(
+                "SELECT * FROM occurrences WHERE schedule_id = ? AND scheduled_for < ? "
+                "AND status NOT IN ('missed', 'skipped') ORDER BY scheduled_for DESC LIMIT 1",
+                (schedule_id, before)).fetchone()
+            return {**dict(row), "session": session_of(dict(row))} if row else None
 
     def claim_due(self, now: datetime) -> list[dict]:
         timestamp = now.astimezone(timezone.utc).isoformat()
@@ -273,6 +299,12 @@ class ScheduleStore:
         """Drop a finished occurrence whose session was deleted; active runs are kept."""
         with self.connection() as connection:
             connection.execute("DELETE FROM occurrences WHERE id=? AND status NOT IN ('running', 'retry')", (identifier,))
+
+    def forget_session(self, session: str):
+        """Drop the finished occurrences that ran in a deleted session; active runs are kept."""
+        with self.connection() as connection:
+            connection.execute("DELETE FROM occurrences WHERE status NOT IN ('running', 'retry') AND "
+                               "(session = ? OR (session IS NULL AND 'scheduled-' || id = ?))", (session, session))
 
     # Moving schedules from rows into workflow files, once (scheduler.migrate_to_files).
 

@@ -59,6 +59,7 @@ from data_formulator.agents.agent_utils import (
     ensure_output_variable_in_code,
 )
 from data_formulator.agents.client_utils import Client
+from data_formulator.agents.tool_calls import exception_text, prepare_tool_arguments
 from data_formulator.datalake.parquet_utils import df_to_safe_records
 from data_formulator.datalake.workspace_metadata import MemorySource
 
@@ -70,16 +71,16 @@ from data_formulator.analyst.skills import (
     build_registry,
 )
 from data_formulator.analyst.tools import build_tools
-from data_formulator.analyst.history import SessionHistory, close_unfinished
+from data_formulator.analyst.history import SessionHistory, close_unfinished, summarize
 from data_formulator.analyst.plan import RunPlan, read_plan, split_plan
 
 # The agent's request to move a referenced request to a thread of its own (see AnalystAgent._reference_note).
 # The title is taken greedily and its trailing markup stripped in Python: a lazy group before a trailing run
 # backtracks quadratically on a long line.
 _NEW_THREAD_LINE = re.compile(r"^[ \t>*_#]*New thread:\**[ \t]*(.*)$\n?", re.MULTILINE | re.IGNORECASE)
-from data_formulator.analyst.session_files import render_session_context, render_turn_context
+from data_formulator.analyst.session_files import SessionFiles, outline, render_session_context, render_turn_context
 from data_formulator.analyst.session_layer import SessionLayer, load_saved_state
-from data_formulator.analyst.session_layer.layer import seen_versions
+from data_formulator.analyst.session_layer.layer import has_seen_index
 from data_formulator.analyst.tool_records import tool_call_record
 from data_formulator.analyst.workspace_inputs import (
     WorkspaceInputManifest,
@@ -901,11 +902,13 @@ class AnalystAgent:
                 else:
                     self._rehydrate_loaded_skills(stored)
                     continued = True
-                logger.info("[AnalystAgent] %s", "continuing the session's conversation" if continued
+                logger.info("[AnalystAgent] %s", f"continuing the session's conversation ({why})" if continued
                             else f"fresh start ({why})")
                 trajectory = self._build_initial_messages(
                     user_question, attached_images=attached_images, scratch_files=scratch_files,
                     history=stored, preloads=self._preload_messages(preloads),
+                    # A conversation that does not show the session (it was summarized) gets it whole.
+                    full_context=stored is not None and not has_seen_index(stored),
                 )
                 turn_start = 1 + len(stored or [])
                 rlog.log(
@@ -930,7 +933,8 @@ class AnalystAgent:
                 if paused is not None:
                     continued, turn_start = bool(paused.get("continued")), int(paused.get("start") or 1)
                 # What changed in the session while the run was paused, before the user's reply.
-                changes = self._run_payload["session_layer"].changes(seen_versions(trajectory))
+                changes = render_turn_context(
+                    SimpleNamespace(workspace=self.workspace, payload=self._run_payload), trajectory)
                 at = max((index for index, message in enumerate(trajectory) if message.get("role") == "assistant"),
                          default=len(trajectory) - 1) + 1
                 # Tool results stay right after the call they answer.
@@ -946,6 +950,7 @@ class AnalystAgent:
             def commit() -> None:
                 if self._take_open_turn() is not None:
                     history.commit(self.client.model, trajectory[turn_start:], continued=continued)
+                    self._refresh_summary(history)
 
             while True:
                 iteration += 1
@@ -1096,6 +1101,27 @@ class AnalystAgent:
             raise
         finally:
             rlog.close()
+
+    def _refresh_summary(self, history: SessionHistory) -> None:
+        """Keep the conversation's summary ready, in the background, for when it is too large to resend."""
+        try:
+            due = history.summary_due()
+        except Exception:
+            logger.debug("Could not check the conversation's summary", exc_info=True)
+            return
+        if due is None:
+            return
+        client = self.client
+
+        def work() -> None:
+            try:
+                history.store_summary(summarize(client, due["previous"], due["messages"]), due["covers"],
+                                      due["fingerprint"])
+            except Exception:
+                logger.warning("Could not summarize the conversation", exc_info=True)
+
+        threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True,
+                         name="summarize-conversation").start()
 
     def _take_open_turn(self) -> dict[str, Any] | None:
         """The run's turn, taken once: by its commit, its pause, or save_unfinished."""
@@ -1782,7 +1808,8 @@ class AnalystAgent:
             "- Requests in a session continue one conversation. A later request (and a paused run when it "
             "resumes) starts with **[SESSION CHANGES]**: what changed since your last look — including your own "
             "new work and the user's edits — and where the user is now (canvas and thread), with what is on the "
-            "canvas when it is new or changed. Only what it lists changed: reuse what you already read and computed, "
+            "canvas when it is new or changed, and the focused thread's latest steps when it changed or you switched "
+            "threads. Only what it lists changed: reuse what you already read and computed, "
             "and reread only changed items you rely on. The user may switch threads between requests; work from "
             "where they are now.",
             "- Charts in the session already exist: build on them or reference them; do not re-create an "
@@ -1860,6 +1887,7 @@ class AnalystAgent:
         scratch_files: list[str] | None = None,
         history: list[dict] | None = None,
         preloads: list[dict] | None = None,
+        full_context: bool = False,
     ) -> list[dict]:
         """The system prompt, then one message: the session as files (design-docs/61), then the request.
         Continuing a session's conversation (design-docs/63), the stored ``history`` comes before the message,
@@ -1868,7 +1896,8 @@ class AnalystAgent:
         from types import SimpleNamespace
 
         ctx = SimpleNamespace(workspace=self.workspace, payload=getattr(self, "_run_payload", None) or {})
-        context = render_turn_context(ctx, history) if history is not None else render_session_context(ctx)
+        context = (render_turn_context(ctx, history) if history is not None and not full_context
+                   else render_session_context(ctx))
         user_content = f"{context}\n\n" if context else ""
 
         # Non-image attachments were uploaded to the workspace scratch/ folder
@@ -1896,7 +1925,7 @@ class AnalystAgent:
             )
 
         if self._references:
-            user_content += self._reference_note()
+            user_content += self._reference_note(context)
         user_content += self._background_task_note()
         user_content += now_note(getattr(self, "_timezone", None))
 
@@ -2002,18 +2031,26 @@ class AnalystAgent:
                 "can stop them). Use wait_tasks (terminal skill) or their logs to follow up when relevant; do not restart one the user stopped "
                 "unless they ask.\n" + describe_tasks(tasks, lines=3) + "\n\n")
 
-    def _reference_note(self) -> str:
-        """What the request is about: an earlier result in its thread, and the run's one chance to start a new thread."""
-        layer = (getattr(self, "_run_payload", None) or {}).get("session_layer")
+    def _reference_note(self, shown: str = "") -> str:
+        """What the request is about: an earlier result in its thread, as it is now (unless ``shown`` already holds
+        it whole), and the run's one chance to start a new thread."""
+        payload = getattr(self, "_run_payload", None) or {}
+        layer = payload.get("session_layer")
+        files = SessionFiles(SimpleNamespace(workspace=self.workspace, payload=payload)) if layer is not None else None
         items = []
         for item in self._references:
             path = layer.output_path(str(item["id"])) if layer is not None else str(item["id"])
             label = str(item.get("label") or "").strip()
             items.append(f"- `{path}`" + (f' "{label}"' if label else ""))
+            if files is not None and f"[ON THE CANVAS] `{path}`" not in shown and (now := outline(path, files)):
+                items.append("\n".join("  " + line for line in now.splitlines()))
         return (
             "[REFERENCE]\n\n"
             "The user asked this about an earlier result in their thread:\n"
             + "\n".join(items) + "\n\n"
+            "This result is the subject of the request (\"this\", \"it\"), even when later steps follow it in the "
+            "thread. A change to how it looks (layout, style, size, wording) is made to it in place, keeping its "
+            "form unless the user asks for a different one.\n\n"
             "The request is added at the end of that thread. If it starts a separate line of analysis rather "
             "than continuing the thread, write the line `New thread: <a few words>` at the start of your first "
             "message; it then opens a thread of its own from that result.\n\n"
@@ -2096,6 +2133,8 @@ class AnalystAgent:
                 messages.append({"role": "user", "content": _CHECK_IN_NOTE})
                 rlog.log("check_in", iteration=outer_iteration, round=round_idx + 1)
             tools = self._current_tools()
+            tool_parameters = {spec["function"]["name"]: spec["function"].get("parameters")
+                               for spec in tools if isinstance(spec.get("function"), dict)}
             rlog.log("llm_request", iteration=outer_iteration,
                      round=round_idx + 1,
                      messages_count=len(messages),
@@ -2222,10 +2261,8 @@ class AnalystAgent:
 
                 for tc in readonly_calls:
                     tool_name = tc.function.name
-                    try:
-                        tool_args = json.loads(tc.function.arguments)
-                    except json.JSONDecodeError:
-                        tool_args = {}
+                    tool_args, argument_problem = prepare_tool_arguments(
+                        tc.function.arguments, tool_parameters.get(tool_name))
 
                     yield {
                         "type": "tool_start",
@@ -2241,7 +2278,20 @@ class AnalystAgent:
                     tool_t0 = time.time()
                     tool_status = "ok"
 
-                    if tool_name == "execute_python_script":
+                    if argument_problem:
+                        tool_content = f"[ARGUMENTS NOT USABLE] {argument_problem}"
+                        tool_status = "error"
+                        yield {
+                            "type": "tool_result",
+                            "tool": tool_name,
+                            "tool_call_id": tc.id,
+                            "status": tool_status,
+                            "error": tool_content,
+                            "record": tool_call_record(
+                                call_id=tc.id, tool=tool_name, args=tool_args, output=None,
+                                error=tool_content, status=tool_status, started=tool_t0, ended=time.time()),
+                        }
+                    elif tool_name == "execute_python_script":
                         result = self._run_explore_code(
                             tool_args.get("code", ""),
                             input_tables or [],
@@ -2306,7 +2356,7 @@ class AnalystAgent:
                                 self._run_payload["workspace_inputs"] = skill_ctx.payload["workspace_inputs"]
                         except Exception as exc:
                             logger.warning("[AnalystAgent] Skill tool %r failed", tool_name, exc_info=exc)
-                            result = ToolResult(text=f"Tool '{tool_name}' failed: {exc}")
+                            result = ToolResult(text=f"Tool '{tool_name}' failed: {exception_text(exc)}")
                             tool_status = "error"
                         tool_content = result.text
                         if result.images:
@@ -2464,16 +2514,19 @@ class AnalystAgent:
         dropped_actions = [tc.function.name for tc in action_calls[1:]]
         dropped_readonly = [tc.function.name for tc in readonly_calls]
 
-        try:
-            action_data = json.loads(chosen.function.arguments)
-        except json.JSONDecodeError:
-            action_data = {}
-        if not isinstance(action_data, dict):
-            action_data = {}
+        argument_problem = None
         if chosen_name in self.registry.external_actions:
+            try:
+                action_data = json.loads(chosen.function.arguments)
+            except json.JSONDecodeError:
+                action_data = {}
+            if not isinstance(action_data, dict):
+                action_data = {}
             # A third party's schema: keep the arguments exactly as written, apart from our own fields.
             action_data = {"action": chosen_name, "arguments": action_data}
         else:
+            action_data, argument_problem = prepare_tool_arguments(
+                chosen.function.arguments, self.registry.action_parameters(chosen_name))
             _rescue_unpack_json_strings(action_data)
             action_data["action"] = chosen_name
 
@@ -2496,8 +2549,8 @@ class AnalystAgent:
         # skill handler's own validation). Missing fields → correct + retry.
         required = self.registry.action_required_fields(chosen_name)
         missing = _missing_action_fields(required, action_data)
-        if missing:
-            correction = (
+        if argument_problem or missing:
+            correction = argument_problem or (
                 f"The '{chosen_name}' action is missing required field(s): "
                 f"{', '.join(missing)}. Call it again with those fields filled in."
             )
@@ -2507,12 +2560,13 @@ class AnalystAgent:
                 "content": f"ERROR: {correction}",
             })
             rlog.log("tool_execution", iteration=outer_iteration, tool=chosen_name,
-                     input_summary="action_missing_fields",
-                     output_summary=", ".join(missing), latency_ms=0, status="error")
-            logger.warning("[AnalystAgent] Action '%s' missing fields %s, requesting retry",
-                           chosen_name, missing)
+                     input_summary="action_arguments_not_usable" if argument_problem else "action_missing_fields",
+                     output_summary=argument_problem or ", ".join(missing), latency_ms=0, status="error")
+            logger.warning("[AnalystAgent] Action '%s' %s, requesting retry", chosen_name,
+                           f"arguments not usable: {argument_problem}" if argument_problem else f"missing fields {missing}")
+            self._log_failure(chosen_name, correction, action_data, chosen.id)
             yield {"type": "tool_result", "tool": chosen_name, "status": "error",
-                   "error": f"Missing fields: {', '.join(missing)}"}
+                   "error": argument_problem or f"Missing fields: {', '.join(missing)}"}
             return False
 
         # Answer the action's tool call with a placeholder so the trajectory is

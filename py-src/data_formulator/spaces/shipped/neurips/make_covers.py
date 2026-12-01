@@ -79,6 +79,28 @@ MAP_FRAME = """() => {
 }""" % CANVAS
 
 
+# A chart's drawing (its title and plot, not the canvas toolbar or the table under it).
+CHART_FRAME = """() => {
+    const canvas = document.querySelector('%s');
+    const chart = canvas.querySelector('.vega-embed');
+    if (!chart || canvas.querySelector('iframe')) return null;
+    // The canvas toolbar's buttons and zoom slider, above the drawing.
+    canvas.querySelectorAll('button, .MuiSlider-root').forEach(control => {
+        if (!chart.contains(control)) control.style.visibility = 'hidden';
+    });
+    const box = chart.getBoundingClientRect();
+    return { x: box.x, y: box.y, width: box.width, height: box.height };
+}""" % CANVAS
+
+
+def chart_clip(box: dict, padding: float = 0.06) -> dict:
+    """A 16:10 box around a chart's drawing, with a margin; any room to spare goes below it."""
+    width, height = box["width"] * (1 + 2 * padding), box["height"] * (1 + 2 * padding)
+    width, height = max(width, height * RATIO), max(height, width / RATIO)
+    return {"x": box["x"] + box["width"] / 2 - width / 2, "y": box["y"] - box["height"] * padding,
+            "width": width, "height": height}
+
+
 def map_clip(found: dict, padding: float = 0.04, trim: float = 0.1) -> dict:
     """A 16:10 box around a map's marks (with a margin), kept within the map.
 
@@ -110,7 +132,8 @@ def fit_canvas(page) -> None:
 
 
 def picture(page, out: Path, title: str) -> None:
-    """The story's map, cropped to its countries, or its app as the canvas shows it (its top), without controls."""
+    """The story's map, cropped to its countries, its chart's drawing, or its app as the canvas shows it (its top),
+    without controls."""
     # The story's own tab, in case the visitor's session (reopened, not imported again) shows something else.
     # Its name, at the start: a canvas tab's name also has its close button's, and another file's may contain it.
     page.get_by_role("tab", name=re.compile("^" + re.escape(title) + r"(\s|$)")).first.click()
@@ -118,9 +141,12 @@ def picture(page, out: Path, title: str) -> None:
     page.evaluate(HIDE_CHROME, CHROME)
     page.evaluate("() => document.querySelector('[aria-label=\"View system messages\"]')?.style.setProperty('visibility', 'hidden')")
     found = page.evaluate(MAP_FRAME)
+    chart = None if found else page.evaluate(CHART_FRAME)
     page.wait_for_timeout(300)
     if found:
         page.screenshot(path=str(out), clip=map_clip(found))
+    elif chart:
+        page.screenshot(path=str(out), clip=chart_clip(chart))
     else:
         box = page.locator(CANVAS).bounding_box()
         page.screenshot(path=str(out), clip={**box, "height": min(box["height"], box["width"] / RATIO)})
@@ -134,12 +160,22 @@ def open_story(browser, url: str, starter: dict, story: dict):
     page.get_by_role("tab", name=starter["kicker"]).click()
     # A story's card (or, for a session with chapters, its cover) is a button named by the story's headline.
     page.get_by_role("button", name=re.compile(re.escape(story["headline"]))).first.click()
-    page.wait_for_selector(f'{CANVAS} svg, {CANVAS} iframe', timeout=60_000)
+    page.wait_for_selector(f'{CANVAS} svg, {CANVAS} canvas, {CANVAS} iframe', timeout=60_000)
     page.wait_for_load_state("networkidle")
     # Maps and apps draw after their data arrives; give them time to settle.
     page.wait_for_timeout(6000)
     fit_canvas(page)
     return context, page
+
+
+def lead_title(state: dict) -> str:
+    """The name of the tab a story opens on: its lead map or app, chart or report."""
+    focus = state["focusedId"]
+    if focus["type"] == "chart":
+        return next(chart["title"] for chart in state["charts"] if chart["id"] == focus["chartId"])
+    if focus["type"] == "report":
+        return next(report["title"] for report in state["generatedReports"] if report["id"] == focus["reportId"])
+    return next(node["displayName"] for node in state["fileNodes"] if node["path"] == focus["fileName"])
 
 
 def main() -> None:
@@ -160,9 +196,8 @@ def main() -> None:
             context, page = open_story(browser, args.url.rstrip("/"), starter, story)
             try:
                 state = json.loads((STORIES / story["id"] / "state.json").read_text(encoding="utf-8"))
-                lead = next(node for node in state["fileNodes"] if node["path"] == state["focusedId"]["fileName"])
                 image = story.get("image") or f"stories/{story['id']}.png"
-                picture(page, args.out / Path(image).name, lead["displayName"])
+                picture(page, args.out / Path(image).name, lead_title(state))
             finally:
                 context.close()
         browser.close()

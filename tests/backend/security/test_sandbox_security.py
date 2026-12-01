@@ -133,6 +133,10 @@ class TestLocalSandboxAuditRegressions:
         result = run_code("open('notes.txt', 'w').write('x')")
         assert "scratch/" in result["error_message"]
 
+    def test_an_error_without_a_message_names_the_line_that_raised_it(self, run_code):
+        result = run_code("rows = [1, 2]\n\nassert len(rows) == 3\nout = None")
+        assert result["error_message"] == "Error: AssertionError - raised at line 3: assert len(rows) == 3"
+
     def test_temp_files_and_time_zones_work(self, run_code):
         result = run_code(
             "import tempfile, pandas as pd\n"

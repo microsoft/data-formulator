@@ -1323,7 +1323,14 @@
     "notScheduled": "Non planifié",
     "instructions": "Instructions",
     "instructionsPlaceholder": "Facultatif : quelles entrées utiliser, sur quoi se concentrer",
-    "runMissed": "Manquée le {{time}}. Cliquez pour l’exécuter maintenant."
+    "runMissed": "Manquée le {{time}}. Cliquez pour l’exécuter maintenant.",
+    "sessions": "Sessions",
+    "newSessionEachRun": "Une nouvelle session à chaque exécution",
+    "continueSession": "Poursuivre la session de la dernière exécution",
+    "newSessionHelp": "Chaque exécution démarre dans sa propre nouvelle session.",
+    "continueSessionHelp": "Chaque exécution complète la session de la précédente lorsque celle-ci s’est terminée : ses tableaux, fichiers et fils s’accumulent.",
+    "runsPerSession": "exécutions par session",
+    "continueSessionFact": "Poursuivre la session de la dernière exécution, jusqu’à {{count}} exécutions"
   },
   "administration": {
     "addConnection": "Ajouter une connexion de données",

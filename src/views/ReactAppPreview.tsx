@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useTheme } from '@mui/material/styles';
 
@@ -15,6 +15,7 @@ import { dfSelectors, type DataFormulatorState } from '../app/dfSlice';
 import type { Chart, DictTable, FieldItem, FieldSemanticsInfo } from '../components/ComponentType';
 import { appChartSpecs } from '../app/sessionFiles';
 import { appThemes, useSavedThemes } from '../app/savedThemes';
+import { sessionPins } from '../app/categoryColors';
 import { AppSandbox, useAppSourceResolver, useAppTheme, type AppCapture } from './AppSandbox';
 import { appLook } from '../app/look';
 import type { Density } from '../app/reactApp/runtime/density';
@@ -88,6 +89,10 @@ export const ReactAppPreview: FC<{
     // The user's saved themes, which the app uses by id like presets.
     const savedThemeList = useSavedThemes();
     const themes = useMemo(() => appThemes(savedThemeList), [savedThemeList]);
+    // The session's category colours, read when the app loads: a value the canvas later colours does not reload it.
+    const openCategoryColors = useSelector(dfSelectors.getSessionCategoryColors);
+    const categoryColorsRef = useRef(openCategoryColors);
+    categoryColorsRef.current = session ? { assignment: {}, pins: sessionPins(session.tableSemantics) } : openCategoryColors;
     // The optional modules the app uses (d3, lodash, map boundaries), loaded before it runs.
     const [optional, setOptional] = useState<{ sources: string[] } | { error: string } | null>(null);
     useEffect(() => {
@@ -109,7 +114,8 @@ export const ReactAppPreview: FC<{
                 ...optional.sources, mountScript(compiled.code)],
             theme,
             kitStylesheet: hostVariablesStylesheet(),
-            config: { channel, hostOrigin: window.location.origin, manifest, theme, paletteKey, look, semantics, charts, themes, density },
+            config: { channel, hostOrigin: window.location.origin, manifest, theme, paletteKey, look, semantics, charts, themes, density,
+                categoryColors: categoryColorsRef.current },
         });
     // `chartsKey` stands for `charts`: the app reloads only when a chart it can draw really changes.
     }, [compiled, optional, manifest, theme, paletteKey, look, semantics, chartsKey, themes, density, capture?.script]);

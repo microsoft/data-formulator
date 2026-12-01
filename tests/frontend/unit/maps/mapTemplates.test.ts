@@ -53,7 +53,8 @@ describe('map templates', () => {
         const base = { template: 'choropleth', data: { table: 't' }, encoding: { region: 'state', color: 'winner' } };
         expect(compileTemplate({ ...base, properties: { colors } }).layers[0].color).toMatchObject({ field: 'winner', colors });
         expect(templateErrors({ ...base, properties: { colors: { Republican: 'not a colour!' } } })).toEqual([
-            'properties.colors must map category values to CSS colours, such as {"Republican": "#d62728"}.']);
+            'properties.colors must map category values to CSS colours or roles (positive, negative, neutral), such as {"Republican": "#d62728", "Excluded": "negative"}.']);
+        expect(templateErrors({ ...base, properties: { colors: { Excluded: 'negative' } } })).toEqual([]);
     });
 
     it('fixes colour breaks and size ranges, so a follow-up map compares with an earlier one', () => {

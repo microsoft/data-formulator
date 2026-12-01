@@ -35,7 +35,7 @@ import { classifyInputSourceTransition, shouldShowInputSourceTransition } from '
 import { CATALOG_TABLE_ITEM } from '../components/DndTypes';
 import type { CatalogTableDragItem } from '../components/DndTypes';
 import { hiddenScrollbarSx, OverlayScrollbar, ScrollFadeEdge, useScrollFade } from '../components/ScrollFade';
-import { CHAT_RUN_MIN_ENTRIES, THREAD_SEGMENT_BUDGET, leadPartBudget, weighThreadBlocks, wrapThreadBlocks } from './threadLayout';
+import { ARTIFACT_LAYOUT_HEIGHT, CHAT_RUN_MIN_ENTRIES, THREAD_PART_HEIGHT, wrapThreadBlocks } from './threadLayout';
 import { loadTable } from '../app/tableThunks';
 import { AppDispatch } from '../app/store';
 import { WorkflowProgress } from './WorkflowPanel';
@@ -2243,6 +2243,12 @@ let SingleThreadGroupView: FC<{
                     ...(animateToggle ? { animation: `${unfoldRun} 260ms cubic-bezier(0.2, 0.8, 0.2, 1) ${Math.min(runIndex - runRange[0], 6) * 35}ms both`,
                         '@media (prefers-reduced-motion: reduce)': { animation: 'none' } } : {}) }}>
                 {run.blocks.map(block => <Box key={block.key} data-thread-flow-block={block.key}
+                    // Measured for where the thread breaks only when drawn whole: folded into a stack it is drawn
+                    // short, and that height would move the break, which can unfold it again, and so on.
+                    data-thread-nodes={block.indices.some(index => { const stack = stackOf.get(index); return stack && !stackOpen(stack); })
+                        ? undefined
+                        : [...new Set(block.indices.flatMap(index =>
+                            [timelineItems[index].turnId, timelineItems[index].outputNodeId].filter(Boolean)))].join(' ')}
                     sx={{ breakInside: 'avoid', minWidth: 0 }}>
                     {block.indices.map(index => {
                         const item = timelineItems[index];
@@ -2397,29 +2403,19 @@ function estimateThreadHeight(
 }
 
 /**
- * `lead` places the first piece (the shelf) for good, so the first thread never moves between columns as it
- * grows: 'with-next' keeps the next piece under it in the first column, 'alone' gives it the first column.
+ * Packs thread pieces (the shelf, threads and sub-threads, already broken) into columns in order. Breaking a
+ * thread into pieces is separate (see wrapThreadBlocks); this only wraps whole pieces.
  */
 function computeThreadColumnLayout(
     heights: number[],
     numColumns: number,
     columnHeight: number,
-    lead?: 'with-next' | 'alone',
 ): number[][] {
     if (heights.length === 0) return [];
     if (heights.length === 1) return [[0]];
 
     const cols = Math.min(numColumns, heights.length);
     if (cols <= 1) return [heights.map((_, i) => i)];
-
-    if (lead === 'with-next') {
-        return computeThreadColumnLayout([heights[0] + heights[1], ...heights.slice(2)], numColumns, columnHeight)
-            .map(column => column.flatMap(i => i === 0 ? [0, 1] : [i + 1]));
-    }
-    if (lead === 'alone') {
-        return [[0], ...computeThreadColumnLayout(heights.slice(1), cols - 1, columnHeight)
-            .map(column => column.map(i => i + 1))];
-    }
 
     return layoutPreserveOrder(heights, cols, columnHeight);
 }
@@ -2733,14 +2729,16 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         const entries = Object.entries(threadExpansion).filter(([key]) => key.startsWith(`${workspaceId}:`));
         if (entries.length) localStorage.setItem(`df_thread_expansion:${workspaceId}`, JSON.stringify(Object.fromEntries(entries)));
     }, [threadExpansion, workspaceId]);
-    // Where each long thread breaks into sub-threads (the turns that start them), kept once made.
+    // Where each long thread breaks into sub-threads (the turns that start them), kept once made. Breaks made by the
+    // column height (`df_thread_segments`) split nearly every request off, so those are dropped.
     const [threadBreaks, setThreadBreaks] = useState<Record<string, string[]>>({});
     // Breaks found during render; the effect below keeps them.
     const pendingBreaksRef = useRef<Record<string, string[]>>({});
     useEffect(() => {
         if (!workspaceId) return;
+        localStorage.removeItem(`df_thread_segments:${workspaceId}`);
         try {
-            const saved = JSON.parse(localStorage.getItem(`df_thread_segments:${workspaceId}`) || '{}');
+            const saved = JSON.parse(localStorage.getItem(`df_thread_breaks:${workspaceId}`) || '{}');
             const valid = Object.entries(saved ?? {}).filter((entry): entry is [string, string[]] =>
                 Array.isArray(entry[1]) && entry[1].every(id => typeof id === 'string'));
             setThreadBreaks(Object.fromEntries(valid));
@@ -2753,7 +2751,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         setThreadBreaks(previous => {
             const next = { ...previous, ...pending };
             const own = Object.entries(next).filter(([key]) => key.startsWith(`${workspaceId}:`));
-            localStorage.setItem(`df_thread_segments:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
+            localStorage.setItem(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
             return next;
         });
     });
@@ -2762,6 +2760,10 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     const threadPanelHeight = measuredPanelHeight ?? 600;
     const [measuredShelfHeight, setMeasuredShelfHeight] = useState<number>();
     const [measuredEntryHeights, setMeasuredEntryHeights] = useState<Record<string, number>>({});
+    // How tall each drawn block of a thread is (px), with the thread nodes it shows, for where threads break. Blocks of
+    // collapsed parts keep the height they had when last drawn.
+    const [measuredFlowBlocks, setMeasuredFlowBlocks] = useState<Record<string, { ids: string[]; height: number }>>({});
+    useEffect(() => { setMeasuredFlowBlocks({}); }, [workspaceId]);
     const layoutSignatureRef = useRef<string>();
     const [isDragOver, setIsDragOver] = useState(false);
 
@@ -2959,8 +2961,8 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     };
     /**
      * The artifacts some thread nodes produced, in order: each chart (standing for its table), each
-     * derived or loaded table with no chart, and each report, app, file and workflow definition. A
-     * sub-thread holds about THREAD_SEGMENT_BUDGET of them; the collapsed view shows all but the tables.
+     * derived or loaded table with no chart, and each report, app, file and workflow definition. The
+     * collapsed view shows all but the tables.
      */
     const threadOutputsOf = (nodeIds: string[]): ThreadOutput[] => {
         const outputs: ThreadOutput[] = [];
@@ -3070,14 +3072,10 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     if (inputTables.length > 0 || workspaceFiles.length > 0 || externalReferenceCount > 0 || pendingTableCount > 0) {
         allThreadEntries.push({ key: 'source-shelf', isShelf: true });
     }
-    // With columns to continue in, the first thread starts under the shelf and its first part holds only what fits
-    // there (header aside); the rest continues in the next column. Under a tall shelf, leaving less than 60% of the
-    // column (leadBudget 0), the shelf keeps
-    // the first column and threads start in the next. Either way the first thread never moves as it grows.
-    // Only from measured heights: breaks are kept once made, so one made from a guess would stay.
-    const leadBudget = allThreadEntries.length && fittableColumns >= 2
-        && measuredPanelHeight !== undefined && measuredShelfHeight !== undefined
-        ? leadPartBudget(threadPanelHeight - shelfHeight - THREAD_HEADER_HEIGHT, threadPanelHeight) : undefined;
+    // About ARTIFACT_LAYOUT_HEIGHT for each thing a block made (a data load's tables and files show as one compact
+    // list); a block of conversation alone, a fifth of that.
+    const estimateBlockHeight = (nodeIds: string[]) => ARTIFACT_LAYOUT_HEIGHT * Math.max(0.2, nodeIds.reduce((sum, id) =>
+        sum + (threadGraph.kindOf(id) === 'artifact-set' ? Math.min(1, threadOutputsOf([id]).length) : threadOutputsOf([id]).length), 0));
     threadSpecs.forEach((thread, index) => {
         const expansionKey = `${activeWorkspace?.id || ''}:${thread.key}`;
         const isLatest = thread === latestThread;
@@ -3095,18 +3093,34 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
             threadLabel: t('dataThread.threadIndex', { index: String(index + 1) }),
             threadName: t('dataThread.threadIndex', { index: String(index + 1) }),
         };
-        // A long thread breaks into sub-threads by what it made, at its blocks, like words wrapping
-        // on a line; each sub-thread has its own header, opens and collapses on its own, and packs into
-        // columns like threads do. Breaks once made are kept (sealed), so later turns or edits move none.
+        // A long thread breaks into sub-threads of about THREAD_PART_HEIGHT (some four or five turns) at its blocks,
+        // like words wrapping on a line, by the room each takes: its height as drawn, else an estimate. The panel's
+        // size plays no part: each sub-thread has its own header, opens and collapses on its own, and packs into
+        // columns like threads do. Breaks once made are kept (sealed), so later turns or edits move none; they are
+        // made only from drawn heights, as one from a guess would stay.
         const blocks = threadBlocksOf(thread);
         const sealed = (threadBreaks[expansionKey] || []).map(id => blocks.findIndex(block => block.start === id));
-        // A long stretch of conversation between results counts as one artifact (weighThreadBlocks).
-        const starts = wrapThreadBlocks(weighThreadBlocks(blocks.map(block => block.nodeIds.map(id => {
-            const made = threadOutputsOf([id]).length;
-            return made || (threadGraph.kindOf(id) === 'turn' ? 'chat' as const : 'skip' as const);
-        }))), THREAD_SEGMENT_BUDGET, sealed, index === 0 && leadBudget ? leadBudget : THREAD_SEGMENT_BUDGET);
+        // Each drawn block's height goes to the request holding any of the nodes it shows (it may show nodes no request
+        // lists, as a run's steps); a request none of whose blocks is drawn is estimated.
+        const blockOfNode = new Map<string, number>();
+        blocks.forEach((block, at) => block.nodeIds.forEach(id => {
+            for (const node of [id, ...threadGraph.membersOf(id)]) if (!blockOfNode.has(node)) blockOfNode.set(node, at);
+        }));
+        const drawnHeights = blocks.map(() => 0);
+        const drawn = blocks.map(() => false);
+        for (const { ids, height } of Object.values(measuredFlowBlocks)) {
+            const at = ids.map(id => blockOfNode.get(id)).find(index => index !== undefined);
+            if (at === undefined) continue;
+            drawnHeights[at] += height;
+            drawn[at] = true;
+        }
+        const heights = blocks.map((block, at) => drawn[at] ? drawnHeights[at] : estimateBlockHeight(block.nodeIds));
+        // A part starts only at a request after one that made something: a run of exchanges that made nothing (asking,
+        // answering, tweaking) is one conversation, never cut.
+        const cuttable = blocks.map((block, at) => at > 0 && !!block.start && threadOutputsOf(blocks[at - 1].nodeIds).length > 0);
+        const starts = wrapThreadBlocks(heights, THREAD_PART_HEIGHT, sealed, cuttable);
         const breaks = starts.slice(1).map(start => blocks[start].start!);
-        if (breaks.join() !== (threadBreaks[expansionKey] || []).join()) pendingBreaksRef.current[expansionKey] = breaks;
+        if (drawn.every(Boolean) && breaks.join() !== (threadBreaks[expansionKey] || []).join()) pendingBreaksRef.current[expansionKey] = breaks;
         if (starts.length === 1) { allThreadEntries.push(entry); return; }
         const blockStarts = new Set(blocks.flatMap(block => block.start ? [block.start] : []));
         // Each part's entry key, open/collapsed key, and label ("thread - 1", then "thread - 1.2", …).
@@ -3137,8 +3151,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         update: updateThreadScrollFade,
     } = useScrollFade(threadScrollRef, allThreadEntries.length);
 
-    // `next` is the entry below this one in its column: a part continued right there needs no link to it.
-    let renderThreadEntry = (entry: ThreadEntry, next?: ThreadEntry) => {
+    let renderThreadEntry = (entry: ThreadEntry) => {
         const entrySx = {
             backgroundColor: paper(),
             borderRadius: radius.md,
@@ -3171,7 +3184,8 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
                 sx={{ ...entrySx, breakInside: 'avoid' }} />;
         }
 
-        const continuesIn = entry.continuesIn && next?.key !== entry.continuesIn.key ? entry.continuesIn : undefined;
+        // A part always names the part that continues it, even right below: parts stay apart, each its own piece.
+        const continuesIn = entry.continuesIn;
         return <SingleThreadGroupView
             key={entry.key}
             thread={entry.thread!}
@@ -3219,13 +3233,21 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
             const key = element.dataset.threadEntry!;
             if (element.offsetHeight <= 0 || (!relayout && key in measuredEntryHeights)) continue;
             const style = getComputedStyle(element);
-            // Packed without its "continues in" link, which shows only when the next part is not right below:
-            // counting it would let hiding the link move the next part, and showing it move it back.
-            const link = element.querySelector<HTMLElement>('[data-thread-continues]')?.offsetHeight ?? 0;
-            const height = Math.ceil((element.offsetHeight - link + parseFloat(style.marginTop || '0') + parseFloat(style.marginBottom || '0')) / 24) * 24;
+            const height = Math.ceil((element.offsetHeight + parseFloat(style.marginTop || '0') + parseFloat(style.marginBottom || '0')) / 24) * 24;
             if (measuredEntryHeights[key] !== height) entryHeightUpdates[key] = height;
         }
         if (Object.keys(entryHeightUpdates).length) setMeasuredEntryHeights(previous => ({ ...previous, ...entryHeightUpdates }));
+        const blockUpdates: Record<string, { ids: string[]; height: number }> = {};
+        for (const element of threadScrollRef.current?.querySelectorAll<HTMLElement>('[data-thread-nodes]') || []) {
+            const ids = (element.dataset.threadNodes || '').split(' ').filter(Boolean);
+            const key = element.dataset.threadFlowBlock;
+            if (!key || !ids.length || element.offsetHeight <= 0) continue;
+            const known = measuredFlowBlocks[key];
+            if (!known || (relayout && (Math.abs(known.height - element.offsetHeight) >= 12 || known.ids.join() !== ids.join()))) {
+                blockUpdates[key] = { ids, height: element.offsetHeight };
+            }
+        }
+        if (Object.keys(blockUpdates).length) setMeasuredFlowBlocks(previous => ({ ...previous, ...blockUpdates }));
     });
 
     useEffect(() => {
@@ -3254,9 +3276,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         return Math.ceil(estimateThreadHeight(ids.filter(id => threadGraph.isItem(id)).length,
             ids.filter(id => threadGraph.isMessage(id)).length, chartCount));
     });
-    // A first part that runs a little past the bottom stays under the shelf: moving it would be the jump this avoids.
-    const lead = leadBudget === undefined || allThreadEntries.length < 2 ? undefined : leadBudget ? 'with-next' : 'alone';
-    const entrySegments = computeThreadColumnLayout(entryHeights, fittableColumns, threadPanelHeight, lead)
+    const entrySegments = computeThreadColumnLayout(entryHeights, fittableColumns, threadPanelHeight)
         .map(indices => indices.map(index => allThreadEntries[index]));
 
     let view = hasContent ? (
@@ -3300,7 +3320,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
                 {entrySegments.map((entries, index) => <Box key={index}
                     data-thread-segment={index} data-thread-column={index} sx={{ minWidth: 0 }}>
                     <OpenedChatContext.Provider value={openedChat}>
-                        {entries.map((entry, entryIndex) => renderThreadEntry(entry, entries[entryIndex + 1]))}
+                        {entries.map(entry => renderThreadEntry(entry))}
                     </OpenedChatContext.Provider>
                 </Box>)}
             </Box>

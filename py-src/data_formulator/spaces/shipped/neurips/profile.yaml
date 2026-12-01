@@ -47,7 +47,7 @@ chart_theme:
     series:
       single: "#2f5bea"
       categorical: ["#2f5bea", "#f2a03d", "#18a87b", "#e0457b", "#7b5cd6", "#3cb7d8"]
-      categoricalExtended: ["#2f5bea", "#f2a03d", "#18a87b", "#e0457b", "#7b5cd6", "#3cb7d8", "#1b1f3b", "#9aa5c4", "#c97c2b"]
+      categoricalExtended: ["#2f5bea", "#f2a03d", "#18a87b", "#e0457b", "#7b5cd6", "#3cb7d8", "#8c2d19", "#7f6000", "#1f4e79", "#4d9221"]
       sequential: {stops: ["#dfe7fd", "#a9bdf8", "#7193f2", "#4170ec", "#2246c7"], space: lab}
       diverging: {stops: ["#e0457b", "#f0a3bd", "#f2f2f2", "#9db3f5", "#2f5bea"], space: lab}
     accent: "#2f5bea"
@@ -291,3 +291,40 @@ starters:
         - Which Microsoft papers are in Sydney on the first day?
         - What topics do Microsoft Research Asia papers cover?
         - Compare Microsoft with Google and Meta.
+      - id: microsoft-research
+        label: Microsoft's research at NeurIPS
+        headline: "Microsoft at NeurIPS: how it grew, who it writes with, what it works on"
+        dek: ""
+        prompt: "How many NeurIPS papers has Microsoft been on each year? Show it in a chart."
+        file: stories/microsoft-research.zip
+        image: stories/microsoft-research.png
+        chapters:
+        - id: d1
+          label: Growth
+          kind: chart
+          prompt: "How many NeurIPS papers has Microsoft been on each year? Show it in a chart."
+          headline: "Microsoft authors are on 205 NeurIPS 2026 papers, 14 times as many as in 2016"
+          stat: "205"
+          message: "papers with Microsoft authors in 2026"
+          file: "chart:chart-f22db9908ab3"
+        - id: d2
+          label: Collaborators
+          kind: map
+          prompt: "Show the organizations Microsoft writes NeurIPS papers with on a map."
+          headline: "Microsoft writes NeurIPS papers with 261 organizations in 29 countries"
+          stat: "261"
+          message: "co-author organizations, 2+ papers each"
+          file: "microsoft_partners.map.json"
+        - id: d3
+          label: Research areas
+          kind: story
+          prompt: "Write a data story about Microsoft's research areas at NeurIPS 2026, with paper counts."
+          headline: "Applications leads Microsoft's NeurIPS 2026 papers; Data-centric AI is where it stands
+            out"
+          stat: "9"
+          message: "topic areas in Microsoft's 2026 papers"
+          file: "report:report-a7b17639634e"
+        follow_ups:
+        - Which of Microsoft's Data-centric AI papers are orals or spotlights?
+        - Compare Microsoft's areas with Google's.
+        - Which co-authors work with Microsoft in Computer Vision?

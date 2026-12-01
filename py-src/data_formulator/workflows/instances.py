@@ -51,6 +51,7 @@ WORKFLOW_PARAMETER_SCHEMA = {
 }
 # A workflow's schedule (design-docs/78): when and how the local scheduler runs it unattended. Kept in the
 # workflow file; the scheduler's index (scheduling.ScheduleStore) is built from it.
+DEFAULT_MAX_RUNS_PER_SESSION = 30
 SCHEDULE_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "required": ["time", "weekdays", "timezone", "model_id"],
@@ -67,6 +68,12 @@ SCHEDULE_SCHEMA = {
                          "loading option; otherwise they decline them and continue."},
         "max_retries": {"type": "integer", "minimum": 0, "maximum": 3},
         "language": {"type": "string", "pattern": r"^[a-z]{2,3}$", "description": "Set from the app's language when saved."},
+        "continue_session": {"type": "boolean", "description": "true: a scheduled run continues the session of the "
+                             "previous scheduled run when that run completed, so its tables, files and threads build "
+                             "up; otherwise (the default) each run starts a new session."},
+        "max_runs_per_session": {"type": "integer", "minimum": 2, "maximum": 365, "description": "With "
+                                 "continue_session: how many runs one session holds before the next starts a new one "
+                                 f"(default {DEFAULT_MAX_RUNS_PER_SESSION})."},
     },
 }
 # Keys schedules once had and no longer use (a late run now always catches up); reading or writing a workflow drops them.
@@ -89,6 +96,11 @@ WORKFLOW_DEFINITION_SCHEMA = {
         "deliverables": {"type": "array", "minItems": 1, "items": _TEXT_SCHEMA,
                          "description": "Concrete outputs the user can inspect."},
         "steps": {"type": "array", "minItems": 1, "maxItems": 30, "items": WORKFLOW_STEP_SCHEMA},
+        "carry": {"type": "array", "maxItems": 20, "uniqueItems": True,
+                  "items": {"type": "string", "pattern": "^files/[^/]"},
+                  "description": "Files (files/... paths) the runs keep up to date, such as an app or a runbook: a run "
+                                 "in a new session starts with them, copied from the workflow's latest completed run "
+                                 "(design-docs/79)."},
         "schedule": {**SCHEDULE_SCHEMA, "description": "Optional: run this workflow unattended on a schedule "
                      "(local app only). Omit to leave it unscheduled."},
     },
@@ -188,6 +200,10 @@ def validate_workflow_definition(workflow: Any, *, authored: bool = False) -> di
         targets = [step.get("next")] + [check.get("on_fail") for check in step.get("checkers", [])]
         if any(target is not None and target not in step_ids for target in targets):
             raise ValueError("Transition targets must refer to existing step IDs.")
+    from data_formulator.datalake.workspace import agent_file_path_error
+    for path in workflow.get("carry") or []:
+        if agent_file_path_error(path.removeprefix("files/")):
+            raise ValueError(f"Invalid workflow carry: {path} is not a workspace file path (files/name.ext).")
     if translations is not None:
         _validate_translations(workflow, translations)
     if not authored and "schedule" in workflow:

@@ -206,6 +206,10 @@ def test_load_datasets_reports_loaded_tables_to_the_frontend_and_the_agent(tmp_p
     assert [table["name"] for table in ctx.payload["input_tables"]] == ["spending", "countries", "schools"]
     report = json.loads(observation.splitlines()[1])
     assert report[1]["already_in_session"] == ["countries"] and "education/guide.md" in observation
+    # The run's session index predates these tables: the result says where code reads each one.
+    spending = report[0]["loaded_tables"][0]
+    assert spending["data_file"] == workspace.get_relative_data_file_path("spending")
+    assert (workspace._path / spending["data_file"]).is_file() and "read_parquet('data/" in observation
 
     events, observation = _run(_skill().handle_action("load_datasets", {"datasets": ["culture"]}, ctx))
     assert observation.startswith("Nothing new to load")

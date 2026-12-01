@@ -5,6 +5,8 @@
 
 import * as d3 from 'd3';
 
+import { isMissingValue } from '../app/categoryColors';
+
 import type { Aggregate, ClassMethod, ColorEncoding, SizeEncoding } from './spec';
 
 export const SEQUENTIAL_SCHEMES: Record<string, (t: number) => string> = {
@@ -25,6 +27,14 @@ export const CATEGORICAL_SCHEMES: Record<string, readonly string[]> = {
     set1: d3.schemeSet1, set2: d3.schemeSet2, set3: d3.schemeSet3, dark2: d3.schemeDark2, paired: d3.schemePaired,
     pastel1: d3.schemePastel1, pastel2: d3.schemePastel2, accent: d3.schemeAccent,
 };
+/** Which kind of ramp or palette a scheme name is, if it is one the map knows. */
+export function schemeKind(scheme: string | undefined): 'sequential' | 'diverging' | 'categorical' | undefined {
+    const name = scheme?.toLowerCase();
+    if (!name) return undefined;
+    const has = (table: Record<string, unknown>) => Object.keys(table).some(key => key.toLowerCase() === name);
+    return has(SEQUENTIAL_SCHEMES) ? 'sequential' : has(DIVERGING_SCHEMES) ? 'diverging' : has(CATEGORICAL_SCHEMES) ? 'categorical' : undefined;
+}
+
 const schemeKey = (scheme: string | undefined) => {
     if (!scheme) return undefined;
     const all = [...Object.keys(SEQUENTIAL_SCHEMES), ...Object.keys(DIVERGING_SCHEMES), ...Object.keys(CATEGORICAL_SCHEMES)];
@@ -43,6 +53,33 @@ function pinnedOrdinal(domain: string[], palette: readonly string[], colors: Rec
 }
 
 export const NO_DATA_COLOR = '#e3e3e3';
+
+/** A diverging measure is badly skewed when its farthest value is this many times its 95th-percentile distance. */
+export const SKEW_TRIGGER = 3;
+
+/** Diverging classes when the map does not say how many: three a side and a neutral middle (a theme's count is for one-way ramps). */
+const DIVERGING_CLASSES = 7;
+
+/**
+ * Class breaks for a badly skewed diverging measure: quantiles of the distance from the midpoint, evenly spread up to
+ * the 95th percentile, mirrored on both sides (equal distances, equal strength), so the bulk spreads over the classes
+ * however long the tail, and the far values sit in the end classes. As many a side as half the classes, fewer for few
+ * values (about four places a class); rounded to the fewest figures that keep the breaks apart. Undefined when the
+ * values are not skewed (or too few to tell): a continuous scale serves them.
+ */
+export function skewedBreaks(values: number[], mid: number, classes = DIVERGING_CLASSES): number[] | undefined {
+    if (values.length < 10) return undefined;
+    const distances = values.map(value => Math.abs(value - mid)).sort((a, b) => a - b);
+    const p95 = d3.quantileSorted(distances, 0.95) ?? 0;
+    if (!(p95 > 0) || distances[distances.length - 1] <= SKEW_TRIGGER * p95) return undefined;
+    const perSide = Math.max(1, Math.min(Math.floor(classes / 2), Math.max(2, Math.floor(Math.sqrt(values.length) / 2))));
+    const exact = d3.range(1, perSide + 1).map(index => d3.quantileSorted(distances, 0.95 * index / perSide) ?? 0);
+    const apart = (steps: number[]) => steps.every((step, index) => step > 0 && (index === 0 || step > steps[index - 1]));
+    const steps = [1, 2, 3].map(figures => exact.map(step => Number(step.toPrecision(figures)))).find(apart)
+        ?? exact.filter((step, index) => step > 0 && (index === 0 || step > exact[index - 1]));
+    return [...steps.slice().reverse().map(step => mid - step), ...steps.map(step => mid + step)];
+}
+
 export const DEFAULT_MARK_COLOR = '#4e79a7';
 
 export const toNumber = (value: unknown): number | null => {
@@ -129,6 +166,8 @@ export interface ColorScale {
     categorical: boolean;
     /** Full categorical domain, including entries beyond the legend's display limit. */
     categoryDomain?: string[];
+    /** Some values name missing data: they are drawn and listed as the map's own "No data". */
+    gaps?: boolean;
 }
 
 /** A value formatter from a d3-format string, or a compact default. */
@@ -169,6 +208,12 @@ export interface Palette {
     noData?: string;
     /** What marks sit on (the map style's land): dark surfaces turn sequential ramps around. */
     surface?: string;
+    /** The colour field's levels in order (its `sortOrder`): a categorical legend lists them so, the rest after. */
+    order?: readonly string[];
+    /** Colours pinned on the colour field (hex or role names), kept when the map names a categorical scheme. */
+    pins?: Record<string, string>;
+    /** The theme's role colours, for role names among pins. */
+    roles?: Record<string, string>;
     /** Colours for a categorical domain from the session (values keep the colour they have in other charts and maps). */
     assign?: (domain: string[], palette: readonly string[], surface?: string) => Record<string, string> | undefined;
 }
@@ -249,20 +294,41 @@ export function colorScale(encoding: ColorEncoding | undefined, values: unknown[
     }
     const title = encoding.title ?? fieldName;
     const scheme = schemeKey(encoding.scheme);
-    const categorical = encoding.type === 'categorical' || (encoding.type === undefined && !isNumericField(values))
+    const categorical = encoding.type === 'categorical' || encoding.type === 'ordinal' || (encoding.type === undefined && !isNumericField(values))
         || (!!scheme && scheme in CATEGORICAL_SCHEMES);
     if (categorical) {
+        const rank = new Map((palette.order ?? []).map((level, index) => [String(level).trim().toLowerCase(), index]));
+        const place = (value: string) => rank.get(value.trim().toLowerCase()) ?? Infinity;
         const domain = (encoding.domain?.map(String) ?? Array.from(new Set(values.filter(value => value !== null && value !== undefined && value !== '').map(String)))
-            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })));
+            .sort((a, b) => place(a) - place(b) || a.localeCompare(b, undefined, { numeric: true })));
         const colors = scheme && scheme in CATEGORICAL_SCHEMES ? CATEGORICAL_SCHEMES[scheme] : palette.categorical ?? CATEGORICAL_SCHEMES.tableau10;
-        // A scheme the spec names is the map's own choice; otherwise values keep their session colours.
+        // A scheme the spec names is the map's own choice; otherwise values keep their session colours, which already
+        // carry the layer's own colours (role names resolved in the theme).
         const session = scheme ? undefined : palette.assign?.(domain, colors, palette.surface);
-        const ordinal = pinnedOrdinal(domain, colors, { ...session, ...encoding.colors });
+        // A named scheme colours the plain values; pinned colours and role names keep their meaning.
+        const pinned = Object.fromEntries(Object.entries({ ...(scheme ? palette.pins : undefined), ...encoding.colors })
+            .map(([value, color]) => [value, palette.roles?.[color.trim().toLowerCase()] ?? color]));
+        // "No data" and "Unknown" values are the map's no-data places: one grey and one legend entry.
+        const gap = (value: string) => isMissingValue(value);
+        const listed = domain.filter(value => !gap(value));
+        // A ramp named for categories (ordered levels with `viridis`, say) places the levels along it, in their order.
+        const ramp = scheme ? SEQUENTIAL_SCHEMES[scheme] ?? DIVERGING_SCHEMES[scheme] : undefined;
+        const steps = palette.order?.length ? palette.order.map(String).filter(level => !gap(level)) : listed;
+        const step = (value: string) => {
+            const index = steps.findIndex(level => level.trim().toLowerCase() === value.trim().toLowerCase());
+            return index >= 0 ? index : steps.length + listed.indexOf(value);
+        };
+        const span = Math.max(1, steps.length - 1 + listed.filter(value => step(value) >= steps.length).length);
+        const start = scheme && scheme in SEQUENTIAL_SCHEMES ? 0.15 : 0;
+        const along = (value: string) => { const t = start + (1 - start) * step(value) / span; return ramp!(encoding.reverse ? 1 - t : t); };
+        const placed = ramp ? Object.fromEntries(listed.map(value => [value, d3.color(along(value))!.formatHex()])) : undefined;
+        const ordinal = pinnedOrdinal(domain, colors, { ...placed, ...pinned, ...session });
         return {
-            color: value => value === null || value === undefined || value === '' ? noData : ordinal(String(value)),
-            legend: { kind: 'categories', title, items: domain.slice(0, 24).map(value => ({ value, label: value, color: ordinal(value) })) },
+            color: value => value === null || value === undefined || value === '' || gap(String(value)) ? noData : ordinal(String(value)),
+            legend: { kind: 'categories', title, items: listed.slice(0, 24).map(value => ({ value, label: value, color: ordinal(value) })) },
             categorical: true,
             categoryDomain: domain,
+            ...(listed.length < domain.length ? { gaps: true } : {}),
         };
     }
     const numbers = values.map(toNumber).filter((value): value is number => value !== null);
@@ -288,7 +354,10 @@ export function colorScale(encoding: ColorEncoding | undefined, values: unknown[
     const [min, max] = encoding.domain && encoding.domain.length >= 2
         ? [Number(encoding.domain[0]), Number(encoding.domain[encoding.domain.length - 1])]
         : (d3.extent(numbers) as [number, number]);
-    const method: ClassMethod = encoding.method ?? (encoding.thresholds ? 'threshold' : diverging ? 'continuous' : 'quantile');
+    // A badly skewed diverging measure (a few places far out) is classed up to its 95th percentile, unless the map chose.
+    const skewed = diverging && !encoding.method && !encoding.thresholds?.length && !encoding.domain
+        ? skewedBreaks(numbers, encoding.midpoint ?? (min < 0 && max > 0 ? 0 : (min + max) / 2), encoding.classes) : undefined;
+    const method: ClassMethod = encoding.method ?? (encoding.thresholds || skewed ? 'threshold' : diverging ? 'continuous' : 'quantile');
 
     if (method === 'continuous' || method === 'log') {
         let scale: (value: number) => number;
@@ -321,7 +390,8 @@ export function colorScale(encoding: ColorEncoding | undefined, values: unknown[
 
     const classes = Math.max(2, Math.min(9, encoding.classes ?? palette.classes ?? 5));
     let breaks: number[];
-    if (method === 'threshold' && encoding.thresholds?.length) breaks = encoding.thresholds.slice().sort((a, b) => a - b);
+    const given = encoding.thresholds?.length ? encoding.thresholds : skewed;
+    if (method === 'threshold' && given?.length) breaks = given.slice().sort((a, b) => a - b);
     else if (method === 'equal') breaks = d3.range(1, classes).map(index => min + (max - min) * index / classes);
     else if (method === 'jenks') breaks = jenksBreaks(numbers, classes);
     else {

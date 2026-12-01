@@ -264,6 +264,28 @@ describe('Analyst landing attachment handoff', () => {
         expect(step().toolCalls[0].status).toBe('completed');
     });
 
+    it('holds the chat box while the agent looks, and Stop ends the look without resuming', async () => {
+        const store = configureStore({ reducer: dataFormulatorReducer });
+        render(<Provider store={store}><SimpleChartRecBox /></Provider>);
+        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
+            yield { type: 'interact', view_request: { id: 'look', targets: [{ path: 'files/orgs.map.json', kind: 'map', name: 'Where papers are written' }] },
+                trajectory: [{ role: 'user', content: 'check' }], completed_step_count: 1 } as any;
+        });
+        const input = screen.getByRole('textbox') as HTMLTextAreaElement;
+        fireEvent.change(input, { target: { value: 'check the map' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        await screen.findByRole('button', { name: 'Drawn' });
+        expect(input.readOnly).toBe(true);
+
+        fireEvent.click(screen.getByTestId('StopIcon').closest('button')!);
+        await waitFor(() => expect(input.readOnly).toBe(false));
+        expect(screen.queryByRole('button', { name: 'Drawn' })).toBeNull();
+        const step = turnWith(store, turn => turn.toolCalls?.some((call: any) => call.tool === 'view'));
+        expect(step.toolCalls[0].status).toBe('interrupted');
+        expect(step.progressSteps[0].status).toBe('interrupted');
+        expect(streamRequest).toHaveBeenCalledTimes(1);
+    });
+
     it('offers an example session\'s follow-ups and asks the one clicked', async () => {
         const { store } = mountTask();
         act(() => { store.dispatch(dfActions.setExampleFollowUps({ title: 'Movies', questions: ['Which genres earn the most?', 'Who directs the hits?'] })); });

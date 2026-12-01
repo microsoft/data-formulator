@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from collections import Counter
 from typing import Any
 
 from data_formulator.analyst.skills.map.geo import layer_geo_set, normalize_key, region_id
@@ -44,6 +45,82 @@ MAX_LAYERS = 12
 MAX_CONTROLS = 12
 MAX_INLINE_ROWS = 2000
 VALIDATION_ROWS = 20_000
+
+
+# A categorical legend lists this many values (src/maps/scales.ts).
+LEGEND_CATEGORIES = 24
+# A diverging measure is badly skewed when its farthest value is this many times its 95th-percentile distance
+# from the midpoint (SKEW_TRIGGER in src/maps/scales.ts); left to the map, it is then classed.
+SKEW_TRIGGER = 3
+DIVERGING_SCHEMES = {"rdbu", "rdylbu", "rdylgn", "brbg", "piyg", "puor", "prgn", "spectral"}
+
+
+# Explicit thresholds (3+ breaks) that leave more than this share of the values in one class, apart from
+# ties, hide their differences.
+CROWDED_CLASS = 0.5
+
+
+def _quantile(ordered: list[float], p: float) -> float:
+    position = (len(ordered) - 1) * p
+    low = int(position)
+    return ordered[low] + (ordered[min(low + 1, len(ordered) - 1)] - ordered[low]) * (position - low)
+
+
+def _skewed(values: list[float], mid: float) -> tuple[float, float] | None:
+    """(95th-percentile distance, farthest distance) from the midpoint when the values are badly skewed."""
+    if len(values) < 10:
+        return None
+    distances = sorted(abs(value - mid) for value in values)
+    p95 = _quantile(distances, 0.95)
+    return (p95, distances[-1]) if p95 > 0 and distances[-1] > SKEW_TRIGGER * p95 else None
+
+
+def _fmt(value: float) -> str:
+    """Three significant figures, with thousands separators past 1,000."""
+    if abs(value) >= 1000:
+        digits = int(math.floor(math.log10(abs(value)))) - 2
+        return f"{round(value, -digits):,.0f}"
+    return f"{value:.3g}"
+
+
+def _color_report(where: str, layer: dict[str, Any], color: dict[str, Any], field: str, rows: list[dict[str, Any]],
+                  spec: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(a summary of the colour field's values and classes, a warning when explicit thresholds crowd one class)."""
+    present = [row.get(field) for row in rows if row.get(field) not in (None, "")]
+    if not present:
+        return None, None
+    if color.get("type") in ("categorical", "ordinal") or not all(_number(value) for value in present):
+        return f"{where}: \"{field}\" colours {len({str(value) for value in present})} categories.", None
+    ordered = sorted(float(value) for value in present)
+    key = layer.get("key")
+    keys = {row.get(key) for row in rows} if isinstance(key, str) else set()
+    noun = "places" if keys and len(keys) == len(rows) else "points" if not key and layer.get("lon") else "rows"
+    spread = (f"{_fmt(ordered[0])} … {_fmt(ordered[-1])} "
+              f"(quartiles {', '.join(_fmt(_quantile(ordered, p)) for p in (0.25, 0.5, 0.75))})")
+    summary = f"{where}: \"{field}\" has {len(ordered)} {noun}, {spread}"
+    annotation = (spec.get("fields") or {}).get(field)
+    breaks = color.get("thresholds") or (annotation.get("thresholds") if isinstance(annotation, dict) else None)
+    # An encoding's thresholds draw only with no method or the threshold method (src/maps/scales.ts).
+    if not (isinstance(breaks, list) and breaks and all(_number(value) for value in breaks)) \
+            or color.get("method") not in (None, "threshold"):
+        return summary + "; the map fits its classes to them.", None
+    breaks = sorted(breaks)
+    counts = [0] * (len(breaks) + 1)
+    for value in ordered:
+        counts[sum(value >= edge for edge in breaks)] += 1
+    summary += f"; thresholds {breaks} put {' / '.join(map(str, counts))} {noun} in their {len(counts)} classes."
+    fullest = max(range(len(counts)), key=counts.__getitem__)
+    # Breaks cannot split equal values (many places at 0), so a class crowded only by one repeated value is left alone.
+    inside = [value for value in ordered if sum(value >= edge for edge in breaks) == fullest]
+    splittable = counts[fullest] - Counter(inside).most_common(1)[0][1]
+    if len(ordered) < 10 or len(breaks) < 3 or splittable <= CROWDED_CLASS * len(ordered):
+        return summary, None
+    label = (f"below {_fmt(breaks[0])}" if fullest == 0 else f"{_fmt(breaks[-1])} and above" if fullest == len(breaks)
+             else f"{_fmt(breaks[fullest - 1])} to {_fmt(breaks[fullest])}")
+    return summary, (f"{where}: thresholds put {counts[fullest]} of {len(ordered)} {noun} "
+                     f"({round(100 * counts[fullest] / len(ordered))}%) in one class ({label}), so they look alike. Unless the "
+                     f"breaks mark meaningful cutoffs or match another map, choose breaks that split \"{field}\": "
+                     f"it runs {spread}.")
 
 
 def _number(value: Any) -> bool:
@@ -92,10 +169,14 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
         elif "divergingMidpoint" in annotation and not isinstance(annotation["divergingMidpoint"], (int, float)):
             errors.append(f"fields.{name}.divergingMidpoint must be a number.")
         elif "colors" in annotation and not colors_ok(annotation["colors"]):
-            errors.append(f"fields.{name}.colors must map category values to colours, e.g. {{\"Republican\": \"#d62728\"}}.")
+            errors.append(f"fields.{name}.colors must map category values to colours or roles (positive, negative, neutral), e.g. {{\"Republican\": \"#d62728\", \"Excluded\": \"negative\"}}.")
         elif "thresholds" in annotation and not (isinstance(annotation["thresholds"], list) and annotation["thresholds"]
                                                  and all(_number(value) for value in annotation["thresholds"])):
             errors.append(f"fields.{name}.thresholds must list colour class breaks as numbers, such as [20, 40, 60, 80].")
+        elif "sortOrder" in annotation and not (isinstance(annotation["sortOrder"], list) and annotation["sortOrder"]
+                                                and all(isinstance(value, (str, int, float)) and not isinstance(value, bool)
+                                                        for value in annotation["sortOrder"])):
+            errors.append(f"fields.{name}.sortOrder must list the field's values in order, such as [\"Low\", \"Medium\", \"High\"].")
         elif "domain" in annotation and not (isinstance(annotation["domain"], list) and len(annotation["domain"]) == 2
                                              and all(_number(value) for value in annotation["domain"])
                                              and annotation["domain"][0] < annotation["domain"][1]):
@@ -182,7 +263,7 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
             if color.get("type") == "bivariate" and (not color.get("field") or not color.get("field2")):
                 errors.append(f"{where}.color: a bivariate colour needs field and field2.")
             if "colors" in color and not colors_ok(color["colors"]):
-                errors.append(f"{where}.color.colors must map category values to CSS colours, such as {{\"Republican\": \"#d62728\"}}.")
+                errors.append(f"{where}.color.colors must map category values to CSS colours or roles (positive, negative, neutral), such as {{\"Republican\": \"#d62728\", \"Excluded\": \"negative\"}}.")
         if "curve" in layer and layer["curve"] not in ("arc", "great-circle", "straight"):
             errors.append(f"{where}.curve must be arc, great-circle, or straight.")
         if "legs" in layer and not isinstance(layer["legs"], bool):
@@ -358,13 +439,15 @@ def _custom_keys(workspace: Any, path: str, feature_key: str | None) -> tuple[se
     return keys, None
 
 
-def check_data(spec: dict[str, Any], workspace: Any, offered: list[tuple[str, str]] | None = None) -> tuple[list[str], list[str]]:
-    """Check fields and joins against the data: (errors, warnings).
+def check_data(spec: dict[str, Any], workspace: Any,
+               offered: list[tuple[str, str]] | None = None) -> tuple[list[str], list[str], list[str]]:
+    """Check fields and joins against the data: (errors, warnings, colour scale summaries).
 
     ``offered`` lists a template's (channel, column) choices, checked against its ``main`` data.
     """
     errors: list[str] = []
     warnings: list[str] = []
+    scales: list[str] = []
     rows_by_source: dict[str, list[dict[str, Any]]] = {}
     columns_by_source: dict[str, list[str]] = {}
     for name, source in (spec.get("data") or {}).items():
@@ -448,6 +531,42 @@ def check_data(spec: dict[str, Any], workspace: Any, offered: list[tuple[str, st
                 if bad:
                     warnings.append(f"{where}: {bad} of {len(rows)} rows have missing or out-of-range {label}coordinates "
                                     f"({location['lon']}, {location['lat']}); check that lon and lat are not swapped.")
+        color = layer.get("color")
+        color_field = color.get("field") if isinstance(color, dict) else None
+        order = ((spec.get("fields") or {}).get(color_field) or {}) if isinstance(color_field, str) else {}
+        order = order.get("sortOrder") if isinstance(order, dict) else None
+        if isinstance(order, list) and order:
+            listed = {str(value).strip().lower() for value in order}
+            left = list(dict.fromkeys(str(row.get(color_field)) for row in rows
+                                      if row.get(color_field) not in (None, "") and str(row.get(color_field)).strip().lower() not in listed))
+            if left:
+                sample = ", ".join(repr(value) for value in left[:8])
+                warnings.append(f"fields.{color_field}.sortOrder leaves out {len(left)} value(s) of the data ({sample}): they take other "
+                                "colours, outside the order. List them, unless they are missing answers (No data, Unknown), which are grey.")
+        forced = isinstance(color, dict) and (color.get("method") == "continuous" or color.get("domain") is not None)
+        if forced and isinstance(color_field, str) and color_field in columns:
+            numbers = [row[color_field] for row in rows if _number(row.get(color_field))]
+            annotation = (spec.get("fields") or {}).get(color_field)
+            mid = annotation.get("divergingMidpoint", 0) if isinstance(annotation, dict) else 0
+            scheme = str(color.get("scheme") or "").lower()
+            # A named one-way scheme keeps the scale one-way (as in src/maps/semantics.ts colorDefaults).
+            diverging = (color.get("type") == "diverging" or scheme in DIVERGING_SCHEMES
+                         or (not scheme and bool(numbers) and min(numbers) < mid < max(numbers)))
+            skew = _skewed(numbers, mid) if diverging else None
+            if skew:
+                warnings.append(f"{where}: \"{color_field}\" is skewed: 95% of values lie within {skew[0]:.3g} of the midpoint but the "
+                                f"farthest is {skew[1]:.3g} away, so a continuous scale washes most places out. Leave method and domain "
+                                "unset (the map then classes it up to the 95th percentile) or set thresholds.")
+        if isinstance(color_field, str) and color_field in columns:
+            summary, crowded = _color_report(where, layer, color, color_field, rows, spec)
+            scales.extend([summary] if summary else [])
+            warnings.extend([crowded] if crowded else [])
+            distinct = {str(row.get(color_field)) for row in rows if row.get(color_field) not in (None, "")}
+            categorical = color.get("type") in ("categorical", "ordinal") or not all(_number(row.get(color_field)) for row in rows
+                                                                          if row.get(color_field) not in (None, ""))
+            if categorical and len(distinct) > LEGEND_CATEGORIES:
+                warnings.append(f"{where}: colours {len(distinct)} categories of \"{color_field}\"; the legend lists "
+                                f"{LEGEND_CATEGORIES} and colours repeat. Keep the leading values and group the rest as \"Other\".")
         if len(rows) >= VALIDATION_ROWS and layer.get("type") in ("regions", "bubbles", "spikes", "labels"):
             warnings.append(f"{where}: data.{source} has {VALIDATION_ROWS:,}+ rows; aggregate it per place with sql for a faster map.")
 
@@ -471,13 +590,14 @@ def check_data(spec: dict[str, Any], workspace: Any, offered: list[tuple[str, st
                         f"controls[{index}]: \"{field}\" has {len(distinct)} distinct values, too many to tick one by one; "
                         "filter on a short category column, or use a range control for a number."
                     )
-    return errors, warnings
+    return errors, warnings, scales
 
 
 def validate_map(spec: Any, workspace: Any | None) -> dict[str, Any]:
-    """Validate a spec; raise ValueError listing errors, else return tables and warnings.
+    """Validate a spec; raise ValueError listing errors, else return tables, warnings and colour scale summaries.
 
-    A template map is checked as the layer spec it compiles to.
+    A template map is checked as the layer spec it compiles to. ``color_scales`` describes each coloured
+    layer's values (spread, and places per class under explicit thresholds) so the model can judge its scale.
     """
     offered: list[tuple[str, str]] = []
     if isinstance(spec, dict) and "template" in spec:
@@ -490,14 +610,15 @@ def validate_map(spec: Any, workspace: Any | None) -> dict[str, Any]:
     if errors:
         raise ValueError("; ".join(errors[:12]))
     tables = map_tables(spec)
+    scales: list[str] = []
     if workspace is not None:
         available = set(workspace.list_tables())
         missing = [table for table in tables if table not in available]
         if missing:
             listed = ", ".join(sorted(available)[:30]) or "none"
             raise ValueError(f"Unknown workspace tables: {', '.join(missing)}. Load or create them first. Available: {listed}")
-        data_errors, data_warnings = check_data(spec, workspace, offered)
+        data_errors, data_warnings, scales = check_data(spec, workspace, offered)
         if data_errors:
             raise ValueError("; ".join(data_errors[:12]))
         warnings.extend(data_warnings)
-    return {"tables": tables, "warnings": warnings}
+    return {"tables": tables, "warnings": warnings, "color_scales": scales}

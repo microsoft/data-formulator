@@ -14,6 +14,7 @@ import { getRecommendedColorScheme, getRegistryEntry, resolveColorSchemeHint, re
 
 import { canonicalSemanticType } from '../app/fieldSemantics';
 import type { Aggregate, ColorEncoding, SizeEncoding } from './spec';
+import { schemeKind } from './scales';
 
 export interface FieldAnnotation {
     semanticType?: string;
@@ -193,7 +194,9 @@ function semanticFormat(encoding: { prefix?: string; suffix?: string }, resolved
 
 /** Fill in what the spec leaves unsaid about a colour encoding. */
 export function colorDefaults(encoding: ColorEncoding, resolved: ResolvedField): ColorEncoding {
-    const diverging = encoding.type === undefined && resolved.colorType === 'diverging';
+    // A one-way scheme the map names keeps the scale one-way, whatever the values' sign suggests (altitude with a -69).
+    const named = schemeKind(encoding.scheme);
+    const diverging = encoding.type === undefined && resolved.colorType === 'diverging' && named !== 'sequential' && named !== 'categorical';
     return {
         ...encoding,
         ...(diverging ? { type: 'diverging' as const, midpoint: encoding.midpoint ?? resolved.midpoint } : {}),

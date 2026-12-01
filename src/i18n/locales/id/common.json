@@ -1323,7 +1323,14 @@
     "notScheduled": "Tidak dijadwalkan",
     "instructions": "Instruksi",
     "instructionsPlaceholder": "Opsional: input yang dipakai, fokusnya",
-    "runMissed": "Terlewat {{time}}. Klik untuk menjalankannya sekarang."
+    "runMissed": "Terlewat {{time}}. Klik untuk menjalankannya sekarang.",
+    "sessions": "Sesi",
+    "newSessionEachRun": "Sesi baru untuk setiap proses",
+    "continueSession": "Lanjutkan sesi proses terakhir",
+    "newSessionHelp": "Setiap proses dimulai di sesi barunya sendiri.",
+    "continueSessionHelp": "Setiap proses menambah sesi proses sebelumnya jika proses itu selesai, sehingga tabel, file, dan utasnya terus bertambah.",
+    "runsPerSession": "proses per sesi",
+    "continueSessionFact": "Lanjutkan sesi proses terakhir, hingga {{count}} proses"
   },
   "administration": {
     "title": "Administrasi",

@@ -849,9 +849,28 @@ def test_changed_dependencies_invalidate_step_checks(agent, dependency, resume):
         (agent.run_dir / "values.csv").unlink()
         agent._refresh_artifacts()
     assert not agent.state["checks"]
-    with pytest.raises(ValueError, match="current evidence"):
+    with pytest.raises(ValueError, match="Evidence not usable: observed (is stale: .+ changed after it|predates)") as stale:
         agent._execute("record_check", {"check_id": "coverage", "status": "passed",
             "evidence_ids": ["observed"], "explanation": "Cannot reuse stale evidence"}, "stale-check")
+    if dependency == "table":
+        assert "data:prices changed after it" in str(stale.value)
+    with pytest.raises(ValueError, match="'invented' is not a tool call ID of this run"):
+        agent._execute("record_check", {"check_id": "coverage", "status": "passed",
+            "evidence_ids": ["invented"], "explanation": "No such call"}, "unknown-check")
+
+
+def test_a_run_revises_its_outputs_in_place_without_replaces(agent):
+    offered = {tool["function"]["name"]: tool["function"]["parameters"] for tool in agent._current_tools()}
+    assert {"edit_file", "visualize"} <= offered.keys()
+    assert not any("replaces" in (parameters.get("properties") or {}) for name, parameters in offered.items()
+                   if name != "propose_workflow")
+    agent._execute("create_file", {"path": "files/notes.md", "content": "draft"}, "file")
+    content_hash = agent.workspace.get_metadata().files["notes.md"].content_hash
+    # A call written for the chat's `replaces` still edits the run's own file in place.
+    agent._execute("edit_file", {"path": "files/notes.md", "expected_content_hash": content_hash,
+                                 "replaces": "files/notes.md",
+                                 "replacements": [{"old_text": "draft", "new_text": "final"}]}, "edit")
+    assert agent.workspace.read_workspace_file("notes.md")[1] == b"final"
 
 
 def test_new_table_and_file_preserve_observed_checks(agent):

@@ -518,6 +518,8 @@ export interface ConnectorFormArtifact extends SetupFormBase {
 export interface ScheduleConfig {
     model_id: string; time: string; timezone: string; weekdays: number[];
     enabled?: boolean; auto_approve?: boolean; max_retries?: number;
+    /** Each scheduled run continues the previous run's session, until it holds `max_runs_per_session` runs (design-docs/79). */
+    continue_session?: boolean; max_runs_per_session?: number;
     /** Language for the run's reports and messages; unattended runs cannot read the app language. */
     language?: string;
     setup?: { parameters: Record<string, string | number | boolean>; instructions: string };

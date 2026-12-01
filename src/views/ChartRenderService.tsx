@@ -21,7 +21,7 @@
 
 import { chartTitleFits } from '../components/ComponentType';
 import { chartThemeKey, refreshSavedThemes, resolvedChartTheme, useSavedThemes } from '../app/savedThemes';
-import { chartCategoryColors, registerCategoryColors, type CategoryRegistration } from '../app/categoryColors';
+import { chartCategoryColors, chartColorUse, sameAssignment, solveCategoryColors, type ColorUse } from '../app/categoryColors';
 import { FC, useEffect, useRef, useCallback } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { DataFormulatorState, dfActions, dfSelectors } from '../app/dfSlice';
@@ -307,9 +307,9 @@ export const ChartRenderService: FC = () => {
 
         // Build render jobs for charts that need (re-)rendering
         const jobs: RenderJob[] = [];
-        // Charts register new category values in order, each seeing the slots the ones before it took.
-        let session = sessionColors;
-        const registrations: CategoryRegistration[] = [];
+        // Every drawable chart, with what it draws, so the category colours can be solved over all of them first.
+        const drawable: { chart: Chart; table: DictTable; rows: any[]; displayFingerprint: string; fieldSemantics?: Record<string, FieldSemanticsInfo> }[] = [];
+        const uses: ColorUse[] = [];
 
         for (const chart of charts) {
             // Skip non-renderable chart types
@@ -325,7 +325,6 @@ export const ChartRenderService: FC = () => {
             // Check if chart fields are available in the table
             if (!checkChartAvailability(chart, conceptShelfItems, table.rows)) continue;
 
-            // Compute cache key and check if rendering is needed
             // Mix in the canvas's display-row sample fingerprint so a
             // thumbnail rendered from the preview slice gets re-rendered
             // once the richer server sample arrives in `displayRowsCache`.
@@ -336,12 +335,24 @@ export const ChartRenderService: FC = () => {
                 ? `disp:${displayEntry.rows.length}/${displayEntry.totalCount}`
                 : `preview:${table.rows.length}`;
             const fieldSemantics = tableSemantics.find(info => info.tableId === table.id)?.fields;
-            const { colors: valueColors, register } = chartCategoryColors(session, chart.encodingMap, conceptShelfItems,
-                displayEntry?.rows ?? table.rows, fieldSemantics, resolvedChartTheme(chart.themeId));
-            if (register) {
-                registrations.push(register);
-                session = { ...session, registry: registerCategoryColors(session.registry, register) };
-            }
+            const rows = displayEntry?.rows ?? table.rows;
+            const use = chartColorUse(sessionColors, chart.encodingMap, conceptShelfItems, rows, fieldSemantics, resolvedChartTheme(chart.themeId));
+            if (use) uses.push(use);
+            drawable.push({ chart, table, rows, displayFingerprint, fieldSemantics });
+        }
+
+        // The category colours are a function of every chart that draws them, with the last answer as a preference.
+        // A changed answer is stored first; the pass it starts draws with it.
+        const assignment = solveCategoryColors(uses, sessionColors.assignment);
+        if (!sameAssignment(assignment, sessionColors.assignment)) {
+            dispatch(dfActions.setCategoryColors(assignment));
+            return;
+        }
+
+        for (const { chart, table, rows, displayFingerprint, fieldSemantics } of drawable) {
+            const { colors: valueColors } = chartCategoryColors(sessionColors, chart.encodingMap, conceptShelfItems,
+                rows, fieldSemantics, resolvedChartTheme(chart.themeId));
+            // Compute cache key and check if rendering is needed
             const cacheKey = computeCacheKey(
                 chart.chartType,
                 chart.encodingMap,
@@ -372,7 +383,6 @@ export const ChartRenderService: FC = () => {
 
             jobs.push({ chart, table, conceptShelfItems, cacheKey, fieldSemantics, valueColors });
         }
-        for (const registration of registrations) dispatch(dfActions.registerCategoryColors(registration));
 
         // Process jobs sequentially to avoid overwhelming the browser
         // Use a small delay between renders to keep the UI responsive

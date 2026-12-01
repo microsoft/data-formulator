@@ -377,19 +377,25 @@ const ArchitecturePage: React.FC = () => <>
 
 // ---------------------------------------------------------------- 4. NeurIPS demo
 
-/** The demo video, e.g. an import of a file in ./assets; until it is set, the page shows a placeholder. */
-const DEMO_VIDEO: string | null = null;
+/** The demo video (a 1080p web encode of video-production/neurips-demo, served from public/); null shows a placeholder. */
+const DEMO_VIDEO: string | null = '/demos/neurips-demo.mp4';
+const DEMO_POSTER = '/demos/neurips-demo-poster.webp';
 
-const VIDEO_W = 1640, VIDEO_H = VIDEO_W * 9 / 16;
-const VIDEO_X = (DW - VIDEO_W) / 2, VIDEO_Y = (DH - VIDEO_H) / 2;
+/** The video fills the stage, 16:9, as large as its width or height allows less a small margin. The stage (not the
+ *  deck's DW-wide canvas) is the limit, so it grows on wide screens. */
+const VIDEO_MARGIN = 12;
+const VIDEO_WIDTH = `min(calc(100cqw - ${u(2 * VIDEO_MARGIN)}), calc((100cqh - ${u(2 * VIDEO_MARGIN)}) * 16 / 9))`;
 
 const NeuripsPage: React.FC = () => {
     const accent = useTheme().palette.primary.main;
     return <>
-        <At x={VIDEO_X} y={VIDEO_Y} w={VIDEO_W} h={VIDEO_H}>
+        <Box sx={{
+            position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
+            width: VIDEO_WIDTH, aspectRatio: '16 / 9',
+        }}>
             <Card sx={{ width: '100%', height: '100%', boxShadow: '0 24px 70px rgba(0,0,0,0.14)' }}>
                 {DEMO_VIDEO
-                    ? <Box component="video" src={DEMO_VIDEO} controls playsInline sx={{ display: 'block', width: '100%', height: '100%', bgcolor: '#000' }} />
+                    ? <Box component="video" src={DEMO_VIDEO} poster={DEMO_POSTER} controls playsInline preload="metadata" sx={{ display: 'block', width: '100%', height: '100%', bgcolor: '#000' }} />
                     : <Box sx={{
                         height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: u(18),
                         bgcolor: FILL,
@@ -399,7 +405,7 @@ const NeuripsPage: React.FC = () => {
                         <Body>Demo video coming soon.</Body>
                     </Box>}
             </Card>
-        </At>
+        </Box>
     </>;
 };
 

@@ -13,10 +13,16 @@ which shows the whole session as files again.
 Runs that start from the same history (concurrent requests) each append their turn when
 they finish, in the order they finish; each sees the other's work as session changes on the
 next turn.
+
+A conversation outgrows what is worth resending (too large, or large once the provider's cache
+has expired). It keeps a summary of its older turns ready, made in the background after a
+request; a request that would otherwise start fresh continues from that summary and the latest
+turns. Another model continues it too, without the previous model's own reasoning.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -29,15 +35,22 @@ HISTORY_FILE = "agent/history.json"
 PAUSED_FILE = "agent/paused.json"
 PAUSED_SECONDS = 7 * 24 * 3_600
 VERSION = 1
-# Older tool output is shortened once past COMPACT_TOKENS; past MAX_TOKENS the next request
-# starts fresh. After IDLE_SECONDS the provider's cache is gone, so a history larger than
-# IDLE_RESET_TOKENS would be paid for in full: start fresh instead.
+# Older tool output is shortened once past COMPACT_TOKENS. Past MAX_TOKENS, or past IDLE_RESET_TOKENS after
+# IDLE_SECONDS (the provider's cache is gone, so it would be paid for in full), the next request continues
+# from the conversation's summary, or starts fresh when none is ready.
 COMPACT_TOKENS = 100_000
 MAX_TOKENS = 150_000
 IDLE_SECONDS = 3_600
 IDLE_RESET_TOKENS = 40_000
 KEEP_RECENT_TURNS = 2
+# Past SUMMARY_TOKENS a conversation keeps a summary of its turns before the last KEEP_RECENT_TURNS,
+# refreshed once SUMMARY_REFRESH_TOKENS more are not in it.
+SUMMARY_TOKENS = IDLE_RESET_TOKENS
+SUMMARY_REFRESH_TOKENS = 20_000
 _COMPACTED = "[Shortened to keep the conversation small; rerun or reread for the full output.]"
+# What a message holds that only the model that wrote it can read back.
+_MODEL_FIELDS = ("reasoning_items", "reasoning_content")
+SUMMARY_LABEL = "[CONVERSATION SUMMARY]"
 
 
 def continuation_enabled() -> bool:
@@ -90,6 +103,25 @@ def close_unfinished(turn: list[dict[str, Any]], note: str) -> list[dict[str, An
     return closed + [{"role": "user", "content": note}]
 
 
+def without_reasoning(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The conversation without what only its model can read back, so another model can continue it."""
+    return [{key: value for key, value in message.items() if key not in _MODEL_FIELDS} for message in messages]
+
+
+def fingerprint(messages: list[dict[str, Any]]) -> str:
+    """Which messages these are; unchanged when older tool output is shortened (the start of each is kept)."""
+    marks = [(message.get("role"), message.get("tool_call_id"), str(message.get("content"))[:200])
+             for message in messages]
+    return hashlib.sha256(json.dumps(marks, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
+
+
+def summary_message(text: str) -> dict[str, Any]:
+    return {"role": "user", "content": (
+        f"{SUMMARY_LABEL}\nThe earlier requests of this session, summarized to keep the conversation small. "
+        "What they made is in the session (read it for detail); skills loaded then are loaded again when needed."
+        f"\n\n{text.strip()}")}
+
+
 def _without_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for message in messages:
@@ -137,20 +169,76 @@ class SessionHistory:
 
     def continuable(self, model: str) -> tuple[list[dict[str, Any]] | None, str]:
         """The stored messages to continue from, or None and why the request starts fresh. They are sent
-        exactly as stored, so the provider's cache covers them."""
+        exactly as stored, so the provider's cache covers them; for another model, without the previous
+        model's reasoning. A conversation too large to resend continues from its summary ("summarized"),
+        which then replaces the turns it covers."""
         if not continuation_enabled():
             return None, "continuation off"
         data = self.load()
         if not data or not data["messages"]:
             return None, "no history"
-        if data.get("model") != model:
-            return None, "model changed"
+        other_model = data.get("model") != model
         tokens = estimate_tokens(data["messages"])
-        if time.time() - float(data.get("updated_at") or 0) > IDLE_SECONDS and tokens > IDLE_RESET_TOKENS:
-            return None, "idle with a large history"
-        if tokens > MAX_TOKENS:
-            return None, "history too large"
+        idle = time.time() - float(data.get("updated_at") or 0) > IDLE_SECONDS and tokens > IDLE_RESET_TOKENS
+        if idle or tokens > MAX_TOKENS:
+            messages = self._continue_from_summary()
+            if messages is None:
+                return None, "idle with a large history" if idle else "history too large"
+            return (without_reasoning(messages) if other_model else messages), "summarized"
+        if other_model:
+            return without_reasoning(data["messages"]), "continuing from another model"
         return data["messages"], "continuing"
+
+    def _continue_from_summary(self) -> list[dict[str, Any]] | None:
+        """Replace the turns the summary covers with it, if it still matches them; the conversation after."""
+        try:
+            with self._lock():
+                data = self.load()
+                summary = (data or {}).get("summary") or {}
+                covers = summary.get("covers")
+                if (not isinstance(covers, int) or not 0 < covers <= len(data["messages"])
+                        or summary.get("fingerprint") != fingerprint(data["messages"][:covers])):
+                    return None
+                messages = [summary_message(str(summary.get("text") or ""))] + data["messages"][covers:]
+                starts = [0] + [start - covers + 1 for start in data.get("turn_starts") or [] if start >= covers]
+                self._save({**{key: value for key, value in data.items() if key != "summary"},
+                            "messages": messages, "turn_starts": starts, "updated_at": time.time()})
+                return messages
+        except Exception:
+            logger.warning("Could not continue from the conversation's summary", exc_info=True)
+            return None
+
+    def summary_due(self) -> dict[str, Any] | None:
+        """What a new or refreshed summary would take in: the previous summary and the turns after it, up to
+        the last KEEP_RECENT_TURNS (which stay as they are). None when the current one still serves."""
+        data = self.load()
+        if not data or estimate_tokens(data["messages"]) <= SUMMARY_TOKENS:
+            return None
+        starts = data.get("turn_starts") or []
+        if len(starts) <= KEEP_RECENT_TURNS or starts[-KEEP_RECENT_TURNS] <= 0:
+            return None
+        cut = starts[-KEEP_RECENT_TURNS]
+        messages = data["messages"]
+        previous = data.get("summary") or {}
+        covered = previous.get("covers") if isinstance(previous.get("covers"), int) else 0
+        if not (0 < covered <= cut and previous.get("fingerprint") == fingerprint(messages[:covered])):
+            previous, covered = {}, 0
+        new = messages[covered:cut]
+        if previous and estimate_tokens(new) < SUMMARY_REFRESH_TOKENS:
+            return None
+        return {"previous": previous.get("text"), "messages": new, "covers": cut,
+                "fingerprint": fingerprint(messages[:cut])}
+
+    def store_summary(self, text: str, covers: int, made_from: str) -> None:
+        """Keep a summary of the first ``covers`` messages, if they are still the ones it was made from."""
+        try:
+            with self._lock():
+                data = self.load()
+                if not data or covers > len(data["messages"]) or fingerprint(data["messages"][:covers]) != made_from:
+                    return
+                self._save({**data, "summary": {"text": text, "covers": covers, "fingerprint": made_from}})
+        except Exception:
+            logger.warning("Could not store the conversation's summary", exc_info=True)
 
     def commit(self, model: str, turn: list[dict[str, Any]], *, continued: bool) -> None:
         """Add a finished turn. A continued turn is appended to the stored conversation as it is now (other
@@ -163,14 +251,17 @@ class SessionHistory:
             with self._lock():
                 data = self.load() if continued else None
                 if data is not None and data.get("model") != model:
-                    data = None
+                    # Continued by another model: the previous model's reasoning is left behind.
+                    data = {**data, "messages": without_reasoning(data["messages"])}
                 messages = (data["messages"] if data else []) + turn
                 starts = (list(data.get("turn_starts") or []) if data else []) + [len(messages) - len(turn)]
                 if estimate_tokens(messages) > COMPACT_TOKENS:
                     messages = compact(messages, starts)
                 self._save({"version": VERSION, "model": model, "updated_at": time.time(),
                             "revision": int((data or {}).get("revision") or 0) + 1,
-                            "turn_starts": starts, "messages": messages})
+                            "turn_starts": starts, "messages": messages,
+                            # Shortening keeps the start of each message, so a summary still matches its turns.
+                            **({"summary": data["summary"]} if data and data.get("summary") else {})})
         except Exception:
             logger.warning("Could not store the agent conversation; the next request starts fresh", exc_info=True)
 
@@ -221,3 +312,72 @@ class SessionHistory:
                 return entry
         except Exception:
             return None
+
+
+# -- summaries -------------------------------------------------------------------------------
+
+SUMMARY_PROMPT = """You keep a data analysis agent's conversation small. Below is a transcript of earlier requests in a
+session (and, if given, the summary of the requests before them). Write the summary the agent will continue from in
+place of these messages, so that it can carry on as if it remembered them.
+
+Keep:
+- What the user asked, in order, and what they want next; their exact words for preferences, instructions and
+  constraints (formats, units, colours, wording, what to avoid).
+- What was made or changed, by its path or name (tables, charts, reports, apps, maps, files), and what each is for.
+- Findings, with their key numbers and caveats.
+- Decisions and why; what failed and what worked instead.
+- What was left open or unfinished.
+
+Leave out what the session keeps in full (item contents, code, data rows, the session index) and content hashes
+(they change with every edit): name the path instead.
+Write plain text in short sections, at most about 1,200 words. Do not address the user."""
+MAX_TRANSCRIPT_CHARS = 240_000
+
+
+def _text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(part.get("text", "") for part in content or [] if isinstance(part, dict))
+
+
+def _clip(text: str, limit: int) -> str:
+    text = text.strip()
+    return text if len(text) <= limit else text[:limit] + f" … [{len(text) - limit:,} more characters]"
+
+
+def transcript(messages: list[dict[str, Any]]) -> str:
+    """The messages as a readable transcript: context and tool output clipped, skill bodies left out."""
+    lines = []
+    for message in messages:
+        role, text = message.get("role"), _text(message.get("content"))
+        if role == "user":
+            if text.startswith("[SKILL"):
+                lines.append(f"[{text.split(']', 1)[0].strip('[')}]")
+                continue
+            question = text.rsplit("[USER QUESTION]", 1)
+            if len(question) == 2:
+                lines.append(f"CONTEXT: {_clip(question[0], 1_500)}\nUSER: {_clip(question[1], 4_000)}")
+            else:
+                lines.append(f"USER/APP: {_clip(text, 3_000)}")
+        elif role == "assistant":
+            if text.strip():
+                lines.append(f"AGENT: {_clip(text, 4_000)}")
+            for call in message.get("tool_calls") or []:
+                function = call.get("function") or {}
+                lines.append(f"AGENT CALLS {function.get('name')}: {_clip(str(function.get('arguments') or ''), 800)}")
+        elif role == "tool":
+            lines.append(f"RESULT: {_clip(text, 1_200)}")
+    joined = "\n\n".join(lines)
+    return joined if len(joined) <= MAX_TRANSCRIPT_CHARS else "…\n" + joined[-MAX_TRANSCRIPT_CHARS:]
+
+
+def summarize(client: Any, previous: str | None, messages: list[dict[str, Any]]) -> str:
+    """A summary of ``messages`` (after the ``previous`` summary), written by the session's model."""
+    body = (f"SUMMARY OF THE REQUESTS BEFORE THESE:\n{previous.strip()}\n\n" if previous else "") + \
+        f"TRANSCRIPT:\n{transcript(messages)}"
+    response = client.get_completion([{"role": "system", "content": SUMMARY_PROMPT}, {"role": "user", "content": body}],
+                                     reasoning_effort="low")
+    text = (response.choices[0].message.content or "").strip()
+    if not text:
+        raise ValueError("The model returned an empty summary")
+    return text

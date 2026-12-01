@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event, Thread
+from typing import Any
 
 from data_formulator.analyst.agent import AnalystAgent
 from data_formulator.analyst.session_layer.layer import has_seen_index, seen_versions
@@ -19,6 +20,8 @@ from data_formulator.analyst.skills.base import SkillContext
 from data_formulator.analyst.workspace_inputs import WorkspaceInputEngine
 from data_formulator.agents.agent_language import build_language_instruction
 from data_formulator.agents.agent_utils import attach_reasoning_content
+from data_formulator.agents.tool_calls import exception_text, prepare_tool_arguments
+from data_formulator.workflows.continuity import continuity_note
 from data_formulator.error_handler import classify_and_wrap_llm_error
 from data_formulator.errors import ErrorCode
 from data_formulator.workflows.instances import WORKFLOW_STEP_SCHEMA, initial_steps, localize_definition, parse_workflow, resolve_setup
@@ -80,6 +83,19 @@ RUN_EXCLUDED_TOOLS = {"long_response", "propose_workflow", "read_connector_form"
 for skill_name, names in (("workspace", WORKSPACE_TOOLS), ("visualization", {"visualize"})):
     schema_path = Path(__file__).parents[1] / "analyst" / "skills" / skill_name / "tools.json"
     TOOLS.extend(item for item in json.loads(schema_path.read_text(encoding="utf-8")) if item["function"]["name"] in names)
+# `replaces` moves a fixed artifact after the latest request of a chat thread. A run has no thread and revises
+# its outputs in place, so these tools are offered without it.
+ARTIFACT_REPLACING_TOOLS = {"visualize", "edit_file", "write_app", "write_html_app", "write_map", "write_report"}
+
+
+def _without_replaces(spec: dict) -> dict:
+    parameters = spec["function"].get("parameters") or {}
+    if "replaces" not in (parameters.get("properties") or {}):
+        return spec
+    parameters = {**parameters, "properties": {key: value for key, value in parameters["properties"].items()
+                                               if key != "replaces"},
+                  "required": [key for key in parameters.get("required") or [] if key != "replaces"]}
+    return {**spec, "function": {**spec["function"], "parameters": parameters}}
 
 INSTRUCTIONS = """You are WorkflowAgent, executing a concrete business analysis workflow instance.
 There is no template adaptation phase. The user approved this instance by pressing Run.
@@ -388,6 +404,8 @@ class WorkflowAgent(AnalystAgent):
             tools[item["function"]["name"]] = item
         for name in RUN_EXCLUDED_TOOLS:
             tools.pop(name, None)
+        for name in ARTIFACT_REPLACING_TOOLS & tools.keys():
+            tools[name] = _without_replaces(tools[name])
         if self.state.get("plan_review_pending"):
             return [spec for name, spec in tools.items() if name in PLAN_REVIEW_TOOLS]
         return list(tools.values())
@@ -400,7 +418,10 @@ class WorkflowAgent(AnalystAgent):
         current_plan = {"revision": self.state.get("plan_revision", 0), "steps": self.state["plan"]["steps"],
                 "step_id": self.state["step_id"], "review_required": self.state.get("plan_review_pending", False),
             "progress": self.state.get("step_progress", {}), "current_checks": self.state["checks"]}
-        return (capabilities + "\n\n" + planning + "\n\n## Workflow execution contract\n" + INSTRUCTIONS + "\n\nCurrent run plan:\n" + json.dumps(current_plan)
+        continuity = continuity_note(self.state)
+        return (capabilities + "\n\n" + planning + "\n\n## Workflow execution contract\n" + INSTRUCTIONS
+                + ("\n\n## This run's session\n" + continuity if continuity else "")
+                + "\n\nCurrent run plan:\n" + json.dumps(current_plan)
                 + ("\n\n" + self.language_instruction if self.language_instruction else ""))
 
     def _build_skill_body_message(self, name: str):
@@ -450,13 +471,31 @@ class WorkflowAgent(AnalystAgent):
             or (not check.get("evidence_ids") and check.get("revision") == self.state["revision"])}
 
     def _require_evidence(self, identifiers, *, current_revision: bool = True) -> None:
+        if not isinstance(identifiers, list) or not identifiers:
+            raise ValueError("Cite current evidence IDs: the call IDs of this run's tool calls that show the result.")
         dependencies = self._verification_inputs()
-        if not isinstance(identifiers, list) or not identifiers or any(
-            not isinstance(identifier, str) or identifier not in self.state["evidence"]
-            or not self._evidence_is_current(self.state["evidence"][identifier], dependencies)
-            or (current_revision and self.state["evidence"][identifier]["revision"] != self.state["revision"]) for identifier in identifiers
-        ):
-            raise ValueError("Reference nonempty, current evidence IDs returned by tools.")
+        problems = [problem for identifier in identifiers
+                    if (problem := self._evidence_problem(identifier, dependencies, current_revision))]
+        if problems:
+            raise ValueError("Evidence not usable: " + "; ".join(problems) + ". Cite current evidence IDs; where an "
+                             "input changed after a call, repeat what that call checked and cite the new call.")
+
+    def _evidence_problem(self, identifier: Any, dependencies: dict, current_revision: bool) -> str | None:
+        """Why ``identifier`` cannot support a check now, or None."""
+        evidence = self.state["evidence"].get(identifier) if isinstance(identifier, str) else None
+        if evidence is None:
+            return f"{identifier!r} is not a tool call ID of this run"
+        if evidence.get("verification_context", 0) != self.state.get("verification_context", 0):
+            return f"{identifier} predates the latest change to what this run verifies"
+        if "dependencies" in evidence:
+            changed = [name for name, digest in evidence["dependencies"].items() if dependencies.get(name) != digest]
+            if changed:
+                return f"{identifier} is stale: {', '.join(changed[:5])} changed after it"
+        elif evidence.get("revision") != self.state["revision"]:
+            return f"{identifier} predates report revision {self.state['revision']}"
+        if current_revision and evidence["revision"] != self.state["revision"]:
+            return f"{identifier} predates report revision {self.state['revision']}"
+        return None
 
     def _artifact_hashes(self) -> dict[str, str]:
         if self.run_dir.is_symlink():
@@ -488,6 +527,9 @@ class WorkflowAgent(AnalystAgent):
 
         if self.cancel.is_set():
             raise WorkflowInterrupted()
+        if name in ARTIFACT_REPLACING_TOOLS:
+            # Revisions in a run are in place; a call written for the chat's `replaces` still means that.
+            args = {key: value for key, value in args.items() if key != "replaces"}
         token = execution_cancellation.set(self.cancel)
         try:
             return self._execute_tool(name, args, call_id)
@@ -845,6 +887,7 @@ class WorkflowAgent(AnalystAgent):
                 elif self._remind_progress_if_due(trajectory, f"step '{state['step_id']}'", "call request_help or ask_user"):
                     self._reasoning_log.log("progress_reminder", step_id=state["step_id"])
                 request_messages, tools = trajectory, self._current_tools()
+                tool_parameters = {spec["function"]["name"]: spec["function"].get("parameters") for spec in tools}
                 stream = self._stream_llm(request_messages, tools)
                 response = None
                 for attempt in count():
@@ -915,9 +958,10 @@ class WorkflowAgent(AnalystAgent):
                     trajectory.append(tool_response)
                     args = None
                     try:
-                        args = json.loads(call.function.arguments)
-                        if not isinstance(args, dict):
-                            raise ValueError("Tool arguments must be an object.")
+                        args, argument_problem = prepare_tool_arguments(
+                            call.function.arguments, tool_parameters.get(call.function.name))
+                        if argument_problem:
+                            raise ValueError(argument_problem)
                         if not (message.content or "").strip() and call.function.name == "execute_python_script":
                             purpose = args.get("purpose")
                             if isinstance(purpose, str) and purpose.strip():
@@ -946,7 +990,7 @@ class WorkflowAgent(AnalystAgent):
                         raise
                     except Exception as exc:
                         self._log_failure(call.function.name, exc, args, call.id)
-                        observation = f"Tool failed: {str(exc)[:2000]}. Inspect the failure and repair, or request_help."
+                        observation = f"Tool failed: {exception_text(exc)[:2000]}. Inspect the failure and repair, or request_help."
                         self._evidence(call.id, call.function.name, observation)
                         state["evidence"][call.id]["status"] = "failed"
                     tool_response["content"] = observation

@@ -10,6 +10,7 @@
 import { useEffect, useState } from 'react';
 
 import { bridge, errorMessage, type QueryOptions, type Row, type SourceQuery } from './bridge';
+import { clauseFilters, useClauses, type Clause } from './selection';
 
 export interface QueryResult<T extends Row = Row> {
     rows: T[];
@@ -19,9 +20,34 @@ export interface QueryResult<T extends Row = Row> {
     error: string | null;
     /** More rows matched than were returned (see `limit`). */
     truncated: boolean;
+    /** Fields of the app's selection the query's tables do not have, so it does not follow them. */
+    unlinked: string[];
+    /** SQL only: output columns a filter narrows the same after the query as before it (design-docs/81). */
+    filterable: string[];
 }
 
-type Response = { rows: Row[]; totalRowCount: number; truncated?: boolean };
+type Response = { rows: Row[]; totalRowCount: number; truncated?: boolean; unlinked?: string[]; filterable?: string[] };
+
+/**
+ * How a query follows the app's selection (design-docs/81): by default it sends every clause, applied to the
+ * columns its tables have; `link: false` leaves it out. `clauses` (for the runtime's own components) sends
+ * those instead, e.g. all but the component's own.
+ */
+export interface LinkOptions { link?: boolean; clauses?: readonly Clause[] }
+
+/** The selection filters a query sends: none when it opts out or nothing is selected. */
+function useSelectionFilters(options: LinkOptions | undefined): Record<string, unknown>[] | undefined {
+    const all = useClauses();
+    if (options?.link === false) return undefined;
+    const list = options?.clauses ?? all;
+    return list.length ? clauseFilters(list) : undefined;
+}
+
+/** Options without the link settings, which are the runtime's and not the query's. */
+const withoutLink = <T extends LinkOptions>(options: T | undefined): Omit<T, 'link' | 'clauses'> => {
+    const { link: _link, clauses: _clauses, ...rest } = options ?? ({} as T);
+    return rest;
+};
 
 const MAX_CACHED = 200;
 const cache = new Map<string, Promise<Response>>();
@@ -43,19 +69,21 @@ export const clearQueryCache = () => cache.clear();
 
 /** One bridge request as a hook; a falsy key skips it, and a response for an old key is ignored. */
 function useBridgeRequest<T extends Row>(key: string, run: () => Promise<Response>): QueryResult<T> {
-    const [state, setState] = useState<{ key: string; rows: Row[]; totalRowCount: number; truncated: boolean; error: string | null; done: boolean }>(
-        { key: '', rows: [], totalRowCount: 0, truncated: false, error: null, done: !key });
+    const [state, setState] = useState<{ key: string; rows: Row[]; totalRowCount: number; truncated: boolean; unlinked: string[];
+        filterable: string[]; error: string | null; done: boolean }>(
+        { key: '', rows: [], totalRowCount: 0, truncated: false, unlinked: [], filterable: [], error: null, done: !key });
 
     useEffect(() => {
         if (!key) {
-            setState({ key, rows: [], totalRowCount: 0, truncated: false, error: null, done: true });
+            setState({ key, rows: [], totalRowCount: 0, truncated: false, unlinked: [], filterable: [], error: null, done: true });
             return;
         }
         let active = true;
         cachedRequest(key, run).then(
             result => {
                 if (active) setState({ key, rows: result.rows, totalRowCount: result.totalRowCount,
-                    truncated: result.truncated ?? result.totalRowCount > result.rows.length, error: null, done: true });
+                    truncated: result.truncated ?? result.totalRowCount > result.rows.length, unlinked: result.unlinked ?? [],
+                    filterable: result.filterable ?? [], error: null, done: true });
             },
             error => { if (active) setState(previous => ({ ...previous, key, error: errorMessage(error), done: true })); },
         );
@@ -70,17 +98,21 @@ function useBridgeRequest<T extends Row>(key: string, run: () => Promise<Respons
         loading: !current,
         error: current ? state.error : null,
         truncated: state.truncated,
+        unlinked: state.unlinked,
+        filterable: state.filterable,
     };
 }
 
 /**
  * Query a declared table. Options match `DF.query`; identical requests share one
  * result, and a response that arrives after the options changed is ignored.
- * Pass a falsy table to skip the query.
+ * Pass a falsy table to skip the query. It follows the app's selection unless `link: false`.
  */
-export function useQuery<T extends Row = Row>(table: string | null | undefined, options?: QueryOptions): QueryResult<T> {
-    return useBridgeRequest<T>(table ? JSON.stringify(['query', table, options ?? {}]) : '',
-        () => bridge().query(table!, options));
+export function useQuery<T extends Row = Row>(table: string | null | undefined, options?: QueryOptions & LinkOptions): QueryResult<T> {
+    const selection = useSelectionFilters(options);
+    const request: QueryOptions = { ...withoutLink(options), ...(selection ? { selection } : {}) };
+    return useBridgeRequest<T>(table ? JSON.stringify(['query', table, request]) : '',
+        () => bridge().query(table!, request));
 }
 
 /**
@@ -90,9 +122,11 @@ export function useQuery<T extends Row = Row>(table: string | null | undefined, 
  * Pass a falsy sql to skip the query.
  */
 export function useSql<T extends Row = Row>(sql: string | null | undefined, params: unknown[] = [],
-    options: { limit?: number } = {}): QueryResult<T> {
-    return useBridgeRequest<T>(sql ? JSON.stringify(['sql', sql, params, options]) : '',
-        () => bridge().sql(sql!, params, options));
+    options: { limit?: number } & LinkOptions = {}): QueryResult<T> {
+    const selection = useSelectionFilters(options);
+    const request = { ...withoutLink(options), ...(selection ? { selection } : {}) };
+    return useBridgeRequest<T>(sql ? JSON.stringify(['sql', sql, params, request]) : '',
+        () => bridge().sql(sql!, params, request));
 }
 
 /**
@@ -111,16 +145,17 @@ export function useSourceQuery<T extends Row = Row>(source: string | null | unde
 
 /** Sorted distinct non-empty values of one column, e.g. for a Select. */
 export function useDistinct(table: string | null | undefined, column: string,
-    options: { limit?: number; filters?: QueryOptions['filters'] } = {}) {
+    options: { limit?: number; filters?: QueryOptions['filters'] } & LinkOptions = {}) {
     const result = useQuery(table, {
         columns: [column], aggregates: [{ op: 'count' }], orderBy: column,
         limit: options.limit ?? 1000, ...(options.filters ? { filters: options.filters } : {}),
+        ...(options.link !== undefined ? { link: options.link } : {}), ...(options.clauses ? { clauses: options.clauses } : {}),
     });
     const values = result.rows.map(row => row[column]).filter(value => value !== null && value !== undefined && value !== '');
     return { ...result, values: values as (string | number)[] };
 }
 
 /** All rows of a small table (default limit 5000). */
-export function useTable<T extends Row = Row>(table: string | null | undefined, options: { limit?: number } = {}) {
-    return useQuery<T>(table, { limit: options.limit ?? 5000 });
+export function useTable<T extends Row = Row>(table: string | null | undefined, options: { limit?: number } & LinkOptions = {}) {
+    return useQuery<T>(table, { limit: options.limit ?? 5000, ...(options.link !== undefined ? { link: options.link } : {}) });
 }

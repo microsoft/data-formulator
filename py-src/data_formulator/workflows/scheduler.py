@@ -15,7 +15,8 @@ from filelock import FileLock, Timeout
 from data_formulator.auth.identity import _scheduled_identity, is_local_mode
 from data_formulator.configuration import configuration_path
 from data_formulator.spaces import in_scope
-from data_formulator.workflows.scheduling import ScheduleStore
+from data_formulator.workflows.continuity import carry_files, continued_session, session_runs
+from data_formulator.workflows.scheduling import ScheduleStore, session_of
 
 logger = logging.getLogger(__name__)
 _startup_lock = threading.Lock()
@@ -50,19 +51,26 @@ def schedule_model_id(config: dict) -> str:
     return available[0]["id"]
 
 
-def run_session_state(schedule: dict, occurrence: dict, state: dict, *, read_only: bool) -> dict:
+def run_session_state(schedule: dict, occurrence: dict, state: dict, *, read_only: bool,
+                      workspace_id: str | None = None, existing: dict | None = None) -> dict:
     """The session a scheduled run saves; opening it rebuilds the run's outputs from its checkpoint, like a live run.
-    It is named after the workflow (in the run's language)."""
+    It is named after the workflow (in the run's language). A run that continues a session (``existing``, its saved
+    state) keeps that session's name and contents and adds its own summary."""
     name = (state.get("instance") or {}).get("name") or Path(schedule["config"]["workflow"]).stem
     provenance = {"scheduleId": schedule["id"], "scheduleName": name, "workflow": schedule["config"]["workflow"],
                   "scheduledFor": occurrence["scheduled_for"]}
     local = datetime.fromisoformat(occurrence["scheduled_for"]).astimezone(ZoneInfo(schedule["config"]["timezone"]))
     title = f"{name} ({local:%b} {local.day}, {local:%H:%M})"
-    return {"activeWorkspace": {"id": "scheduled-" + occurrence["id"], "displayName": title,
-                                "scheduledRun": provenance, "readOnly": read_only},
-            "textTurns": [{"id": "scheduled-summary-" + occurrence["id"], "kind": "text", "textKind": "explain",
-                           "displayId": name, "content": state.get("message") or "Scheduled run: " + state["status"],
-                           "createdAt": int(datetime.fromisoformat(occurrence["scheduled_for"]).timestamp() * 1000)}]}
+    summary = {"id": "scheduled-summary-" + occurrence["id"], "kind": "text", "textKind": "explain",
+               "displayId": name, "content": state.get("message") or "Scheduled run: " + state["status"],
+               "createdAt": int(datetime.fromisoformat(occurrence["scheduled_for"]).timestamp() * 1000)}
+    active = {"id": workspace_id or "scheduled-" + occurrence["id"], "displayName": title,
+              "scheduledRun": provenance, "readOnly": read_only}
+    if not existing:
+        return {"activeWorkspace": active, "textTurns": [summary]}
+    kept = existing.get("activeWorkspace") or {}
+    return {**existing, "activeWorkspace": {**kept, **active, "displayName": kept.get("displayName") or title},
+            "textTurns": [turn for turn in existing.get("textTurns") or [] if turn.get("id") != summary["id"]] + [summary]}
 
 
 def run_finished(path, deadline: float) -> bool:
@@ -90,14 +98,16 @@ def execute_occurrence(app, store: ScheduleStore, occurrence: dict):
         # A schedule stores its space as ``site`` (named before spaces were).
         space = {"X-DF-Space": config["site"]} if config.get("site") else {}
         identity = execution_identity(schedule)
-        workspace_id = "scheduled-" + occurrence["id"]
+        # A retry continues in the session its first attempt chose.
+        workspace_id = session_of(occurrence)
         token = _scheduled_identity.set(identity)
         deadline = time.monotonic() + RUN_TIME_LIMIT.total_seconds()
         manager = workspace = state = snapshot = None
 
         def persist(read_only: bool):
             nonlocal snapshot
-            snapshot = run_session_state(schedule, occurrence, state, read_only=read_only)
+            snapshot = run_session_state(schedule, occurrence, state, read_only=read_only, workspace_id=workspace_id,
+                                         existing=manager.load_session_state(workspace_id))
             manager.save_session_state(workspace_id, snapshot)
 
         def retry_later(message: str, delay_seconds: float) -> bool:
@@ -127,6 +137,11 @@ def execute_occurrence(app, store: ScheduleStore, occurrence: dict):
                     schedule = {**schedule, "config": config}
             model_id = schedule_model_id(config)
             manager = get_workspace_manager(identity)
+            if not occurrence["attempts"]:
+                continued = continued_session(store, manager, identity, schedule, occurrence)
+                if continued:
+                    workspace_id = continued
+                    store.set_session(occurrence["id"], workspace_id)
             if not manager.workspace_exists(workspace_id):
                 manager.create_workspace(workspace_id)
             workspace = manager.open_workspace(workspace_id, identity)
@@ -134,8 +149,15 @@ def execute_occurrence(app, store: ScheduleStore, occurrence: dict):
             if not path.exists():
                 if occurrence["attempts"] or workflow is None:
                     raise ValueError("Retry checkpoint is unavailable; inspect prior effects before restarting.")
+                earlier_runs = session_runs(workspace)
                 state = new_run(workflow, occurrence["id"], config.get("setup"), config.get("language", "en"), require_values=False)
                 state["workflow_path"] = config["workflow"]
+                continuity = {"continues_session": True, "earlier_runs": earlier_runs} if earlier_runs else {}
+                carried = carry_files(manager, identity, workspace, workspace_id, workflow, config["workflow"])
+                if carried:
+                    continuity["carried"] = carried
+                if continuity:
+                    state["continuity"] = continuity
                 save_run(path, state)
             state = json.loads(path.read_text(encoding="utf-8"))
             persist(read_only=True)
@@ -245,14 +267,14 @@ def reconcile_runs(store: ScheduleStore, schedules: list[dict]):
         identity = execution_identity(schedule)
         manager = get_workspace_manager(identity)
         for occurrence in finished:
-            workspace_id = "scheduled-" + occurrence["id"]
+            workspace_id = session_of(occurrence)
             if not manager.workspace_exists(workspace_id):
                 store.forget(occurrence["id"])
                 schedule["history"].remove(occurrence)
                 continue
             if occurrence["status"] != "needs_attention":
                 continue
-            run = scheduled_checkpoint(manager, workspace_id, identity)
+            run = scheduled_checkpoint(manager, workspace_id, identity, occurrence["id"])
             if run and run.get("status") == "completed":
                 store.resolve(occurrence["id"])
                 occurrence.update(status="completed", message="Completed after resuming in the session.")

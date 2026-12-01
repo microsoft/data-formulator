@@ -1323,7 +1323,14 @@
     "notScheduled": "스케줄 없음",
     "instructions": "지침",
     "instructionsPlaceholder": "선택 사항: 사용할 입력, 집중할 내용",
-    "runMissed": "{{time}} 실행을 놓쳤습니다. 클릭하면 지금 실행합니다."
+    "runMissed": "{{time}} 실행을 놓쳤습니다. 클릭하면 지금 실행합니다.",
+    "sessions": "세션",
+    "newSessionEachRun": "실행마다 새 세션",
+    "continueSession": "마지막 실행의 세션 이어가기",
+    "newSessionHelp": "각 실행은 자체 새 세션에서 시작합니다.",
+    "continueSessionHelp": "이전 실행이 완료되었으면 각 실행이 그 세션에 이어서 추가되어 표, 파일, 스레드가 쌓입니다.",
+    "runsPerSession": "회 / 세션",
+    "continueSessionFact": "마지막 실행의 세션 이어가기(최대 {{count}}회)"
   },
   "administration": {
     "addConnection": "데이터 연결 추가",

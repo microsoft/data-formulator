@@ -305,6 +305,7 @@ class WorkspaceSkill:
                 "url": f"/api/workspace/files/{quote(metadata.name, safe='')}",
                 "temporary": False, "available_in_workspace": True,
                 **({"app": True, "tables": app["tables"], "warnings": app["warnings"]} if app is not None else {}),
+                **({"color_scales": app["color_scales"]} if app is not None and app.get("color_scales") else {}),
                 **({"replaces": replaces} if replaces else {}),
                 **self._helper_info(metadata.name),
             }, ensure_ascii=False))

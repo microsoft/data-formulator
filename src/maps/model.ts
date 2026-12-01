@@ -514,9 +514,16 @@ export function buildLayer(spec: MapSpec, sourceLayer: Layer, data: Record<strin
         ...(shape === 'line' ? { line: true, lineLength: typicalLineLength(marks) } : {}) }) : null;
     const sizeEncoding = range ? { ...layer.size, range: [range.min, range.max] } : layer.size;
     const categoryColors = context.categoryColors;
+    // The layer's own colours pin their values, as a field's do.
+    const pinnedAnnotation = colorField && layer.color?.colors
+        ? { ...annotations[colorField], colors: { ...annotations[colorField]?.colors, ...layer.color.colors } } : colorField ? annotations[colorField] : undefined;
+    // An ordinal colour reads the categories as a scale: their levels on the theme's ramp.
+    const colorAnnotation = layer.color?.type === 'ordinal' ? { ...pinnedAnnotation, reading: 'scale' as const } : pinnedAnnotation;
     const assign: Palette['assign'] = categoryColors && colorField
-        ? (domain, colors, surface) => categoryColors(colorField, annotations[colorField], domain, colors, surface) : undefined;
-    const palette = { ...semanticPalette(resolvedColor), ...definedOnly(context.palette), ...(assign ? { assign } : {}) };
+        ? (domain, colors, surface) => categoryColors(colorField, colorAnnotation, domain, colors, surface) : undefined;
+    const order = colorAnnotation?.sortOrder?.map(String);
+    const palette = { ...semanticPalette(resolvedColor), ...definedOnly(context.palette), ...(assign ? { assign } : {}), ...(order?.length ? { order } : {}),
+        ...(colorAnnotation?.colors ? { pins: colorAnnotation.colors } : {}) };
     const described = new Map<string, { label: string; format: (value: unknown) => string }>();
     const describe = (field: string) => {
         let entry = described.get(field);

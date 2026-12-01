@@ -69,13 +69,17 @@ export function mergeableLayerSorts<T extends Record<string, any>>(spec: T): T {
 }
 
 function rewriteLayerSorts(view: Record<string, any>): void {
+    // A layer that pins the sorting channel to a constant (a theme's row names, drawn at x = 0) sorts by the field
+    // the other layers show there.
+    const shown = (channel: string) => view.encoding?.[channel]?.field
+        ?? view.layer.map((layer: Record<string, any>) => layer.encoding?.[channel]?.field).find(Boolean);
     for (const layer of view.layer) {
         const encoding = layer.encoding;
         if (!encoding) continue;
         for (const channel of ['x', 'y']) {
             const sort = encoding[channel]?.sort;
             const match = typeof sort === 'string' ? CHANNEL_SORT.exec(sort) : null;
-            const field = match ? (encoding[match[2]] ?? view.encoding?.[match[2]])?.field : undefined;
+            const field = match ? encoding[match[2]]?.field ?? shown(match[2]) : undefined;
             if (!match || !field || match[2] === channel) continue;
             encoding[channel] = { ...encoding[channel], sort: { op: 'max', field, order: match[1] ? 'descending' : 'ascending' } };
         }

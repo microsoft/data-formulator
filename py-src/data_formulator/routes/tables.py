@@ -307,6 +307,62 @@ def _aggregate_output_names(valid_agg: list) -> list[str]:
     return names
 
 
+def _ignored_request_fields(
+    columns: list[str],
+    select_fields: list,
+    aggregate_fields_and_functions: list,
+    order_by_fields: list,
+    filters: list | None,
+) -> list[dict]:
+    """Fields a sample request names that the table does not have, by where
+    they were named. The query builders drop them quietly (a stale grid state
+    must keep working); apps report them, since a dropped group-by or filter
+    silently changes what the app shows.
+    """
+    known = set(columns)
+    pairs = [
+        (pair[0], pair[1]) for pair in aggregate_fields_and_functions or []
+        if isinstance(pair, (list, tuple)) and len(pair) == 2
+    ]
+    output_names = set(_aggregate_output_names([
+        (field, function) for field, function in pairs
+        if isinstance(function, str) and (field is None or field in known)
+    ]))
+    ignored: list[dict] = []
+
+    def note(field, use: str) -> None:
+        if isinstance(field, str) and field and field not in known:
+            entry = {"field": field, "use": use}
+            if entry not in ignored:
+                ignored.append(entry)
+
+    for field in select_fields or []:
+        note(field, "columns")
+    for field, _function in pairs:
+        note(field, "aggregates")
+    for field in order_by_fields or []:
+        if isinstance(field, str) and field not in output_names:
+            note(field, "orderBy")
+    for f in filters or []:
+        if isinstance(f, dict):
+            note(f.get("field"), "filters")
+    return ignored
+
+
+def _with_selection(filters: list | None, selection: list, columns: list[str]) -> tuple[list | None, list[str]]:
+    """An app's linked selection (filters in the same vocabulary) added to its own filters, for the
+    columns this table has; the selection's other fields are not about this table (``unlinked``)."""
+    if not isinstance(selection, list):
+        raise AppError(ErrorCode.INVALID_REQUEST, "selection must be a list of filters")
+    known = set(columns)
+    clauses = [f for f in selection if isinstance(f, dict) and isinstance(f.get("field"), str)]
+    applied = [f for f in clauses if f["field"] in known]
+    unlinked = sorted({f["field"] for f in clauses if f["field"] not in known})
+    if not applied:
+        return filters, unlinked
+    return [*(filters or []), *applied], unlinked
+
+
 def _build_parquet_sample_sql(
     columns: list[str],
     aggregate_fields_and_functions: list,
@@ -641,6 +697,7 @@ def sample_table():
         order_by_fields = data.get('order_by_fields', [])
         offset = data.get('offset', 0)
         filters = data.get('filters') or None
+        selection = data.get('selection') or []
         search = data.get('search') or None
 
         if isinstance(sample_size, bool) or not isinstance(sample_size, int) or sample_size < 0:
@@ -653,6 +710,7 @@ def sample_table():
             schema_info = workspace.get_parquet_schema(table_id)
             columns = [c["name"] for c in schema_info.get("columns", [])]
             column_types = _column_type_map(schema_info.get("columns", []))
+            applied, unlinked = _with_selection(filters, selection, columns)
             main_sql, count_sql = _build_parquet_sample_sql(
                 columns,
                 aggregate_fields_and_functions,
@@ -661,7 +719,7 @@ def sample_table():
                 order_by_fields,
                 sample_size,
                 offset,
-                filters=filters,
+                filters=applied,
                 column_types=column_types,
                 search=search,
             )
@@ -669,6 +727,8 @@ def sample_table():
             result_df = workspace.run_parquet_sql(table_id, main_sql)
         else:
             df = workspace.read_data_as_df(table_id)
+            columns = [str(c) for c in df.columns]
+            applied, unlinked = _with_selection(filters, selection, columns)
             result_df, total_row_count = _apply_aggregation_and_sample(
                 df,
                 aggregate_fields_and_functions,
@@ -677,14 +737,19 @@ def sample_table():
                 order_by_fields,
                 sample_size,
                 offset,
-                filters=filters,
+                filters=applied,
                 search=search,
             )
         result_df = _dedup_dataframe_columns(result_df)
         rows_json = df_to_safe_records(result_df)
+        ignored = _ignored_request_fields(
+            columns, select_fields, aggregate_fields_and_functions, order_by_fields, filters,
+        )
         return json_ok({
             "rows": rows_json,
             "total_row_count": total_row_count,
+            **({"ignored_fields": ignored} if ignored else {}),
+            **({"unlinked_fields": unlinked} if unlinked else {}),
         })
     except AppError:
         raise

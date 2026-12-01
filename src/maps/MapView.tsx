@@ -27,7 +27,8 @@ import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import * as d3 from 'd3';
 import { useTranslation } from 'react-i18next';
 
-import { sessionValueColors, type CategoryRegistration, type SessionCategoryColors } from '../app/categoryColors';
+import { colorUse, contextUses, sessionValueColors, solveCategoryColors, themeCategoryInk, type SessionCategoryColors } from '../app/categoryColors';
+import { resolvedChartTheme } from '../app/savedThemes';
 import { COUNTRY_DETAIL_SETS, countryDetail, loadGeoSet, type GeoSet } from './geography';
 import { MapLegend } from './MapLegend';
 import { MapRenderer, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
@@ -80,9 +81,8 @@ export interface MapViewProps {
 export interface MapDrawn { fittedBounds: () => [number, number, number, number] | null; drawNow: () => void }
 
 export interface MapCategoryColors {
+    /** The session's solve and pins; the map solves its own values against them and records nothing. */
     session: SessionCategoryColors;
-    /** Record values the map drew for the first time. */
-    register: (registration: CategoryRegistration) => void;
 }
 
 /**
@@ -222,23 +222,22 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const { t } = useTranslation();
     const style = framedStyle(spec.view);
     const ink = useMemo(() => themeInk(spec.view.theme ?? defaultTheme), [spec.view.theme, defaultTheme]);
-    // Values a layer colours for the first time are registered once the map has drawn.
-    const pendingColors = useRef<CategoryRegistration[]>([]);
+    // The theme's role colours and ordinal ramp, for category values named by role or ordered by level.
+    const categoryInk = useMemo(() => themeCategoryInk(resolvedChartTheme(spec.view.theme ?? defaultTheme)), [spec.view.theme, defaultTheme]);
     const sessionColors = categoryColors?.session;
     const [size, setSize] = useState({ width: 0, height: 0 });
     const panelSide = panelSideFor(size.width, size.height);
     const context = useMemo(() => ({
-        annotations, palette: { ...ink?.palette, noData: style.noData, surface: style.land }, panelSide,
+        annotations, palette: { ...ink?.palette, noData: style.noData, surface: style.land, roles: categoryInk.roles }, panelSide,
+        // A map knows every value it colours: it solves them against the session's colours, which go first, and records nothing.
         categoryColors: sessionColors ? (field: string, annotation: FieldAnnotation | undefined, domain: string[], palette: readonly string[], surface?: string) => {
-            const result = sessionValueColors(sessionColors, field, annotation, domain, palette, surface);
-            if (result.register) pendingColors.current.push(result.register);
-            return result.colors;
+            // Colours rank against the theme's surface, as on the canvas; the land only moves one it would hide.
+            const mapInk = { ...categoryInk, palette, ...(surface ? { ground: surface } : {}) };
+            const use = colorUse(sessionColors, field, annotation, domain, mapInk);
+            const session = use ? { ...sessionColors, assignment: solveCategoryColors([use, ...contextUses(sessionColors.assignment)], sessionColors.assignment) } : sessionColors;
+            return sessionValueColors(session, field, annotation, domain, mapInk).colors;
         } : undefined,
-    }), [annotations, ink, style.noData, style.land, sessionColors, panelSide]);
-    const registerColors = categoryColors?.register;
-    useEffect(() => {
-        for (const registration of pendingColors.current.splice(0)) registerColors?.(registration);
-    });
+    }), [annotations, ink, categoryInk, style.noData, style.land, sessionColors, panelSide]);
     // A theme's title ink and font, on light styles (dark styles keep their own light ink).
     const titleInk = style.mode === 'light' ? ink : undefined;
     // Zoomed in, world boundaries draw from finer levels (same ids), loaded as the zoom first calls for them. The
@@ -453,7 +452,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const denseLegend = !below && (legends.length > 1 || legends.some(item => item.legend.kind === 'categories' && item.legend.items.length > 4));
     const legendWidth = legends.length > 1 ? 360 : LEGEND_WIDTH;
     // Basemap regions a choropleth leaves empty are grey: say so.
-    const noData = !!basemap && models.some(model => model.layer.type === 'regions' && model.layer.visible !== false && model.geoSet === basemap
+    const noData = models.some(model => model.layer.visible !== false && model.color.gaps) || !!basemap && models.some(model => model.layer.type === 'regions' && model.layer.visible !== false && model.geoSet === basemap
         && model.marks.length > 0 && model.marks.length < basemap.features.filter(item => item.properties.id !== 'ATA'
             // Albers USA draws only the states, not the territories.
             && !(viewProjection(spec.view) === 'albersUsa' && Number(item.properties.id.slice(0, 2)) >= 60)).length);

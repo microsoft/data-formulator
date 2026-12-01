@@ -1323,7 +1323,14 @@
     "notScheduled": "Not scheduled",
     "instructions": "Instructions",
     "instructionsPlaceholder": "Optional: which inputs to use, what to focus on",
-    "runMissed": "Missed {{time}}. Click to run it now."
+    "runMissed": "Missed {{time}}. Click to run it now.",
+    "sessions": "Sessions",
+    "newSessionEachRun": "A new session each run",
+    "continueSession": "Continue the last run's session",
+    "newSessionHelp": "Each run starts in its own new session.",
+    "continueSessionHelp": "Each run adds to the previous run's session when that run completed, so its tables, files and threads build up.",
+    "runsPerSession": "runs per session",
+    "continueSessionFact": "Continue the last run's session, up to {{count}} runs"
   },
   "administration": {
     "title": "Administration",

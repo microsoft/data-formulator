@@ -1323,7 +1323,14 @@
     "notScheduled": "未设定时",
     "instructions": "说明",
     "instructionsPlaceholder": "可选：使用哪些输入、关注什么",
-    "runMissed": "错过了 {{time}} 的运行。点击立即运行。"
+    "runMissed": "错过了 {{time}} 的运行。点击立即运行。",
+    "sessions": "会话",
+    "newSessionEachRun": "每次运行使用新会话",
+    "continueSession": "延续上次运行的会话",
+    "newSessionHelp": "每次运行都在自己的新会话中开始。",
+    "continueSessionHelp": "上次运行完成后，每次运行都会接着添加到该会话中，表格、文件和对话线程会逐步累积。",
+    "runsPerSession": "次运行 / 会话",
+    "continueSessionFact": "延续上次运行的会话，最多 {{count}} 次运行"
   },
   "administration": {
     "title": "管理",

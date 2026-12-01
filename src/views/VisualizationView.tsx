@@ -644,15 +644,12 @@ const VegaChartRenderer: FC<{
     useSavedThemes();
     const themeId = themePreview?.active ? themePreview.themeId : chart.themeId;
     const themeKey = chartThemeKey(themeId);
-    // Category values keep the colours the session gave them; values drawn for the first time are registered.
+    // Category values take the colours the session's solve gave them (ChartRenderService solves over every chart).
     const sessionColors = useSelector(dfSelectors.getSessionCategoryColors);
     const categoryColors = useMemo(() => chartCategoryColors(sessionColors, chart.encodingMap, conceptShelfItems, visTableRows,
         fieldSemantics, resolvedChartTheme(themeId)), [sessionColors, chart.encodingMap, conceptShelfItems, visTableRows, fieldSemantics, themeId, themeKey]);
     const valueColorsKey = JSON.stringify(categoryColors.colors ?? null);
     const valueColors = useMemo(() => categoryColors.colors, [valueColorsKey]);
-    useEffect(() => {
-        if (categoryColors.register) dispatch(dfActions.registerCategoryColors(categoryColors.register));
-    }, [categoryColors.register, dispatch]);
 
     useEffect(() => {
         setAssemblyError(undefined);

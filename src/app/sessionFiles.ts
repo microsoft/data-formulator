@@ -94,6 +94,8 @@ export function agentSessionState(state: DataFormulatorState, focus: DataFormula
     const result: Record<string, unknown> = Object.fromEntries(AGENT_STATE_KEYS.map(key => [key, state[key]]));
     // Starting a run moves focus to its draft; the agent needs what the user had in view when they asked.
     result.focusedId = focus ?? null;
+    // What the canvas showed then: a focused message or chat has no view of its own, but the canvas still shows one.
+    result.canvasTarget = dfSelectors.selectCanvasTarget({ ...state, focusedId: focus }) ?? null;
     result.derivedTables = state.derivedTables.map(({ rows: _rows, ...table }) => table);
     // Each chart's size as drawn on the canvas, so an app the agent writes can give it room of the same shape.
     result.charts = state.charts.map(chart => {

@@ -108,11 +108,13 @@ export const openSession = (sessionId: string, displayName?: string, options: { 
                 ...result.state.activeWorkspace, id: sessionId, displayName: blankName || displayName || result.displayName, readOnly: result.readOnly,
                 ...(blankName ? { autoName: { name: blankName, sources: [] } } : {}),
             } }));
-            if (result.workflowRun) {
+            if (result.workflowRuns) {
                 // A scheduled run's outputs come from its checkpoint and workspace tables, as for a live run.
                 const { publishWorkflowRun } = await import('../views/WorkflowPanel');
-                try { await publishWorkflowRun(result.workflowRun, sessionId); }
-                catch (error) { console.warn('Failed to restore scheduled run outputs:', error); }
+                for (const [index, run] of result.workflowRuns.entries()) {
+                    try { await publishWorkflowRun(run, sessionId, index === result.workflowRuns.length - 1); }
+                    catch (error) { console.warn('Failed to restore scheduled run outputs:', error); }
+                }
             }
             return true;
         }

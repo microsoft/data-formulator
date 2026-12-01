@@ -79,12 +79,14 @@ def seen_versions(messages: list[dict[str, Any]]) -> dict[str, str]:
                 continue
             focus = _FOCUS_LINE.match(line)
             if focus:
-                versions["@focus"] = focus.group(1)
+                versions["@focus"] = names.canonical(focus.group(1))
                 continue
             match = _VERSION_LINE.match(line)
             if not match:
                 continue
             action, path, tag = match.groups()
+            # A conversation from before a rename (session/charts/<id>.json) names items in their old form.
+            path = names.canonical(path)
             if action == "removed":
                 versions.pop(path, None)
             elif tag:
@@ -409,16 +411,26 @@ class SessionLayer:
                                    if entry.get("blocked")}
         return self._blocked_cache
 
-    def focus_node(self) -> str | None:
-        """The thread node the user's focus is on."""
-        focus = self.state["focusedId"] or {}
+    def focus_node(self, focus: dict[str, Any] | None = None) -> str | None:
+        """The thread node the user's focus (or ``focus``) is on."""
+        focus = (self.state["focusedId"] if focus is None else focus) or {}
         kind = focus.get("type")
         if kind == "chart":
             chart = next((chart for chart in self.charts if chart["id"] == focus.get("chartId")), None)
             return chart.get("tableRef") if chart else None
         if kind == "file":
             return next((item["id"] for item in self.state["fileNodes"] if item.get("path") == focus.get("fileName")), None)
-        return {"table": focus.get("tableId"), "conversation": focus.get("tableId"), "report": focus.get("reportId"),
+        if kind == "conversation":
+            thread = next((thread for thread in self.threads if thread.key == focus.get("tableId")), None)
+            if thread is not None:
+                last = thread.node_ids[-1]
+                return (self.graph.members_of(last) or [last])[-1]
+            node_ids = focus.get("nodeIds")
+            if isinstance(node_ids, list):
+                return node_ids[-1] if node_ids and isinstance(node_ids[-1], str) else None
+            # Older conversations used a table or node id rather than a thread key.
+            return focus.get("tableId")
+        return {"table": focus.get("tableId"), "report": focus.get("reportId"),
                 "reference": focus.get("referenceId"), "text": focus.get("textId"), "draft": focus.get("draftId")}.get(kind)
 
     # -- views ----------------------------------------------------------------
@@ -777,6 +789,36 @@ class SessionLayer:
             lines.extend(self._describe(node_id))
         return "\n".join(lines) + "\n"
 
+    def thread_steps(self, number: int) -> list[tuple[list[str], list[str]]]:
+        """Thread ``number``'s steps as it shows them: each step's lines, and the text that identifies the step
+        (a message's words, an item's name), to tell whether a conversation already holds it."""
+        steps = []
+        for node_id in self.threads[number - 1].node_ids:
+            lines = self._describe(node_id)
+            if lines:
+                steps.append((lines, self._step_keys(node_id, lines)))
+        return steps
+
+    def _step_keys(self, node_id: str, lines: list[str]) -> list[str]:
+        kind = self.graph.kind_of(node_id)
+        if kind in ("turn", "workflow-definition"):
+            turn = next((turn for turn in self.state["textTurns"] if turn.get("id") == node_id), {})
+            said = [str(turn[key]) for key in ("prompt", "content") if turn.get(key)]
+            # A step with no words of its own (a run, a form, a command) is identified by its line.
+            return said or [re.sub(r"^\s*- (?:\*\*[^*]+\*\*|\*[^*]+\*):?\s*", "", lines[0])]
+        if kind == "artifact-set":
+            return [key for member in self.graph.members_of(node_id) for key in self._step_keys(member, lines)]
+        if kind == "table":
+            table = self.table_by_id.get(node_id)
+            return [self.table_name(table)] if table else []
+        if kind == "loaded-table":
+            table = self.table_by_id.get(self.graph.nodes[node_id].table_id or "")
+            return [self.table_name(table) if table else str(self.graph.nodes[node_id].table_id)]
+        if kind == "file":
+            node = next((node for node in self.state["fileNodes"] if node.get("id") == node_id), {})
+            return [str(node.get("path") or node_id)]
+        return [node_id]
+
     def _node_label(self, node_id: str | None) -> str:
         if node_id in self.table_by_id:
             return f"table {self.table_name(self.table_by_id[node_id])}"
@@ -829,8 +871,15 @@ class SessionLayer:
             f"about `{reference_path}`" if reference_path and reference_path != path else None]))
 
     def focus(self) -> tuple[str | None, int | None]:
-        """What the user is looking at (a view path) and the thread they are working in."""
-        focus = self.state["focusedId"] or {}
+        """What the user is looking at (a view path) and the thread they are working in. A focused message or
+        chat has no view of its own; the canvas then shows what ``canvasTarget`` names."""
+        path, node = self._view_of(self.state["focusedId"] or {})
+        if path is None and isinstance(self.state.get("canvasTarget"), dict):
+            path = self._view_of(self.state["canvasTarget"])[0]
+        return path, self.thread_number(node)
+
+    def _view_of(self, focus: dict[str, Any]) -> tuple[str | None, str | None]:
+        """The view path a focus shows, and its thread node."""
         kind = focus.get("type")
         node = None
         path = None
@@ -842,7 +891,7 @@ class SessionLayer:
                 if path is None and node in self.table_by_id:
                     path = f"session://tables/{self.table_name(self.table_by_id[node])}"
         elif kind in ("table", "conversation"):
-            node = focus.get("tableId")
+            node = self.focus_node(focus)
             if node in self.table_by_id:
                 path = f"session://tables/{self.table_name(self.table_by_id[node])}"
         elif kind == "report":
@@ -851,7 +900,7 @@ class SessionLayer:
         elif kind == "file":
             name = str(focus.get("fileName") or "")
             path = name if name.startswith("scratch/") else f"files/{name}"
-            node = self.focus_node()
+            node = self.focus_node(focus)
         elif kind == "external-table":
             path = f"session://references/{focus.get('referenceId')}"
         elif kind == "reference":
@@ -867,7 +916,7 @@ class SessionLayer:
             node = focus.get("textId")
         elif kind == "draft":
             node = focus.get("draftId")
-        return path, self.thread_number(node)
+        return path, node
 
     def index(self) -> str:
         """The session index: every item once, ``- `path` description #version``, with focus and flags."""
@@ -953,7 +1002,9 @@ class SessionLayer:
             chart_path = f"session://charts/{chart['id']}"
             mark = " [on canvas]" if path == chart_path else ""
             charts.append((chart_path, f" \"{self.chart_name(chart)}\" — {', '.join(flags)}{mark}",
-                           [chart, (self.overlay.get(chart_path) or {}).get("content")]))
+                           # The size it draws at follows the window, not the chart.
+                           [{key: value for key, value in chart.items() if key != "drawnSize"},
+                            (self.overlay.get(chart_path) or {}).get("content")]))
         charts += [(chart_path, f" \"{view.get('name')}\" — made in this run", view.get("content"))
                    for chart_path, view in self.overlay.items() if view.get("made_in_run")]
         section("Charts", charts, "session://charts")

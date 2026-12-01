@@ -177,6 +177,15 @@ to decline them instead. Scheduling is only available in the local
 app; if `propose_workflow` says it is unavailable, propose the workflow without
 `schedule` and explain why.
 
+**Runs that build on earlier runs.** When the runs keep files up to date (an
+app, a runbook, notes), list them in the definition's `carry` (`files/...`
+paths): a run in a new session starts with them, copied from the latest
+completed run. When the user wants the runs to accumulate in one session (a
+daily log, one thread per run), set the schedule's `continue_session: true`:
+each run continues the previous run's session while that run completed, until
+`max_runs_per_session` (default 30) starts a new one. Leave both out for
+independent runs.
+
 ## Sessions
 
 Use `list_sessions` to find sessions by name or content (data, reports, workflows,

@@ -1422,6 +1422,10 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
             lazy: () => import('../views/DevSamplesPage').then(module => ({ Component: module.default })),
         },
         {
+            path: "/dev/colors",
+            lazy: () => import('../views/DevColorsPage').then(module => ({ Component: module.default })),
+        },
+        {
             path: "/dev/design",
             lazy: () => import('../views/DevDesignPage').then(module => ({ Component: module.default })),
         },

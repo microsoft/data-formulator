@@ -37,7 +37,14 @@ export interface WorkflowLibraryItem {
     /** The file's `schedule:` block (the user's own workflows only). */
     schedule?: ScheduleConfig;
 }
-export type ScheduledRun = { id: string; scheduled_for: string; status: string; message: string; attempts: number };
+export type ScheduledRun = { id: string; scheduled_for: string; status: string; message: string; attempts: number;
+    /** The session it ran in: `scheduled-<id>`, or an earlier run's it continued (design-docs/79). */
+    session?: string };
+
+/** How many runs a continued session holds (`max_runs_per_session`; as `workflows/instances.py` checks it). */
+const DEFAULT_MAX_RUNS_PER_SESSION = 30;
+const MIN_RUNS_PER_SESSION = 2;
+const MAX_RUNS_PER_SESSION = 365;
 /** The scheduler's state for one workflow, keyed by its path in the workflow list. Kept after the schedule is removed
  *  while it has runs (`scheduled: false`), so the card still lists them. */
 export interface WorkflowScheduleState { id: string; scheduled: boolean; enabled: boolean; next_at: string | null; history: ScheduledRun[] }
@@ -183,6 +190,9 @@ export function scheduleFacts(schedule: ScheduleConfig, parameters: WorkflowPara
         { key: 'model', label: t('schedule.model'), value: models.find(model => model.id === schedule.model_id)?.model
             || (models[0] ? t('schedule.defaultModel', { model: models[0].model }) : schedule.model_id) },
         { key: 'approvals', label: t('schedule.approvals'), value: schedule.auto_approve === true ? t('schedule.approvalsOn') : t('schedule.approvalsOff') },
+        { key: 'sessions', label: t('schedule.sessions'), value: schedule.continue_session === true
+            ? t('schedule.continueSessionFact', { count: schedule.max_runs_per_session ?? DEFAULT_MAX_RUNS_PER_SESSION })
+            : t('schedule.newSessionEachRun') },
         { key: 'status', label: t('schedule.status'), value: schedule.enabled === false ? t('schedule.paused') : t('schedule.on') },
         ...parameters.map(parameter => ({ key: `input:${parameter.name}`, label: parameter.label, value: shown(values[parameter.name] ?? parameter.default) })),
         ...(schedule.setup?.instructions ? [{ key: 'instructions', label: t('workflow.additionalInstructions'), value: schedule.setup.instructions }] : []),
@@ -284,7 +294,9 @@ export const ScheduleSettings: React.FC<{ draft: ScheduleDraft; onChange: (draft
     const models = useSelector((state: DataFormulatorState) => state.globalModels);
     const [customDays, setCustomDays] = useState(false);
     const [timeText, setTimeText] = useState<string | null>(null);
+    const [runsText, setRunsText] = useState<string | null>(null);
     const config = draft.config;
+    const continuing = config.continue_session === true;
     const set = (patch: Partial<ScheduleConfig>) => onChange({ ...draft, dirty: true, config: { ...config, ...patch } });
     const commitTime = (text: string) => {
         const time = parseScheduleTime(text);
@@ -353,6 +365,28 @@ export const ScheduleSettings: React.FC<{ draft: ScheduleDraft; onChange: (draft
                     <Switch size="small" checked={config.auto_approve === true} disabled={disabled}
                         slotProps={{ input: { 'aria-label': t('schedule.approveAll') } }} onChange={event => set({ auto_approve: event.target.checked })} />
                 </Tooltip>
+            </SettingRow>
+            <SettingRow label={t('schedule.sessions')}>
+                <Tooltip title={continuing ? t('schedule.continueSessionHelp') : t('schedule.newSessionHelp')} placement="top" disableFocusListener>
+                    <Select size="small" value={continuing ? 'continue' : 'new'} disabled={disabled} sx={{ ...controlSx, minWidth: 160 }}
+                        inputProps={{ 'aria-label': t('schedule.sessions') }}
+                        onChange={event => set({ continue_session: event.target.value === 'continue' })}>
+                        <MenuItem value="new" sx={controlSx}>{t('schedule.newSessionEachRun')}</MenuItem>
+                        <MenuItem value="continue" sx={controlSx}>{t('schedule.continueSession')}</MenuItem>
+                    </Select>
+                </Tooltip>
+                {continuing && <>
+                    <TextField size="small" type="number" disabled={disabled} sx={{ width: 76, ...controlSx }}
+                        value={runsText ?? String(config.max_runs_per_session ?? DEFAULT_MAX_RUNS_PER_SESSION)}
+                        slotProps={{ htmlInput: { min: MIN_RUNS_PER_SESSION, max: MAX_RUNS_PER_SESSION, 'aria-label': t('schedule.runsPerSession') } }}
+                        onChange={event => {
+                            setRunsText(event.target.value);
+                            const runs = Number(event.target.value);
+                            if (Number.isInteger(runs) && runs >= MIN_RUNS_PER_SESSION && runs <= MAX_RUNS_PER_SESSION) set({ max_runs_per_session: runs });
+                        }}
+                        onBlur={() => setRunsText(null)} />
+                    <Typography sx={captionSx}>{t('schedule.runsPerSession')}</Typography>
+                </>}
             </SettingRow>
         </Box>}
     </>;

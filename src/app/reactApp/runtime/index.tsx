@@ -21,6 +21,7 @@ import { ink } from '../../tokens';
 import { appConfig, bridge, errorMessage, reportError } from './bridge';
 import * as chart from './chart';
 import * as data from './data';
+import * as selection from './selection';
 import * as icons from './icons';
 import { AppThemeProvider } from './appTheme';
 import { DEFAULT_DENSITY, densityTheme } from './density';
@@ -35,7 +36,7 @@ export const MODULES: Record<string, unknown> = {
     'react': React,
     'react/jsx-runtime': ReactJsxRuntime,
     '@df/data': { useQuery: data.useQuery, useDistinct: data.useDistinct, useTable: data.useTable,
-        useSql: data.useSql, useSourceQuery: data.useSourceQuery },
+        useSql: data.useSql, useSourceQuery: data.useSourceQuery, useSelection: selection.useSelection },
     '@df/chart': { ...chart, ...controls, ...kpi, DataTable, AppTheme: AppThemeProvider, useInks, useSize, useMeasure },
     '@df/format': {
         get format() { return bridge().format; },

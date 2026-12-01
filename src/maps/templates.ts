@@ -19,6 +19,7 @@
 
 import * as d3 from 'd3';
 
+import { isColorRole } from '../app/categoryColors';
 import { validSizeDomain, validSizeRange } from './scales';
 import { FILTER_OPS, type Control, type DataSource, type FieldRef, type FilterOp, type FlowDirection, type Layer, type LayerType, type MapView } from './spec';
 
@@ -74,6 +75,8 @@ export interface TemplateProperties {
     classes?: number;
     method?: NonNullable<Layer['color']>['method'];
     scheme?: string;
+    /** How the colour column reads: `ordinal` levels on the theme's ramp, or `categorical` for categories held as numbers. */
+    colorType?: 'categorical' | 'ordinal';
     /** Run the colour scheme the other way (e.g. `rdBu` blue for low values and red for high). */
     reverse?: boolean;
     /** Colour class breaks (method threshold), e.g. those of an earlier map of the same measure, so the two compare. */
@@ -222,8 +225,8 @@ export function templateErrors(raw: Record<string, unknown>): string[] {
         errors.push('properties.color must be a CSS colour, such as "#4e79a7" or "darkslategray".');
     }
     if (properties.colors !== undefined && !(isRecord(properties.colors)
-        && Object.values(properties.colors).every(color => typeof color === 'string' && d3.color(color)))) {
-        errors.push('properties.colors must map category values to CSS colours, such as {"Republican": "#d62728"}.');
+        && Object.values(properties.colors).every(color => typeof color === 'string' && (d3.color(color) || isColorRole(color))))) {
+        errors.push('properties.colors must map category values to CSS colours or roles (positive, negative, neutral), such as {"Republican": "#d62728", "Excluded": "negative"}.');
     }
     const numbers = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'number' && Number.isFinite(item));
     if (properties.thresholds !== undefined && !numbers(properties.thresholds)) {
@@ -231,10 +234,15 @@ export function templateErrors(raw: Record<string, unknown>): string[] {
     }
     if (properties.domain !== undefined && !(numbers(properties.domain) && (properties.domain as number[]).length === 2
         && (properties.domain as number[])[0] < (properties.domain as number[])[1])) {
-        errors.push('properties.domain must be [min, max] numbers with min < max.');
+        errors.push('properties.domain must be [min, max] numbers with min < max'
+            + ((properties.domain as unknown[] | undefined)?.some?.(item => typeof item === 'string')
+                ? '; to order category levels, list them in fields.<column>.sortOrder.' : '.'));
     }
     if (properties.reverse !== undefined && typeof properties.reverse !== 'boolean') {
         errors.push('properties.reverse must be true or false.');
+    }
+    if (properties.colorType !== undefined && !['categorical', 'ordinal'].includes(properties.colorType as string)) {
+        errors.push('properties.colorType must be "ordinal" (levels on a ramp) or "categorical".');
     }
     if (properties.sizeDomain !== undefined && !validSizeDomain(properties.sizeDomain)) {
         errors.push('properties.sizeDomain must be [low, high] numbers with 0 ≤ low < high.');
@@ -325,6 +333,7 @@ export function compileTemplate(spec: TemplateSpec): { data: Record<string, Data
     } else if (encoding.color) {
         layer.color = {
             field: fieldOf('color'),
+            ...(properties.colorType ? { type: properties.colorType } : {}),
             ...(properties.classes ? { classes: properties.classes } : {}),
             ...(properties.method ? { method: properties.method } : properties.thresholds ? { method: 'threshold' as const } : {}),
             ...(properties.thresholds ? { thresholds: properties.thresholds } : {}),

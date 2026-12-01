@@ -49,6 +49,8 @@ const MAX_FILTER_VALUES = 1000;
 const AGGREGATE_OPS = new Set(['count', 'sum', 'avg', 'min', 'max']);
 const FILTER_OPS = new Set(['in', 'range', 'contains']);
 const QUERY_OPTIONS = ['columns', 'aggregates', 'filters', 'search', 'orderBy', 'descending', 'limit', 'offset'];
+/** Options the React runtime sets for an app (its linked selection, design-docs/81), not offered to app authors. */
+const RUNTIME_QUERY_OPTIONS = ['selection'];
 
 export interface HtmlAppManifest {
     version: number;
@@ -93,6 +95,8 @@ export interface SampleTableRequest {
     aggregate_fields_and_functions: [string | null, string][];
     order_by_fields: string[];
     filters: Record<string, unknown>[];
+    /** The app's linked selection (design-docs/81): applied to the columns the table has. */
+    selection?: Record<string, unknown>[];
     search?: string;
 }
 
@@ -226,6 +230,16 @@ const integer = (value: unknown, label: string, fallback: number, min: number, m
 
 const scalar = (value: unknown) => value === null || ['string', 'number', 'boolean'].includes(typeof value);
 
+/** An app's linked selection: `in` and `range` filters (design-docs/81). */
+export function normalizeSelection(selection: unknown): Record<string, unknown>[] {
+    if (!Array.isArray(selection) || selection.length > 50) throw new Error('selection must be a list of at most 50 filters.');
+    return selection.map(clause => {
+        const normalized = normalizeFilter(clause);
+        if (normalized.op === 'contains') throw new Error('A selection filter is "in" or "range".');
+        return normalized;
+    });
+}
+
 function normalizeFilter(filter: unknown): Record<string, unknown> {
     if (!isRecord(filter) || typeof filter.field !== 'string' || !filter.field || !FILTER_OPS.has(String(filter.op))) {
         throw new Error('Each filter needs a field and an op of "in", "range", or "contains".');
@@ -281,7 +295,7 @@ export function normalizeAppQuery(table: unknown, options: unknown, manifest: Ht
     }
     if (options !== undefined && options !== null && !isRecord(options)) throw new Error('DF.query options must be an object.');
     const input = isRecord(options) ? options : {};
-    const unknown = Object.keys(input).filter(key => !QUERY_OPTIONS.includes(key));
+    const unknown = Object.keys(input).filter(key => !QUERY_OPTIONS.includes(key) && !RUNTIME_QUERY_OPTIONS.includes(key));
     if (unknown.length) {
         throw new Error(`Unknown DF.query option ${unknown.map(key => `"${key}"`).join(', ')}; use ${QUERY_OPTIONS.join(', ')}.`);
     }
@@ -310,8 +324,27 @@ export function normalizeAppQuery(table: unknown, options: unknown, manifest: Ht
         aggregate_fields_and_functions: aggregateFields,
         order_by_fields: order.fields,
         filters: filters.map(normalizeFilter),
+        ...(input.selection !== undefined && input.selection !== null ? { selection: normalizeSelection(input.selection) } : {}),
         ...(typeof input.search === 'string' && input.search.trim() ? { search: input.search } : {}),
     };
+}
+
+const IGNORED_FIELD_EFFECTS: Record<string, string> = {
+    filters: 'the rows are not narrowed by it',
+    columns: 'the rows are not grouped by it',
+    aggregates: 'that aggregate is missing from the rows',
+    orderBy: 'the rows are not sorted by it',
+};
+
+/**
+ * A query named columns its table does not have; the server left them out, so the result is not what the
+ * app asked for (e.g. a filter that narrows nothing): "DF.query on "sales": no column "regoin" (filters: the
+ * rows are not narrowed by it)…".
+ */
+export function ignoredFieldsMessage(table: unknown, ignored: readonly { field: string; use: string }[]): string {
+    const parts = ignored.map(({ field, use }) => `"${field}" (${use}: ${IGNORED_FIELD_EFFECTS[use] ?? 'it was left out'})`);
+    return `DF.query on "${String(table)}": no column ${parts.join(', ')}. Use the table's own column names, `
+        + 'or useSql for a column computed in the query.';
 }
 
 export function stripRowIds(rows: unknown): Record<string, unknown>[] {

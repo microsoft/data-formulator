@@ -3,7 +3,7 @@
 
 /** `@df/chart`: Flint charts (as on the DF canvas, interactive, with a focus the app sets), raw Vega-Lite, and sparklines. */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
 import { useTheme } from '@mui/material/styles';
 import {
@@ -11,19 +11,27 @@ import {
     type ChartChange, type ChartUpdate, type FlintChartFit, type FlintChartHandle,
 } from 'flint-chart/react';
 import type { ChartAssemblyInput } from 'flint-chart';
+import { resolveThemeSpec } from 'flint-chart';
 import { resolveColumnSorts } from '../../chartSort';
 import { choroplethRegion, keepUnmatchedRegions } from '../../chartMaps';
+import {
+    CHART_COLOR_CHANNELS, STRONG_COLORS, colorUse, contextUses, fieldKey, schemeRampStops, sessionValueColors, solveCategoryColors, themeCategoryInk,
+    type CategoryAnnotation, type CategoryAssignment, type CategoryTrace, type ColorUse, type SessionCategoryColors,
+} from '../../categoryColors';
 
 import { appConfig, bridge, errorMessage, reportError, type Row } from './bridge';
+import { clausesWhere, othersThan, setSourceClauses, useClauses, type Clause } from './selection';
 import { optionalModule } from './optional/register';
-import { useQuery, type QueryResult } from './data';
+import { useQuery, useSql, type QueryResult } from './data';
 import { resolveAppTheme, usePageChartTheme, type AppTheme } from './appTheme';
 import { boardChartTheme, useSize } from './board';
 import { ErrorState, FILL_SX, QueryView, useStable } from './states';
 
 type Encoding = string | { field: string; type?: string; aggregate?: string; sortOrder?: string; sortBy?: string; scheme?: string;
     /** A colour channel's extent, shared by charts that should read on one scale. */
-    domain?: [number, number] };
+    domain?: [number, number];
+    /** Colours for a categorical colour channel's values, over the ones the session gave them. */
+    colors?: Record<string, string> };
 
 /**
  * A chart takes the width its column gives it and never asks for more: its content does not count toward
@@ -365,10 +373,30 @@ export interface FlintChartProps {
     onChange?: (change: ChartChange) => void;
     /** How the chart meets its card: 'relayout' (default) lays it out for the card's width. */
     fit?: FlintChartFit;
+    /**
+     * How the chart takes part in the app's selection (design-docs/81). By default it follows it: what the
+     * reader chose in filter controls and in linked charts narrows its rows, in place when that is exact,
+     * else by querying again. `true` also makes the reader's pick (with `select`) part of the selection, so
+     * every other view follows it while this chart highlights it; the chart must read its rows itself
+     * (`table` or `sql`). `false` leaves the chart out.
+     */
+    link?: boolean;
+    /**
+     * Read-only SQL (DuckDB) over the declared tables for the chart's rows, run by the chart itself, so it
+     * follows the app's selection except its own pick: `sql="SELECT state, sum(damage) AS damage FROM storms
+     * GROUP BY 1"`. `?` placeholders take `params`.
+     */
+    sql?: string;
+    params?: unknown[];
 }
 
 /** The props of a chart drawn: a referenced or written chart, with the app's props over it. */
-type ResolvedChartProps = Omit<FlintChartProps, 'encodings'> & { chartType: string; encodings: Record<string, Encoding> };
+type ResolvedChartProps = Omit<FlintChartProps, 'encodings'> & {
+    chartType: string;
+    encodings: Record<string, Encoding>;
+    /** Fields of the app's selection this chart does not follow (its tables lack them), said on the chart. */
+    notLinked?: string[];
+};
 
 /**
  * Resolve `chart` (a session chart by id) or `spec` (a chart file) under the app's own props. The
@@ -424,16 +452,69 @@ export function FlintChart(given: FlintChartProps) {
     const pageTheme = usePageChartTheme();
     const accent = useTheme().palette.primary.main;
     const board = useMemo(() => boardChartTheme(accent), [accent]);
+    const source = useId();
+    const clauses = useClauses();
     const resolved = resolveChartProps(given, pageTheme, appConfig().charts);
+    // A chart that links its pick reads its own rows: rows from the app's hooks would follow its own pick too.
+    const readsOwnRows = typeof resolved !== 'string' && !resolved.query
+        && (resolved.sql !== undefined || (!resolved.data && !!resolved.table));
+    const linksPick = given.link === true && !!given.select;
+    const publishes = linksPick && readsOwnRows;
+    useEffect(() => {
+        if (linksPick && !readsOwnRows && typeof resolved !== 'string') {
+            reportError(chartErrorMessage(resolved, '`link` makes the reader\'s pick part of the app\'s selection, so the chart must '
+                + 'read its rows itself: give it `table` (and its encodings) or `sql` instead of `data`/`query`.'));
+        }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linksPick, readsOwnRows]);
+    // A linked chart that goes away takes its pick with it.
+    useEffect(() => (publishes ? () => setSourceClauses(source, null) : undefined), [publishes, source]);
     if (typeof resolved === 'string') return <ChartSpecError message={resolved} height={fixedHeight(given.height)} />;
     // A chart no theme reaches (the app's, the page's, its session chart's) takes the board's look.
-    const props = resolved.theme === undefined ? { ...resolved, theme: board } : resolved;
-    const { query } = props;
+    const themed = resolved.theme === undefined ? { ...resolved, theme: board } : resolved;
+    const own = publishes ? clauses.filter(clause => clause.source === source) : [];
+    const props: ResolvedChartProps = publishes ? {
+        ...themed,
+        onFocus: focus => { setSourceClauses(source, focus); given.onFocus?.(focus); },
+        // Its own pick is its focus, so it stays marked as the rows change and goes when the pick is cleared elsewhere.
+        ...(given.focus === undefined ? { focus: own.length ? clausesWhere(own) : {} } : {}),
+    } : themed;
+    const others = given.link === false ? undefined : othersThan(clauses, source);
     const Body = props.chartType === 'Choropleth' ? StaticChoropleth : FlintChartBody;
-    if (query) return <QueryView query={query} height={fixedHeight(props.height)} fill={props.height === 'fill'}>{rows => <Body {...props} data={rows} />}</QueryView>;
-    if (!props.data && props.table) return <TableChart {...props} body={Body} />;
-    return <Body {...props} />;
+    const height = fixedHeight(props.height);
+    const fill = props.height === 'fill';
+    if (props.sql !== undefined) return <SqlChart {...props} body={Body} clauses={others} />;
+    if (props.query) {
+        // The app's hooks follow the selection themselves; the chart says which fields they could not.
+        const notLinked = unlinkedOf(props.query.unlinked, others);
+        return <QueryView query={props.query} height={height} fill={fill}>{rows => <Body {...props} data={rows} notLinked={notLinked} />}</QueryView>;
+    }
+    if (!props.data && props.table) return <TableChart {...props} body={Body} clauses={others} />;
+    if (!others) return <Body {...props} />;
+    // Rows the app computed: the clauses on fields they carry narrow them in place.
+    const rows = props.data ?? [];
+    const carried = inPlaceClauses(others, field => rows.some(row => row && field in row));
+    return <Body {...props} filter={linkedFilter(props.filter, carried)}
+        notLinked={rows.length ? [...new Set(others.filter(clause => !carried.includes(clause)).map(clause => clause.field))] : []} />;
 }
+
+/** The fields of the clauses a view follows that its query's tables do not have. */
+const unlinkedOf = (unlinked: readonly string[] | undefined, clauses: readonly Clause[] | undefined) =>
+    (clauses?.length && unlinked?.length ? unlinked.filter(field => clauses.some(clause => clause.field === field)) : []);
+
+/**
+ * The clauses a chart can take in place: on fields `carries` says its rows hold, one clause per field (a field
+ * two sources narrow is left to the query, which applies both).
+ */
+function inPlaceClauses(clauses: readonly Clause[], carries: (field: string) => boolean): Clause[] {
+    const counts = new Map<string, number>();
+    for (const clause of clauses) counts.set(clause.field, (counts.get(clause.field) ?? 0) + 1);
+    return clauses.filter(clause => counts.get(clause.field) === 1 && carries(clause.field));
+}
+
+/** A chart's `filter` with the clauses it takes in place; the app's own filter wins on a field both name. */
+const linkedFilter = (filter: FocusWhere | null | undefined, clauses: readonly Clause[]): FocusWhere | null =>
+    (clauses.length ? { ...clausesWhere(clauses), ...filter } : filter ?? null);
 
 function ChartSpecError({ message, height }: { message: string; height: number }) {
     useEffect(() => reportError(`FlintChart: ${message}`), [message]);
@@ -444,17 +525,83 @@ function ChartSpecError({ message, height }: { message: string; height: number }
 const chartColumns = (encodings: Record<string, Encoding>) => [...new Set(Object.values(encodings)
     .map(fieldOfEncoding).filter((field): field is string => !!field))];
 
-/** A chart that reads its table itself (a referenced canvas chart, or one with a `table` and no rows). */
-function TableChart({ body: Body, ...props }: ResolvedChartProps & { body: React.ComponentType<ResolvedChartProps> }) {
+type LinkedChartProps = ResolvedChartProps & {
+    body: React.ComponentType<ResolvedChartProps>;
+    /** The selection's clauses the chart follows (all but its own pick); undefined when it is not linked. */
+    clauses?: readonly Clause[];
+};
+
+/**
+ * A chart that reads its table itself (a referenced canvas chart, or one with a `table` and no rows). Linked,
+ * it takes the clauses on fields it draws in place (its rows are the table's own, so Flint's marks and
+ * aggregates over them are exact) and sends the rest with its query; when the rows are cut short, every
+ * clause goes to the query.
+ */
+function TableChart({ body: Body, clauses, ...props }: LinkedChartProps) {
     const columns = chartColumns(props.encodings);
-    const query = useQuery(props.table, { ...(columns.length ? { columns } : {}), limit: 50000 });
-    return <QueryView query={query} height={fixedHeight(props.height)} fill={props.height === 'fill'}>{rows => <Body {...props} data={rows} />}</QueryView>;
+    const drawn = new Set(columns);
+    const [whole, setWhole] = useState(false);
+    const inPlace = clauses && !whole ? inPlaceClauses(clauses, field => drawn.has(field)) : [];
+    const server = clauses?.filter(clause => !inPlace.includes(clause));
+    const query = useQuery(props.table, { ...(columns.length ? { columns } : {}), limit: 50000,
+        ...(server ? { clauses: server } : { link: false }) });
+    useEffect(() => { if (query.truncated && !query.loading && inPlace.length) setWhole(true); }, [query.truncated, query.loading, inPlace.length]);
+    const linked = clauses ? { filter: linkedFilter(props.filter, inPlace), notLinked: unlinkedOf(query.unlinked, server) } : {};
+    return <QueryView query={query} height={fixedHeight(props.height)} fill={props.height === 'fill'}>{rows => <Body {...props} {...linked} data={rows} />}</QueryView>;
+}
+
+/** The output columns each chart SQL lets a filter narrow after the query (the server says; it depends on the SQL alone). */
+const filterableBySql = new Map<string, string[]>();
+
+/**
+ * A chart that runs its own SQL, so it follows the app's selection except its own pick (design-docs/81).
+ * A clause on a field it draws, which its SQL passes through unchanged and does not rank, limit, or look
+ * across rows by (the server's `filterable` columns), is a Flint update in place: dropping those marks gives
+ * what the query would. The other clauses go with the query; all of them when its rows come back cut.
+ */
+function SqlChart({ body: Body, clauses, ...props }: LinkedChartProps) {
+    const sql = props.sql!;
+    const drawn = new Set(chartColumns(props.encodings));
+    const [, learned] = useState(0);
+    const [cutFor, setCutFor] = useState<string | null>(null);
+    const filterable = new Set(filterableBySql.get(sql) ?? []);
+    const inPlace = clauses && cutFor !== sql ? inPlaceClauses(clauses, field => drawn.has(field) && filterable.has(field)) : [];
+    const server = clauses?.filter(clause => !inPlace.includes(clause));
+    const query = useSql(sql, props.params ?? [], server ? { clauses: server } : { link: false });
+    useEffect(() => {
+        if (query.loading || query.error) return;
+        if (JSON.stringify(filterableBySql.get(sql) ?? null) === JSON.stringify(query.filterable)) return;
+        filterableBySql.set(sql, query.filterable);
+        learned(count => count + 1);
+    }, [sql, query.loading, query.error, query.filterable]);
+    useEffect(() => { if (query.truncated && !query.loading && inPlace.length) setCutFor(sql); }, [query.truncated, query.loading, inPlace.length, sql]);
+    useEffect(() => { if (query.error) reportError(chartErrorMessage(props, `sql: ${query.error}`)); },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [query.error]);
+    const linked = clauses ? { filter: linkedFilter(props.filter, inPlace), notLinked: unlinkedOf(query.unlinked, server) } : {};
+    return <QueryView query={query} height={fixedHeight(props.height)} fill={props.height === 'fill'}>{rows => <Body {...props} {...linked} data={rows} />}</QueryView>;
 }
 
 /** Field → a value, a list of values, or `{ range: [from, to] }`. */
 export type FocusWhere = Record<string, unknown>;
 type FocusPart = { in: unknown[] } | { range: [unknown, unknown] };
 
+
+/** A focus or filter value that names nothing: `''`, `null`, `[]`, `{in: []}`, or a range with both ends open, as controls hold "all". */
+const isEmptyWhereValue = (value: unknown): boolean => {
+    if (value === null || value === undefined || value === '') return true;
+    if (Array.isArray(value)) return value.length === 0;
+    if (typeof value === 'object') {
+        const { in: listed, range } = value as { in?: unknown; range?: unknown };
+        if (Array.isArray(listed)) return listed.length === 0;
+        if ('range' in (value as object)) return !Array.isArray(range) || range.every(end => end === null || end === undefined || end === '');
+    }
+    return false;
+};
+
+/** The fields of a focus or filter that name something. */
+const activeWhere = (where: FocusWhere | null | undefined): FocusWhere =>
+    Object.fromEntries(Object.entries(where ?? {}).filter(([, value]) => !isEmptyWhereValue(value)));
 
 const focusPart = (value: unknown): FocusPart => Array.isArray(value) ? { in: value }
     : value && typeof value === 'object' && Array.isArray((value as { range?: unknown }).range)
@@ -486,7 +633,7 @@ const showNumber = (value: unknown) => isNumber(value)
  */
 export function focusLayers(where: FocusWhere | null | undefined, rows: Row[], chartType: string,
     encodings: Record<string, Encoding>, note?: string, inks: NoteInks = NOTE_INKS): ChartUpdate[] {
-    const carried = Object.entries(where ?? {}).filter(([field]) => rows.some(row => row && field in row));
+    const carried = Object.entries(activeWhere(where)).filter(([field]) => rows.some(row => row && field in row));
     if (!carried.length) return [];
     const parts = Object.fromEntries(carried.map(([field, value]) => [field, focusPart(value)]));
     const layers: ChartUpdate[] = [{
@@ -636,7 +783,7 @@ export function annotationLayers(annotations: ChartAnnotation[] | undefined, row
 
 /** The layer that hides the marks `hide` names (on the fields the chart's rows carry). */
 export function hideLayers(hide: FocusWhere | null | undefined, rows: Row[]): ChartUpdate[] {
-    const carried = Object.entries(hide ?? {}).filter(([field]) => rows.some(row => row && field in row));
+    const carried = Object.entries(activeWhere(hide)).filter(([field]) => rows.some(row => row && field in row));
     if (!carried.length) return [];
     const where = Object.fromEntries(carried.map(([field, value]) => [field, focusPart(value)]));
     return [{ id: 'df-hide', ops: [{ op: 'set-style', targets: [{ select: { where } }], value: { visible: false } }] } as unknown as ChartUpdate];
@@ -776,6 +923,90 @@ export function chartFilters(filter: FocusWhere | null | undefined, rows: Row[])
     return out;
 }
 
+const isDateText = (value: unknown) => typeof value === 'string' && value.trim() !== '' && isNaN(Number(value)) && !isNaN(Date.parse(value));
+const isDateLike = (value: unknown) => value instanceof Date || isDateText(value);
+const isYearOrDate = (text: string) => /^\d{4}$/.test(text) || isDateText(text);
+
+/**
+ * A value the rows hold that `value` was probably meant to name, though it is written differently: another
+ * case or spacing ("west" for "West"), another number format, or a date at another precision (2020 for
+ * "2020-03-01", "2020-03-01T00:00:00" for "2020-03-01"). Undefined when nothing comes close.
+ */
+export function nearMissValue(value: unknown, present: readonly unknown[]): unknown {
+    if (value === null || value === undefined || value === '') return undefined;
+    const text = String(value);
+    const loose = text.trim().toLowerCase();
+    const number = typeof value === 'boolean' ? NaN : Number(value);
+    for (const item of present) {
+        if (item === null || item === undefined || item === '') continue;
+        const other = String(item);
+        if (other === text) continue;
+        if (other.trim().toLowerCase() === loose) return item;
+        if (Number.isFinite(number) && typeof item !== 'boolean' && Number(item) === number) return item;
+        if (isYearOrDate(text) && isYearOrDate(other) && (text.startsWith(other) || other.startsWith(text))) return item;
+    }
+    return undefined;
+}
+
+const quoted = (value: unknown) => (typeof value === 'string' ? `"${value}"` : String(value));
+const fieldList = (fields: string[]) => fields.map(field => `"${field}"`).join(', ');
+
+/**
+ * Why a chart's `focus`, `filter`, or `hide` has no effect, which the chart otherwise shows without a
+ * word: it names fields the chart's rows do not have (a focus or hide only when it names none of them, as
+ * one focus is shared by charts of different fields; a filter for each), a value no row holds but one is
+ * written like it ("west" for "West", 2020 for "2020-03-01"), or a range that cannot be compared with the
+ * field's values (years against dates). A value no row holds and none resembles is data, not a mistake.
+ */
+export function linkProblems(prop: 'focus' | 'filter' | 'hide', where: FocusWhere | null | undefined, rows: Row[]): string[] {
+    const active = activeWhere(where);
+    const fields = Object.keys(active);
+    if (!fields.length || !rows.length) return [];
+    const sample = rows.slice(0, 5000);
+    const carried = fields.filter(field => sample.some(row => row && field in row));
+    const missing = fields.filter(field => !carried.includes(field));
+    const problems: string[] = [];
+    if (missing.length && (prop === 'filter' || !carried.length)) {
+        const have = [...new Set(sample.slice(0, 50).flatMap(row => Object.keys(row ?? {})))];
+        const fix = prop === 'filter'
+            ? 'filter the query that feeds it instead, or give it rows that keep the field'
+            : 'give it rows that keep the field (group its query by it too), or leave this chart out of it';
+        problems.push(`${prop} on ${fieldList(missing)} does nothing here: this chart's rows have no such field `
+            + `(they have ${fieldList(have.slice(0, 12))}${have.length > 12 ? ', …' : ''}); ${fix}.`);
+    }
+    for (const field of carried) {
+        const part = focusPart(active[field]);
+        const present = [...new Set(sample.map(row => row?.[field]).filter(value => value !== null && value !== undefined))];
+        if (!present.length) continue;
+        if ('in' in part) {
+            const known = new Set(present.map(String));
+            if (part.in.some(value => known.has(String(value)))) continue;
+            for (const value of part.in) {
+                const near = nearMissValue(value, present);
+                if (near === undefined) continue;
+                problems.push(`${prop} value ${quoted(value)} on "${field}" matches no row; the rows write it ${quoted(near)}. `
+                    + 'Use the values as the rows hold them.');
+                break;
+            }
+            continue;
+        }
+        const ends = part.range.filter(end => end !== null && end !== undefined && end !== '');
+        if (!ends.length) continue;
+        const [low, high] = [part.range[0], part.range[1]].map(end => (end === null || end === undefined || end === '' ? null : comparable(end)));
+        const values = present.map(comparable);
+        const inside = values.some(at => !Number.isNaN(at) && (low === null || at >= low) && (high === null || at <= high));
+        if (inside) continue;
+        const endsDates = ends.some(isDateLike);
+        const valuesDates = present.some(isDateLike);
+        const unreadable = ends.some(end => Number.isNaN(comparable(end))) || values.every(at => Number.isNaN(at));
+        if (unreadable || endsDates !== valuesDates) {
+            problems.push(`${prop} range [${part.range.map(end => (end === null || end === undefined ? 'open' : quoted(end))).join(', ')}] on "${field}" `
+                + `cannot be compared with its values, written like ${quoted(present[0])}; write the ends as the rows do.`);
+        }
+    }
+    return problems;
+}
+
 /**
  * The focus a reader's selection stands for, for other charts: a click picks the categories its marks
  * belong to (a line's series; a bar's or a point's named fields), a drag the span it covers on the axes it
@@ -877,8 +1108,142 @@ export function explicitChannelSorts(encodings: Record<string, Encoding>, rows: 
     return resolved;
 }
 
+/**
+ * The app's category colours: what its charts draw and the full value lists of the columns they colour, solved
+ * against the session's answer, which goes first (categoryColors.ts). The app records nothing back to the session.
+ */
+let appColors: { source: SessionCategoryColors; uses: Map<string, ColorUse>; assignment: CategoryAssignment; domains: Map<string, Promise<void>> } | undefined;
+
+function appColorState() {
+    const source = appConfig().categoryColors;
+    if (!source) return undefined;
+    if (appColors?.source !== source) appColors = { source, uses: new Map(), assignment: source.assignment, domains: new Map() };
+    return appColors;
+}
+
+/** Set (or clear) one of the app's uses and solve again; the session the app's charts then draw from. */
+function solveAppColors(key: string, use: ColorUse | undefined): SessionCategoryColors | undefined {
+    const state = appColorState();
+    if (!state) return undefined;
+    const before = state.uses.get(key);
+    if (use) state.uses.set(key, use); else state.uses.delete(key);
+    // The session's fields come in as context, so the app's fields link to them (by shared values and type or name).
+    if (JSON.stringify(before) !== JSON.stringify(use)) {
+        state.assignment = solveCategoryColors([...state.uses.values(), ...contextUses(state.source.assignment)], state.assignment);
+    }
+    return { ...state.source, assignment: state.assignment };
+}
+
+/** A chart theme as category colours read it. */
+function themeInkOf(theme: AppTheme | undefined) {
+    let resolved: Record<string, any> | undefined;
+    try {
+        const spec = resolveAppTheme(theme);
+        resolved = spec ? resolveThemeSpec(spec as Parameters<typeof resolveThemeSpec>[0]) as Record<string, any> : undefined;
+    } catch {
+        resolved = undefined;
+    }
+    return themeCategoryInk(resolved);
+}
+
+/** The categorical field a chart colours by, unless the chart picks its own scheme or colours by a number or a date. */
+function colorEncoding(encodings: Record<string, Encoding | null | undefined>): { channel: string; encoding: Exclude<Encoding, string> } | undefined {
+    const channel = CHART_COLOR_CHANNELS.find(name => fieldOfEncoding(encodings[name] ?? undefined));
+    if (!channel) return undefined;
+    const raw = encodings[channel]!;
+    const encoding = typeof raw === 'string' ? { field: raw } : raw;
+    if (encoding.type === 'quantitative' || encoding.type === 'temporal') return undefined;
+    return { channel, encoding };
+}
+
+/** How long a chart waits for its colour column's values before drawing without them. */
+const DOMAIN_WAIT_MS = 1500;
+
+/**
+ * A colour column's full value list, asked of the host once per table and column, and added to the app's solve, so
+ * the app's colours do not depend on which values its filters show first. Only as many values as the strong colours
+ * are kept; a longer list leaves colours to the order values appear.
+ */
+export function loadColorDomain(table: string, field: string, annotation: CategoryAnnotation | undefined): Promise<void> {
+    const state = appColorState();
+    if (!state) return Promise.resolve();
+    const key = `${table}\u0000${field}`;
+    let request = state.domains.get(key);
+    if (!request) {
+        request = bridge().query(table, { columns: [field], aggregates: [{ op: 'count' }], limit: STRONG_COLORS + 1 })
+            .then(({ rows }) => {
+                const values = rows.map(row => row[field]);
+                if (values.length > STRONG_COLORS) return;
+                const use = colorUse({ ...state.source, assignment: state.assignment }, field, annotation, values);
+                if (use) solveAppColors(`domain:${key}`, use);
+            })
+            .catch(() => undefined);
+        state.domains.set(key, request);
+    }
+    return request;
+}
+
+/** Ready once a chart reading a declared table has its colour column's value list, or that fails or takes too long. */
+function useColorDomain(table: string | undefined, encodings: Record<string, Encoding | null | undefined>,
+    annotation: (field: string) => CategoryAnnotation | undefined): boolean {
+    const field = colorEncoding(encodings)?.encoding.field;
+    const key = table && field && appConfig().categoryColors ? `${table}\u0000${field}` : '';
+    const [ready, setReady] = useState(!key);
+    useEffect(() => {
+        if (!key) { setReady(true); return; }
+        let live = true;
+        const timer = setTimeout(() => { if (live) setReady(true); }, DOMAIN_WAIT_MS);
+        loadColorDomain(table!, field!, annotation(field!)).then(() => { if (live) setReady(true); });
+        return () => { live = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [key]);
+    return ready;
+}
+
+/**
+ * Bind the colour (or group) channel's values to their colours, as the DF canvas does (categoryColors.ts): role
+ * names, booleans and ordered levels by their rules, and identities from the app's solve, in the chart's own theme.
+ * `chartKey` names the chart among the app's uses, so its values count once however often it redraws.
+ */
+export function withSessionColors(encodings: Record<string, Encoding>, rows: Row[], annotation: (field: string) => CategoryAnnotation | undefined,
+    theme: AppTheme | undefined, chartKey?: string): Record<string, Encoding> {
+    const state = appColorState();
+    const target = colorEncoding(encodings);
+    if (!state || !target) return encodings;
+    const { channel, encoding } = target;
+    // An ordinal channel or a named ramp reads the values as a scale; a named categorical scheme colours the plain values.
+    const named = encoding.scheme && encoding.scheme !== 'default' ? encoding.scheme : undefined;
+    const stops = schemeRampStops(named);
+    const pinsOnly = !!named && !stops;
+    const themeInk = themeInkOf(theme);
+    const ink = stops ? { ...themeInk, ordinal: stops } : themeInk;
+    const given = annotation(encoding.field);
+    // The chart's own colours pin their values, as a field's do (role names resolved in the chart's theme); the rest keep clear of them.
+    const pinned = encoding.colors ? { ...given, colors: { ...given?.colors, ...encoding.colors } } : given;
+    const own: CategoryAnnotation | undefined = encoding.type === 'ordinal' || stops ? { ...pinned, reading: 'scale' } : pinned;
+    const values = rows.map(row => row[encoding.field]);
+    const use = pinsOnly ? undefined : colorUse({ ...state.source, assignment: state.assignment }, encoding.field, own, values, ink);
+    const session = solveAppColors(`chart:${chartKey ?? fieldKey(encoding.field, own?.semanticType)}`, use)!;
+    const trace: CategoryTrace | undefined = pinsOnly ? { values: {} } : undefined;
+    const { colors: all } = sessionValueColors(session, encoding.field, own, values, ink, trace);
+    const colors = trace && all ? Object.fromEntries(Object.entries(all).filter(([value]) =>
+        ['pinned-field', 'pinned-kind', 'pinned-value', 'role'].includes(trace.values[value]?.reason ?? ''))) : all;
+    return colors && Object.keys(colors).length ? { ...encodings, [channel]: { ...encoding, colors } } : encodings;
+}
+/** What a field means for its colours: its table's annotation, with the chart's own semantic types over it. */
+function fieldAnnotation(table: string | undefined, semanticTypes: Record<string, string | Record<string, unknown>> | undefined) {
+    const tableSemantics = (table && appConfig().semantics?.[table]) || {};
+    return (field: string): CategoryAnnotation | undefined => {
+        const info = tableSemantics[field];
+        const given = semanticTypes?.[field];
+        const base = info ? { ...info, ...info.authored } as CategoryAnnotation : undefined;
+        if (typeof given === 'string') return { ...base, semanticType: given };
+        return given && typeof given === 'object' ? { ...base, ...given } as CategoryAnnotation : base;
+    };
+}
+
 /** The Flint input for a chart: the rows, what the fields mean, the chart, and its behaviour. */
-export function flintChartInput(props: ResolvedChartProps, rows: Row[], width: number, surface?: string): ChartAssemblyInput {
+export function flintChartInput(props: ResolvedChartProps, rows: Row[], width: number, surface?: string, chartKey?: string): ChartAssemblyInput {
     const { chartType, table, title, subtitle, theme, semanticTypes, labels, chartProperties } = props;
     const height = fixedHeight(props.height);
     const tableSemantics = (table && appConfig().semantics?.[table]) || {};
@@ -892,8 +1257,10 @@ export function flintChartInput(props: ResolvedChartProps, rows: Row[], width: n
     Object.assign(semantic_types, semanticTypes);
     // An empty label hides the title: Flint names an untitled axis after its field, and a space draws nothing.
     Object.assign(field_display_names, Object.fromEntries(Object.entries(labels ?? {}).map(([field, label]) => [field, label === '' ? ' ' : label])));
-    const encodings = explicitChannelSorts(resolveColumnSorts(Object.fromEntries(Object.entries(props.encodings)
-        .map(([channel, encoding]) => [channel, typeof encoding === 'string' ? { field: encoding } : encoding])), rows), rows);
+    const annotation = fieldAnnotation(table, semanticTypes);
+    const encodings = withSessionColors(explicitChannelSorts(resolveColumnSorts(Object.fromEntries(Object.entries(props.encodings)
+        .map(([channel, encoding]) => [channel, typeof encoding === 'string' ? { field: encoding } : encoding])), rows), rows),
+        rows, annotation, theme, chartKey);
     const properties = choroplethRegion(chartType, encodings as Record<string, { field?: string }>, rows, chartProperties);
     const interactions = interactionEntries(chartInteractions(props));
     return {
@@ -922,6 +1289,9 @@ export function flintChartInput(props: ResolvedChartProps, rows: Row[], width: n
 /** How long a chart's updates stay unchanged before they are checked (a story's steps pass quickly). */
 const UPDATE_CHECK_DELAY_MS = 300;
 
+/** The runtime's own layers for `focus` and `hide`, which `useLinkCheck` checks instead of Flint's validator. */
+const LINK_UPDATE_IDS = new Set(['df-focus', 'df-focus-label', 'df-hide']);
+
 type ChartValidator = (input: ChartAssemblyInput, backend: string, options: { updates: ChartUpdate[] }) =>
     { updates?: { id: string; ops: { ok: boolean; text?: string; reason?: string }[] }[] };
 
@@ -943,6 +1313,9 @@ function useUpdateCheck(input: ChartAssemblyInput | null, updates: ChartUpdate[]
             }
             const chart = title ? `"${title}"` : `the ${input.chart_spec.chartType}`;
             for (const update of result.updates ?? []) {
+                // A focus or hide naming values this chart does not hold is the data, not a mistake (a region
+                // outside a top-10); `useLinkCheck` reports the focus and hide mistakes.
+                if (LINK_UPDATE_IDS.has(update.id)) continue;
                 for (const op of update.ops) {
                     if (op.ok) continue;
                     const message = `FlintChart ${chart}: update "${update.id}" ${op.text ?? ''} cannot apply: ${op.reason ?? 'unsupported'}`;
@@ -954,6 +1327,35 @@ function useUpdateCheck(input: ChartAssemblyInput | null, updates: ChartUpdate[]
         }, UPDATE_CHECK_DELAY_MS);
         return () => clearTimeout(timer);
     }, [input, updates, title]);
+}
+
+/**
+ * Report a `focus`, `filter`, or `hide` that has no effect on this chart (see `linkProblems`), once each,
+ * after the rows and the links have settled (a query reloading, a story moving on).
+ */
+function useLinkCheck(props: ResolvedChartProps, rows: Row[]) {
+    const reported = useRef(new Set<string>());
+    const latest = useRef(props);
+    latest.current = props;
+    const key = JSON.stringify([props.focus ?? null, props.filter ?? null, props.hide ?? null]);
+    useEffect(() => {
+        if (!rows.length) return;
+        const timer = setTimeout(() => {
+            const current = latest.current;
+            const problems = [
+                ...linkProblems('focus', current.focus, rows),
+                ...linkProblems('filter', current.filter, rows),
+                ...linkProblems('hide', current.hide, rows),
+            ];
+            for (const problem of problems) {
+                const message = chartErrorMessage(current, problem);
+                if (reported.current.has(message)) continue;
+                reported.current.add(message);
+                reportError(message);
+            }
+        }, UPDATE_CHECK_DELAY_MS);
+        return () => clearTimeout(timer);
+    }, [key, rows]);
 }
 
 /** Widths change in steps, so a chart is laid out again only when its card really changes size. */
@@ -968,6 +1370,10 @@ function FlintChartBody(props: ResolvedChartProps) {
     const semanticTypes = useStable(props.semanticTypes);
     const labels = useStable(props.labels);
     const chartProperties = useStable(props.chartProperties);
+    // The chart's place among the app's colour uses, and its colour column's full value list (see useColorDomain).
+    const chartKey = useId();
+    const colorsReady = useColorDomain(props.table, encodings, fieldAnnotation(props.table, semanticTypes));
+    useEffect(() => () => { solveAppColors(`chart:${chartKey}`, undefined); }, [chartKey]);
     // A filter on fields the chart draws narrows its rows in place (Flint's filter controls); on other fields
     // (a bar chart of averages filtered by date) it narrows the rows before they reach the chart.
     // Small multiples cannot be framed, so their view narrows their rows instead.
@@ -1024,10 +1430,10 @@ function FlintChartBody(props: ResolvedChartProps) {
     if (shrink.settled && shrink.key === layoutKey) fittedSizes.current.add(sizeKey);
     const settling = !fittedSizes.current.has(sizeKey);
     const taken = shrink.key === layoutKey ? shrink : { w: 0, h: 0 };
-    const input = useMemo(() => width > 0 && surface ? flintChartInput({ ...props, height: Math.max(80, height - taken.h), encodings, semanticTypes, labels,
-        chartProperties, interactions, theme, select: undefined }, data, Math.max(120, size.width - taken.w), surface) : null,
+    const input = useMemo(() => width > 0 && surface && colorsReady ? flintChartInput({ ...props, height: Math.max(80, height - taken.h), encodings, semanticTypes, labels,
+        chartProperties, interactions, theme, select: undefined }, data, Math.max(120, size.width - taken.w), surface, chartKey) : null,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chartType, encodings, data, props.table, semanticTypes, labels, props.title, props.subtitle, props.kicker, props.source, height, chartProperties, theme, interactions, width, surface, taken.w, taken.h]);
+    [chartType, encodings, data, props.table, semanticTypes, labels, props.title, props.subtitle, props.kicker, props.source, height, chartProperties, theme, interactions, width, surface, taken.w, taken.h, colorsReady, chartKey]);
     // `size.width` changes with every pixel; the layout follows it only when `width` (its 40 px step) does.
 
     const onSelect = useRef(props.onSelect);
@@ -1139,10 +1545,12 @@ function FlintChartBody(props: ResolvedChartProps) {
     useEffect(() => setError(null), [input]);
 
     useUpdateCheck(input, updates, props.title);
+    useLinkCheck(props, rows);
 
     return (
         <Box ref={ref} data-flint-chart data-chart-type={chartType} sx={{
             ...FIT_WIDTH_SX,
+            position: 'relative',
             // A fill chart's own drawing never counts toward its container's height, so it cannot grow it.
             ...(fill ? { ...FILL_SX, display: 'block', contain: 'size', minHeight: FILL_MIN_HEIGHT, overflow: 'clip' }
                 : { minHeight: height }),
@@ -1151,6 +1559,7 @@ function FlintChartBody(props: ResolvedChartProps) {
             ...(resolveAppTheme(theme) ? {} : { '& svg': { backgroundColor: 'transparent !important' } }),
         }}>
             {error && <ChartError message={error} height={height} />}
+            {props.notLinked && props.notLinked.length > 0 && <NotLinked fields={props.notLinked} labels={props.labels} />}
             {input && !error && <FlintChartView ref={chartRef} spec={input} width="100%" height={height} fit={fit === 'relayout' ? 'scale-down' : fit} renderer="svg" background={surface}
                 ariaLabel={props.title} onError={handleError} onRender={handleRender}
                 onChange={handleChange} {...(updates ? { updates } : {})} />}
@@ -1158,10 +1567,36 @@ function FlintChartBody(props: ResolvedChartProps) {
     );
 }
 
+/** Says which fields of the app's selection a chart does not follow, so a partial dashboard reads as intended. */
+function NotLinked({ fields, labels }: { fields: string[]; labels?: Record<string, string> }) {
+    const names = fields.map(field => labels?.[field] || field);
+    return (
+        <Box data-df-not-linked sx={{
+            position: 'absolute', top: 2, right: 4, zIndex: 1, px: 0.75, py: '1px', borderRadius: 1, pointerEvents: 'none',
+            fontSize: 11, lineHeight: 1.5, color: 'text.secondary', bgcolor: 'background.paper', opacity: 0.9,
+        }}>
+            Not filtered by {names.join(', ')}
+        </Box>
+    );
+}
+
 /** A choropleth: Flint's static compiler, so places without data keep their shape in a quiet grey. */
 function StaticChoropleth(props: ResolvedChartProps) {
     const height = fixedHeight(props.height);
-    const data = useStable(props.data ?? []);
+    const given = useStable(props.data ?? []);
+    // A static drawing has no filter-controls: the filter narrows its rows.
+    const filters = useStable(chartFilters(props.filter, given));
+    const data = useMemo(() => (Object.keys(filters).length ? given.filter(row => passes(row, filters)) : given), [given, filters]);
+    const unsupported = (['focus', 'select', 'onFocus', 'onSelect', 'view', 'onView', 'hide', 'note'] as const)
+        .filter(name => name in props && props[name] !== undefined && props[name] !== false);
+    const unsupportedKey = unsupported.join(', ');
+    useEffect(() => {
+        if (!unsupportedKey) return;
+        reportError(chartErrorMessage(props, `a Choropleth is drawn static, so ${unsupportedKey} ha${unsupported.length > 1 ? 've' : 's'} no effect on it; `
+            + 'link it through its rows (a filtered query or `filter`), or use a Map of points to select places.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [unsupportedKey]);
+    useLinkCheck({ ...props, focus: undefined, hide: undefined }, given);
     const ref = useRef<HTMLDivElement>(null);
     const width = useWidth(ref);
     const surface = useSurface(ref, width > 0);

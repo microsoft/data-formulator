@@ -45,6 +45,10 @@
                 var result = { rows: data.rows || [], totalRowCount: data.totalRowCount || 0 };
                 // SQL and source queries say whether their row cap cut the result.
                 if (data.truncated !== undefined) result.truncated = !!data.truncated;
+                // The fields of the app's linked selection the query's tables do not have.
+                if (Array.isArray(data.unlinked)) result.unlinked = data.unlinked.map(String);
+                // The SQL's output columns a filter narrows the same after the query as before it.
+                if (Array.isArray(data.filterable)) result.filterable = data.filterable.map(String);
                 request.resolve(result);
             }
         }

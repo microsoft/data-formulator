@@ -50,7 +50,7 @@ describe('scheduled run sessions', () => {
             .mockResolvedValue({ data: { state: session, read_only: true } });
         const result = await loadWorkspace('scheduled-run');
         expect(result?.readOnly).toBe(true);
-        expect(result?.workflowRun).toBeUndefined();
+        expect(result?.workflowRuns).toBeUndefined();
         expect(requestSpy).toHaveBeenCalledOnce();
     });
 
@@ -60,10 +60,22 @@ describe('scheduled run sessions', () => {
             state: { ...session, activeWorkspace: { ...session.activeWorkspace, readOnly: false } }, workflow_run: run } });
         const result = await loadWorkspace('scheduled-run');
         expect(result?.readOnly).toBe(false);
-        expect(result?.workflowRun).toBe(run);
+        expect(result?.workflowRuns).toEqual([run]);
         expect(result?.state.textTurns).toHaveLength(1);
         expect(result?.state.textTurns[0].workflow).toMatchObject({ runId: 'run', status: 'paused',
             steps: [expect.objectContaining({ id: 'inspect' })], log: [expect.objectContaining({ text: 'Source unavailable' })] });
+        expect(result?.state.focusedId).toEqual({ type: 'text', textId: 'textTurn-workflow-run' });
+    });
+
+    it('restores each run of a session that continues earlier runs and focuses the latest', async () => {
+        mockState.serverConfig.WORKSPACE_BACKEND = 'local';
+        const earlier = { ...run, id: 'earlier', status: 'completed', message: 'Day one', started_at: '2026-09-29T09:00:00Z' };
+        vi.spyOn(await import('../../../../src/app/apiClient'), 'apiRequest').mockResolvedValue({ data: {
+            state: { ...session, textTurns: [...session.textTurns, { id: 'scheduled-summary-earlier', kind: 'text', content: 'Done', createdAt: 0 }] },
+            workflow_run: run, workflow_runs: [earlier, run] } });
+        const result = await loadWorkspace('scheduled-run');
+        expect(result?.workflowRuns).toEqual([earlier, run]);
+        expect(result?.state.textTurns.map((turn: any) => turn.id)).toEqual(['textTurn-workflow-earlier', 'textTurn-workflow-run']);
         expect(result?.state.focusedId).toEqual({ type: 'text', textId: 'textTurn-workflow-run' });
     });
 });

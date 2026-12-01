@@ -1080,7 +1080,7 @@ def microsoft_growth_chart(s: Story) -> dict[str, str]:
         "x": {"field": "year", "dtype": "ordinal"},
         "y": {"field": "papers", "dtype": "quantitative"},
     }, "Microsoft's NeurIPS papers by year",
-        f"Papers with at least one Microsoft author, 1995–2026 (2006 left out); {SOURCE_ALL}", lead=True)
+        "Papers with at least one Microsoft author since 1995; NeurIPS proceedings, neurips.cc and OpenAlex", lead=True)
     now, decade = years.iloc[-1], years[years.year == years.year.max() - 10].iloc[0]
     peak = years.loc[years.share.idxmax()]
     expect(now.papers > 3 * decade.papers, f"only {now.papers} papers in {int(now.year)}")
@@ -1090,7 +1090,7 @@ def microsoft_growth_chart(s: Story) -> dict[str, str]:
         "stat": fmt(now.papers, 0), "message": f"papers with Microsoft authors in {int(now.year)}",
         "dek": "",
         "answer": f"""
-**Microsoft authors are on {fmt(now.papers, 0)} NeurIPS {int(now.year)} papers, up from {fmt(decade.papers, 0)} in {int(decade.year)}.** That is {fmt(now.share)}% of this year's papers; its share peaked at {fmt(peak.share)}% in {int(peak.year)}, before the conference grew tenfold. Microsoft includes its labs and companies such as GitHub and LinkedIn, as an AI model read the authors' institutions.
+**Microsoft authors are on {fmt(now.papers, 0)} NeurIPS {int(now.year)} papers, up from {fmt(decade.papers, 0)} in {int(decade.year)}.** That is {fmt(now.share)}% of this year's papers; its share peaked at {fmt(peak.share)}% in {int(peak.year)} and has fallen since as NeurIPS grew faster still. Microsoft includes its labs and companies such as GitHub and LinkedIn, as an AI model read the authors' institutions.
 """,
     }
 
@@ -1147,7 +1147,9 @@ def microsoft_areas_story(s: Story) -> dict[str, str]:
                              where institution in (select institution from microsoft)
                          )
                          select topic_area as area,
-                                coalesce(nullif(split_part(topic, '->', 2), ''), topic_area || ' (general)') as topic,
+                                case split_part(topic, '->', 2) when '' then topic_area || ' (general)'
+                                     when 'Everything Else' then topic_area || ' (other)'
+                                     else split_part(topic, '->', 2) end as topic,
                                 count(*) as papers
                          from read_parquet('data/papers_2026.parquet')
                          where topic_area is not null and paper_id in (select paper_id from ms)
@@ -1191,7 +1193,7 @@ def microsoft_areas_story(s: Story) -> dict[str, str]:
 
 :::summary
 - Microsoft authors are on **{total}** NeurIPS 2026 papers; {with_area} of them name a topic area, spread over **{len(present)}** of the {len(areas)} areas.
-- **{first.area}** ({fmt(first.papers, 0)} papers) and **{second.area}** ({fmt(second.papers, 0)}) lead; {names(list(top3.area))} make up {fmt(100 * top3.papers.sum() / with_area, 0)}% of them.
+- **{first.area}** ({fmt(first.papers, 0)} papers) and **{second.area}** ({fmt(second.papers, 0)}) lead, followed by {top3.area.iloc[2]} ({fmt(top3.papers.iloc[2], 0)}).
 - Relative to its size, **{sharpest.area}** stands out: {fmt(sharpest.share)}% of its papers have a Microsoft author, against {fmt(overall)}% of all papers.
 :::
 

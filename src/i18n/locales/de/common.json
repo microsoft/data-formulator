@@ -1323,7 +1323,14 @@
     "notScheduled": "Nicht geplant",
     "instructions": "Anweisungen",
     "instructionsPlaceholder": "Optional: welche Eingaben, worauf achten",
-    "runMissed": "Verpasst am {{time}}. Klicken, um jetzt auszuführen."
+    "runMissed": "Verpasst am {{time}}. Klicken, um jetzt auszuführen.",
+    "sessions": "Sitzungen",
+    "newSessionEachRun": "Für jeden Lauf eine neue Sitzung",
+    "continueSession": "Sitzung des letzten Laufs fortsetzen",
+    "newSessionHelp": "Jeder Lauf beginnt in einer eigenen neuen Sitzung.",
+    "continueSessionHelp": "Jeder Lauf ergänzt die Sitzung des vorherigen Laufs, wenn dieser abgeschlossen wurde, sodass Tabellen, Dateien und Verläufe anwachsen.",
+    "runsPerSession": "Läufe pro Sitzung",
+    "continueSessionFact": "Sitzung des letzten Laufs fortsetzen, bis zu {{count}} Läufe"
   },
   "administration": {
     "addConnection": "Datenverbindung hinzufügen",

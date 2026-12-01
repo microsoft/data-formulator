@@ -48,6 +48,47 @@ def test_sql_joins_declared_tables_with_bound_parameters(workspace) -> None:
                       "columns": ["name", "total"], "truncated": False}
 
 
+def test_sql_sees_each_table_through_the_selection_on_its_own_columns(workspace) -> None:
+    sql = ("select r.name, sum(s.amount) as total from sales s join regions r using (region) "
+           "group by 1 order by 1")
+    # `name` is only in `regions`, `amount` only in `sales`: each narrows its own table, before aggregation.
+    result = run_app_sql(workspace, ["sales", "regions"], sql, selection=[
+        {"field": "name", "op": "in", "values": ["Alpha"]}, {"field": "amount", "op": "range", "max": 2}])
+    assert result["rows"] == [{"name": "Alpha", "total": 1.0}]
+    assert "unlinked_fields" not in result
+    # A field no table the statement reads has is named, and changes nothing.
+    alone = run_app_sql(workspace, ["sales", "regions"], "select sum(amount) as total from sales",
+                        selection=[{"field": "name", "op": "in", "values": ["Alpha"]}])
+    assert alone["rows"] == [{"total": 6.0}]
+    assert alone["unlinked_fields"] == ["name"]
+
+
+@pytest.mark.parametrize(("sql", "columns"), [
+    ("select region, sum(amount) as total from sales group by 1 order by 2 desc", ["region"]),
+    ("select s.region as region, amount, count(*) as n from sales s where amount > 0 group by s.region, amount "
+     "having count(*) > 0", ["region", "amount"]),
+    ("select distinct region from sales", ["region"]),
+    ("select region as r, amount from sales", ["amount"]),
+    # Ranked, limited, looking across rows, totals, computed, joined, or nested: narrowing after differs.
+    ("select region, sum(amount) as total from sales group by 1 order by 2 desc limit 1", []),
+    ("select region, amount / sum(amount) over () as share from sales", []),
+    ("select sum(amount) as total from sales", []),
+    ("select upper(region) as region, count(*) as n from sales group by 1", []),
+    ("select region from sales where amount > (select avg(amount) from sales)", []),
+    ("with s as (select * from sales) select region from s", []),
+    ("select r.name, sum(s.amount) as total from sales s join regions r using (region) group by 1", []),
+])
+def test_sql_names_the_columns_a_filter_narrows_the_same_after_the_query(workspace, sql, columns) -> None:
+    result = run_app_sql(workspace, ["sales", "regions"], sql)
+    assert result.get("filterable_columns", []) == columns
+
+
+@pytest.mark.parametrize("selection", ["region", [{"field": "region", "op": "contains", "value": "a"}], [{"op": "in"}]])
+def test_sql_refuses_a_malformed_selection(workspace, selection) -> None:
+    with pytest.raises(ValueError, match="selection"):
+        run_app_sql(workspace, ["sales"], "select * from sales", selection=selection)
+
+
 def test_sql_returns_dates_as_dates_and_keeps_timestamps(workspace) -> None:
     result = run_app_sql(workspace, ["sales"], """
         select cast(timestamp '2005-05-01' as date) as month,

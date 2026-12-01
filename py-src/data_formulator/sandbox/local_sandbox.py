@@ -15,6 +15,7 @@ import signal
 import sys
 import threading
 import time
+import traceback
 import warnings
 from multiprocessing import Pipe, Process
 from sys import addaudithook
@@ -25,6 +26,19 @@ from .base import Sandbox
 
 logger = logging.getLogger(__name__)
 execution_cancellation = ContextVar("sandbox_execution_cancellation", default=None)
+
+
+def _error_message(err: BaseException, code: str) -> str:
+    """The error code raised, for the model. One without a message (a bare ``assert``) names the line that raised
+    it in ``code``; frames are walked without reading files, which the worker's audit hooks may forbid."""
+    text = str(err)
+    if not text.strip():
+        lines = code.splitlines()
+        lineno = next((line for frame, line in reversed(list(traceback.walk_tb(err.__traceback__)))
+                       if frame.f_code.co_filename == "<string>"), None)
+        if lineno and 0 < lineno <= len(lines):
+            text = f"raised at line {lineno}: {lines[lineno - 1].strip()[:300]}"
+    return f"Error: {type(err).__name__} - {text}"
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +325,7 @@ def _warm_worker_loop(conn, allow_network=False, announce_ready=False):
             conn.close()
             return
         except Exception as err:
-            conn.send({"status": "error", "error_message": f"Error: {type(err).__name__} - {err}"})
+            conn.send({"status": "error", "error_message": _error_message(err, code)})
             _allowed_workspace[0] = _allowed_scratch[0] = None
             continue
 

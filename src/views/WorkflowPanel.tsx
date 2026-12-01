@@ -740,7 +740,8 @@ export const WorkflowRunObserver: React.FC = () => {
                         if (!result || (result.readOnly && ++snapshotReloads < 5)) return;
                         store.dispatch(dfActions.loadState({ ...result.state, activeWorkspace: { ...result.state.activeWorkspace,
                             id: workspaceId, displayName: result.displayName, readOnly: result.readOnly } }));
-                        if (result.workflowRun) await publishWorkflowRun(result.workflowRun, workspaceId);
+                        for (const [index, run] of (result.workflowRuns || []).entries())
+                            await publishWorkflowRun(run, workspaceId, index === result.workflowRuns!.length - 1);
                         return;
                     }
                 }
@@ -1489,7 +1490,7 @@ export const WorkflowPanel: React.FC<{ onCreateSession: (name: string) => void; 
                     label: t('schedule.runMissed', { time: new Date(run.scheduled_for).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) }),
                     open: () => void runMissed(run.id) }
                 : { key: `scheduled-${run.id}`, status: run.status, time: run.scheduled_for,
-                    open: () => { beforeOpen?.(); void openRunSession(`scheduled-${run.id}`); } }) : []),
+                    open: () => { beforeOpen?.(); void openRunSession(run.session || `scheduled-${run.id}`); } }) : []),
     ].sort((left, right) => Date.parse(right.time) - Date.parse(left.time));
     const runMissed = async (id: string) => {
         try { await post('run-missed', { id }); } catch (reason) { handleApiError(reason, 'Run missed workflow'); }
