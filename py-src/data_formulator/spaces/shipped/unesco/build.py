@@ -22,12 +22,14 @@ checkout, run this file:
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shutil
 import sys
 import tempfile
 import urllib.request
 import zipfile
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Callable
 
@@ -127,19 +129,38 @@ def starter_release(starter_id: str) -> str:
     return release_name(max(RELEASES[code] for code in codes))
 
 
+def _cached_is_current(path: Path, url: str) -> bool:
+    """Whether the cached download is still the file UIS serves: UIS sometimes replaces a release's files in place
+    (the November 2026 SDG.zip, to complete its labels). Kept when UIS cannot be reached."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as response:
+            size, modified = response.headers.get("Content-Length"), response.headers.get("Last-Modified")
+    except OSError:
+        return True
+    stat = path.stat()
+    if size and int(size) != stat.st_size:
+        return False
+    return not modified or parsedate_to_datetime(modified).timestamp() <= stat.st_mtime
+
+
 def download(raw: Path) -> None:
     targets = {f"{code}.zip": (release, f"{code}.zip") for code, release in RELEASES.items()} | DOCS
     for local, (release, remote) in targets.items():
         path = raw_path(raw, local)
-        if path.exists():
+        url = f"{BASE_URL}{release}/{urllib.request.quote(remote)}"
+        if path.exists() and _cached_is_current(path, url):
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        url = f"{BASE_URL}{release}/{urllib.request.quote(remote)}"
         _log(f"downloading {url}")
         partial = path.with_name(path.name + ".part")
         with urllib.request.urlopen(url) as response, open(partial, "wb") as out:
             shutil.copyfileobj(response, out)
+            modified = response.headers.get("Last-Modified")
         partial.replace(path)
+        # Dated as UIS dates it, so a later replacement is newer than the cached copy.
+        if modified:
+            stamp = parsedate_to_datetime(modified).timestamp()
+            os.utime(path, (stamp, stamp))
 
 
 def extract(raw: Path, work: Path, code: str) -> Path:

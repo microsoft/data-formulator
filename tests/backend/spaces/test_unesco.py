@@ -100,11 +100,18 @@ def _fake_uis_download(raw: Path) -> None:
 
 
 def test_download_takes_each_dataset_from_its_own_release(tmp_path, monkeypatch):
-    urls = []
+    urls, remote = [], {"size": 3, "modified": "Tue, 17 Nov 2026 01:12:43 GMT"}
 
-    def urlopen(url):
+    class Response(io.BytesIO):
+        @property
+        def headers(self):
+            return {"Content-Length": str(remote["size"]), "Last-Modified": remote["modified"]}
+
+    def urlopen(url, timeout=None):
+        if isinstance(url, build.urllib.request.Request):
+            return Response()  # HEAD: is the cached copy current?
         urls.append(url)
-        return io.BytesIO(b"zip")
+        return Response(b"zip" if remote["size"] == 3 else b"new zip")
 
     monkeypatch.setattr(build.urllib.request, "urlopen", urlopen)
     build.download(tmp_path)
@@ -115,6 +122,11 @@ def test_download_takes_each_dataset_from_its_own_release(tmp_path, monkeypatch)
     urls.clear()
     build.download(tmp_path)
     assert urls == []
+    # UIS replaced the files in place (as it did the November 2026 SDG.zip): downloaded again.
+    remote.update(size=7, modified="Wed, 18 Nov 2026 09:00:00 GMT")
+    build.download(tmp_path)
+    assert f"{build.BASE_URL}202611/SDG.zip" in urls
+    assert (tmp_path / "202611" / "SDG.zip").read_bytes() == b"new zip"
 
 
 def test_build_makes_a_session_data_formulator_can_open(tmp_path):
