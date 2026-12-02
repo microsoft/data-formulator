@@ -1150,7 +1150,7 @@ export const DataFormulatorFC = ({ }) => {
                     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: { xs: 'column', sm: 'row' },
                         gap: { xs: 2, sm: 3.5 }, textAlign: { xs: 'center', sm: 'left' } }}>
                         <Box component="img" src={space?.logo ?? undefined} alt="" sx={{ display: 'block', flexShrink: 0, height: { xs: 40, sm: 64 }, width: 'auto' }} />
-                        <Box aria-hidden sx={{ display: { xs: 'none', sm: 'block' }, width: '1px', alignSelf: 'stretch', bgcolor: 'divider' }} />
+                        <Box aria-hidden sx={{ display: { xs: 'none', sm: 'block' }, width: '1px', height: 56, flexShrink: 0, bgcolor: 'divider' }} />
                         {/* As wide as its text: the title, or a tagline of up to 30em on one line, so the column never
                             takes all the room it has and pushes the lockup off centre. The hidden copy sizes the column;
                             the tagline itself fills it, so under a wider title it wraps at the title's width, not at 30em. */}
@@ -1164,7 +1164,7 @@ export const DataFormulatorFC = ({ }) => {
                                 {tagline}{versionTag}
                             </Typography>
                         </Box>
-                        <Box aria-hidden sx={{ display: { xs: 'none', sm: 'block' }, width: '1px', alignSelf: 'stretch', bgcolor: 'divider' }} />
+                        <Box aria-hidden sx={{ display: { xs: 'none', sm: 'block' }, width: '1px', height: 56, flexShrink: 0, bgcolor: 'divider' }} />
                         <Box component="img" src={dfLogo} alt="Data Formulator" sx={{ display: 'block', flexShrink: 0, height: { xs: 36, sm: 56 }, width: 'auto' }} />
                     </Box>
                 ) : heading(headingSize)}
