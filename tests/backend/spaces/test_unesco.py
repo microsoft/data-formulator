@@ -83,6 +83,13 @@ def _fake_uis_download(raw: Path) -> None:
             "DEM_LABEL.csv": "indicator_id,indicator_label_en\nPOP,Population\n",
             "DEM_DATA_NATIONAL.csv": "indicator_id,country_id,year,value,magnitude,qualifier\nPOP,FRA,2022,68000000,,\n",
         },
+        # As in UIS's release: READ.PRIMARY has data but no label.
+        "SDG": {
+            "SDG_COUNTRY.csv": "country_id,country_name_en\nFRA,France\nKEN,Kenya\n",
+            "SDG_LABEL.csv": "indicator_id,indicator_label_en\nCR.1,\"Completion rate, primary education, both sexes (%)\"\n",
+            "SDG_DATA_NATIONAL.csv": ("indicator_id,country_id,year,value,magnitude,qualifier\n"
+                                      "CR.1,KEN,2022,84.1,,\nREAD.PRIMARY,FRA,2021,92.4,,\n"),
+        },
     }
     for code, members in files.items():
         path = build.raw_path(raw, f"{code}.zip")
@@ -137,6 +144,39 @@ def test_build_makes_a_session_data_formulator_can_open(tmp_path):
     with zipfile.ZipFile(target) as archive:
         guide = next(name for name in archive.namelist() if name.endswith("UIS data guide.md"))
         assert "`sdg11_national` (2 rows)" in archive.read(guide).decode()
+
+
+def test_sdg4_framework_snapshot_covers_every_indicator():
+    import csv
+
+    framework = list(csv.DictReader(build.SDG4_FRAMEWORK.open(encoding="utf-8")))
+    series = list(csv.DictReader(build.SDG4_SERIES.open(encoding="utf-8")))
+    assert len(framework) == 39 and all(row["indicator_name"] and row["description"] for row in framework)
+    tagged = {row["sdg_indicator"] for row in series}
+    assert {row["sdg_indicator"] for row in framework} <= tagged
+    mains = {row["sdg_indicator"] for row in series if row["main_series"] == "true"}
+    assert {row["sdg_indicator"] for row in framework} - mains == {"4.5.1"}  # parity indices are breakdowns
+
+
+def test_sdg4_catalog_names_every_series_and_links_it_to_its_indicator(tmp_path):
+    import duckdb
+
+    profile = yaml.safe_load(build.PROFILE.read_text(encoding="utf-8"))
+    starter = next(starter for starter in profile["starters"] if starter["id"] == "education-sdg4")
+    _fake_uis_download(tmp_path / "raw")
+    build.build_starter(starter, profile, tmp_path / "raw", tmp_path / "work", tmp_path / "out")
+    (data,) = {path.parent for path in (tmp_path / "work").rglob("sdg4_framework.parquet")}
+
+    catalog = duckdb.sql(f"select indicator_id, indicator, sdg_indicator, main_series, value_count "
+                         f"from '{data / 'sdg4_indicators.parquet'}' order by 1").fetchall()
+    assert catalog == [
+        ("CR.1", "Completion rate, primary education, both sexes (%)", "4.1.2", True, 1),
+        ("READ.PRIMARY", "Proportion of students at the end of primary education achieving at least a minimum "
+                         "proficiency level in reading, both sexes (%)", "4.1.1", True, 1)]
+    framework = duckdb.sql(f"select sdg_indicator, main_series, countries from '{data / 'sdg4_framework.parquet'}'"
+                           ).fetchall()
+    assert len(framework) == 39 and framework[0][0] == "4.1.0" and framework[-1][0] == "4.c.5"
+    assert ("4.1.1", "READ.PRIMARY", 1) in framework and ("4.1.2", "CR.1", 1) in framework
 
 
 def _stories():

@@ -49,6 +49,10 @@ ASSETS = HERE / "assets"
 STORIES = HERE / "stories"
 # ISO 3166-1 alpha-3 → numeric, the country ids of the world map Flint draws choropleths on.
 ISO_NUMERIC = HERE / "iso3166_numeric.csv"
+# The SDG 4 framework, snapshot from the UIS Data Browser by make_sdg4_framework.py: its 39 indicators in order,
+# and each series' SDG 4 indicator, main-series flag and name (the bulk label file leaves many unnamed).
+SDG4_FRAMEWORK = HERE / "sdg4_framework.csv"
+SDG4_SERIES = HERE / "sdg4_series.csv"
 BASE_URL = "https://download.uis.unesco.org/bdds/"
 
 # Bulk dataset code -> (table prefix, display name, display name of its `<prefix>_indicators` table).
@@ -65,7 +69,8 @@ DATASETS = {
     "DEM": ("dem", "Demographic and socio-economic indicators", "All demographic indicators (catalog)"),
 }
 # Table name -> the name the app shows for it (tables not listed show their name).
-DISPLAY_NAMES = {f"{prefix}_indicators": catalog for prefix, _, catalog in DATASETS.values()}
+DISPLAY_NAMES = {f"{prefix}_indicators": catalog for prefix, _, catalog in DATASETS.values()} | {
+    "sdg4_framework": "SDG 4 indicators: the official list (framework)"}
 
 # Bulk dataset code -> the UIS release folder it is downloaded from (<BASE_URL><release>/<code>.zip). UIS updates
 # datasets on their own schedules: one not in a newer release keeps its last one.
@@ -185,17 +190,55 @@ def dataset_tables(con, workspace, folder: Path, code: str) -> list[tuple[str, i
                 f"from {read_csv(national)}")
 
     name = f"{prefix}_indicators"
+    sdg4 = code == "SDG"
     description = (f"{title}: the full indicator catalog, one row per indicator with its label and national coverage "
                    f"(countries with data, first and last year, number of values). Search `indicator` "
                    f"to find indicator_id values for {prefix}_national"
-                   + (f" and {prefix}_regional." if regional else "."))
-    rows = write_table(con, workspace, name, """
-        select l.indicator_id, l.indicator,
-               count(distinct n.country_id) as countries, min(n.year) as first_year,
-               max(n.year) as last_year, count(n.value) as value_count
-        from labels l left join national n using (indicator_id)
-        group by all order by l.indicator_id""", description)
+                   + (f" and {prefix}_regional." if regional else ".")
+                   + (" sdg_indicator is the SDG 4 indicator a series belongs to (4.1.1, ...; parity indices are "
+                      "4.5.1), and main_series marks an indicator's main series, not its breakdowns by sex, "
+                      "location, wealth and so on (see sdg4_framework)." if sdg4 else ""))
+    # Every series with a label or data: UIS's label file does not name every series it has data for, so the
+    # SDG 4 framework snapshot names the rest.
+    if sdg4:
+        con.execute(f"create or replace temp view series as select indicator_id, name, "
+                    f"nullif(sdg_indicator, '') as sdg_indicator, main_series = 'true' as main_series "
+                    f"from {read_csv(SDG4_SERIES)}")
+    else:
+        con.execute("create or replace temp view series as select null::varchar as indicator_id, "
+                    "null::varchar as name where false")
+    rows = write_table(con, workspace, name, f"""
+        with ids as (select indicator_id from labels union select indicator_id from national),
+             stats as (select indicator_id, count(distinct country_id) as countries, min(year) as first_year,
+                              max(year) as last_year, count(value) as value_count
+                       from national group by all)
+        select i.indicator_id, coalesce(l.indicator, s.name, i.indicator_id) as indicator,
+               {"s.sdg_indicator, coalesce(s.main_series, false) as main_series," if sdg4 else ""}
+               coalesce(t.countries, 0) as countries, t.first_year, t.last_year,
+               coalesce(t.value_count, 0) as value_count
+        from ids i left join labels l using (indicator_id) left join series s using (indicator_id)
+             left join stats t using (indicator_id)
+        order by i.indicator_id""", description)
     written.append((name, rows, description))
+
+    if sdg4:
+        name = "sdg4_framework"
+        description = ("The 39 SDG 4 global and thematic indicators in UIS's order, from the UIS Data Browser's SDG 4 "
+                       "monitoring framework: sdg_indicator (4.1.1, ...), target and target_name, indicator_name, "
+                       "UIS's description, and main_series, the indicator's main series with national data "
+                       "(indicator_id values, comma-separated; 4.5.1, parity indices, has none: its series are the "
+                       "parity indices of the others). countries and last_year cover all its series. Find an "
+                       "indicator's series in sdg4_indicators by sdg_indicator, not by matching labels.")
+        rows = write_table(con, workspace, name, f"""
+            with data as (select s.sdg_indicator, s.indicator_id, s.main_series, n.country_id, n.year
+                          from series s join national n using (indicator_id))
+            select f.sdg_indicator, f.target, f.target_name, f.indicator_name, f.description,
+                   string_agg(distinct d.indicator_id, ', ' order by d.indicator_id)
+                       filter (where d.main_series) as main_series,
+                   count(distinct d.country_id) as countries, max(d.year) as last_year
+            from {read_csv(SDG4_FRAMEWORK)} f left join data d using (sdg_indicator)
+            group by all order by f.sdg_indicator""", description)
+        written.append((name, rows, description))
 
     name = f"{prefix}_national"
     description = (f"{title}: national values, one row per indicator_id, country and year. Join "
@@ -271,11 +314,19 @@ def pdf_markdown(path: Path, title: str) -> str:
 
 def data_guide(starter: dict, profile: dict, tables: list[tuple[str, int, str]], files: list[str]) -> str:
     regional = any(name.endswith("_regional") for name, _, _ in tables)
+    framework = any(name == "sdg4_framework" for name, _, _ in tables)
     steps = [
         "Find the indicator first: search the `*_indicators` table's `indicator` label (case-insensitive, "
         "several words) and check `countries`, `first_year`, `last_year` and `value_count` before choosing one. "
         "Labels name the breakdown (both sexes, female, male, GPIA for the adjusted gender parity index, "
         "location, wealth quintile) and the unit.",
+        *(["For SDG 4 indicator numbers (4.1.1, 4.c.2, ...), use `sdg4_framework` (the 39 indicators in order, with "
+           "UIS's description and main series) and `sdg4_indicators.sdg_indicator`; never match labels to indicator "
+           "numbers. `main_series` marks an indicator's main series (its breakdowns by sex, location, wealth and so "
+           "on are not). Several indicators have more than one main series (4.1.2: primary, lower and upper "
+           "secondary; 4.1.1: reading and mathematics at three stages): pick the one the question needs and say "
+           "which, or use them all (for example the latest year with data across them). 4.5.1 (parity indices) has "
+           "no main series: its series are the parity indices of the other indicators."] if framework else []),
         "Filter the large `*_national`" + (" and `*_regional`" if regional else "") + " tables by indicator_id "
         "(and country or year) in SQL before loading anything into Python; some have millions of rows.",
         *(["Use the `*_regional` tables for regional and world figures; they are the official UIS aggregates."]

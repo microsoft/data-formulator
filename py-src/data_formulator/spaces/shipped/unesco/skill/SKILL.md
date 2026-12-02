@@ -38,6 +38,9 @@ Each dataset's data guide has the details; in short:
   first by searching the `*_indicators` table's labels, then filter the `*_national` or
   `*_regional` table by `indicator_id` in SQL before loading rows into Python; some have millions
   of rows.
+- For SDG 4 indicator numbers (4.1.1, 4.c.2, ...), use `sdg4_framework` (the 39 indicators with UIS's
+  descriptions and main series) and the `sdg_indicator` and `main_series` columns of `sdg4_indicators`;
+  never match labels to indicator numbers.
 - Use the `*_regional` tables for regional and world figures: they are the official UIS aggregates.
 - For a world map, use the map skill (`write_map`) with a choropleth keyed by `country_id`
   (ISO 3166-1 alpha-3, `keyType: iso3`), or bubbles for numbers of people; the `*_national` tables

@@ -14,6 +14,8 @@ A front page for exploring UNESCO Institute for Statistics (UIS) data with Data 
 | `apps/` | The React code of the stories' dashboards, used by `make_stories.py` |
 | `make_covers.py` | Pictures the story covers in `assets/stories/` from the stories as the app shows them (maintainers) |
 | `iso3166_numeric.csv` | Country codes for world maps, used by `build.py` |
+| `sdg4_framework.csv`, `sdg4_series.csv` | The SDG 4 framework (its 39 indicators, and each series' indicator and name), used by `build.py` |
+| `make_sdg4_framework.py` | Snapshots those two files from the UIS Data Browser (maintainers) |
 
 ## Install
 
@@ -82,6 +84,10 @@ that way). The space is then at `/space/unesco`; set `DF_SPACE=unesco` to make i
 UIS updates its datasets on their own schedules. Update the dataset's folder in `RELEASES` (and the
 background notes in `DOCS`) in `build.py`, `release` in `profile.yaml` when education moves (it names
 the content folder and the page's "{release}"), and the release dates in `profile.yaml`'s `about`
-and `attribution` and in `skill/SKILL.md`, and the years in each dataset's `summary`. Rebuild the datasets, then run `make_stories.py`: its
+and `attribution` and in `skill/SKILL.md`, and the years in each dataset's `summary`. When education
+moves, also refresh the SDG 4 framework (`make_sdg4_framework.py`, which prints the UIS data version
+it read): the bulk download does not link series to SDG 4 indicators, and its label file does not
+name every series it has data for (the November 2026 one leaves out 1,630), so `sdg4_indicators`
+takes those from the snapshot. Rebuild the datasets, then run `make_stories.py`: its
 checks stop on a story whose text no longer fits the data (for example when another country ranks
 first), to reword. Redraw the covers last.
