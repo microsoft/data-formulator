@@ -35,6 +35,9 @@ DEFAULT_COMPRESSION = "snappy"
 # Default number of rows to persist in metadata for preview
 DEFAULT_METADATA_SAMPLE_ROWS = 50
 
+# The App Type labels (the ``Type`` enum in ``src/data/types.ts``), as saved in table metadata.
+APP_TYPES = frozenset({"datetime", "date", "time", "duration", "integer", "number", "boolean", "string"})
+
 
 # ---------------------------------------------------------------------------
 # Name helpers
@@ -141,6 +144,9 @@ def normalize_dtype_to_app_type(dtype_str: str) -> str:
                      'integer', 'number', 'boolean', 'string'.
     """
     t = dtype_str.lower()
+    # Already a label (as saved in table metadata): "number" would otherwise fall through to "string".
+    if t in APP_TYPES:
+        return t
     if 'datetime' in t or 'timestamp' in t:
         return 'datetime'
     if t == 'date' or t.startswith('date32') or t.startswith('date64'):

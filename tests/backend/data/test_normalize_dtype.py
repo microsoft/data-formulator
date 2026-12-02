@@ -140,6 +140,11 @@ class TestNormalizeDtypeToAppType:
 
     # --- String / fallback ---
 
+    @pytest.mark.parametrize("label", ["datetime", "date", "time", "duration", "integer", "number", "boolean", "string"])
+    def test_labels_map_to_themselves(self, label: str):
+        # list-tables normalizes the labels saved in metadata: "number" used to come back as "string".
+        assert normalize_dtype_to_app_type(label) == label
+
     @pytest.mark.parametrize("dtype_str, expected", [
         ("object", "string"),
         ("string", "string"),
