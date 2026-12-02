@@ -37,6 +37,26 @@ def test_column_app_types_read_the_file_not_stale_labels(tmp_path):
     assert workspace.column_app_types("students_by_destination") == {"country": "string", "students": "integer"}
 
 
+def test_write_parquet_keeps_numbers_in_object_columns(tmp_path):
+    import pandas as pd
+    import pyarrow.parquet as pq
+
+    workspace = Workspace("test-user", root_dir=tmp_path)
+    frame = pd.DataFrame({
+        "price": pd.Series([100.32, None, 2.0], dtype=object),
+        "students": pd.Series([Decimal(3), Decimal(5), None], dtype=object),
+        "passed": pd.Series([True, None, False], dtype=object),
+        "mixed": pd.Series([1, "a", None], dtype=object),
+    })
+    workspace.write_parquet(frame, "agent_output")
+
+    stored = pq.read_table(workspace.local_parquet_file("agent_output"))
+    assert stored.column("price").to_pylist() == [100.32, None, 2.0]
+    assert stored.column("mixed").to_pylist() == ["1", "a", None]
+    assert workspace.column_app_types("agent_output") == {
+        "price": "number", "students": "integer", "passed": "boolean", "mixed": "string"}
+
+
 class TestNormalizeDtypeToAppType:
     """Verify that pandas/Arrow dtype strings are mapped to standardized App Type labels."""
 

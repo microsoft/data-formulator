@@ -243,29 +243,43 @@ def compute_arrow_table_hash(table: pa.Table, sample_rows: int = 100) -> str:
 def sanitize_dataframe_for_arrow(df: pd.DataFrame) -> pd.DataFrame:
     """
     Sanitize a DataFrame for conversion to PyArrow Table.
-    
+
     Handles common issues that cause ArrowTypeError:
     - Mixed types in object columns (e.g., strings and integers)
     - Columns with all nulls that have ambiguous type
-    
-    For object dtype columns, converts all non-null values to strings
-    to ensure consistent typing.
-    
+
+    An object column whose values are all numbers (ints, floats, Decimals, with
+    or without nulls) or all booleans keeps them, so it is stored as that type.
+    Other object columns have their non-null values converted to strings to
+    ensure consistent typing.
+
     Returns:
         A copy of the DataFrame with sanitized columns.
     """
     df = df.copy()
-    
+
     for col in df.columns:
         # Handle object dtype columns (potential mixed types)
         if df[col].dtype == 'object':
+            if _stores_as_numbers(df[col]):
+                continue
             # Convert all non-null values to string
             # This handles mixed int/string columns safely
             df[col] = df[col].apply(
                 lambda x: str(x) if pd.notna(x) and x is not None else None
             )
-    
+
     return df
+
+
+def _stores_as_numbers(column: pd.Series) -> bool:
+    """Whether Arrow stores this object column's values as one numeric or boolean type as they are."""
+    try:
+        arrow_type = pa.array(column, from_pandas=True).type
+    except (pa.ArrowException, TypeError, ValueError, OverflowError):
+        return False
+    return (pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type)
+            or pa.types.is_decimal(arrow_type) or pa.types.is_boolean(arrow_type))
 
 
 def compute_dataframe_hash(df: pd.DataFrame, sample_rows: int = 100) -> str:
