@@ -3250,14 +3250,20 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         if (Object.keys(blockUpdates).length) setMeasuredFlowBlocks(previous => ({ ...previous, ...blockUpdates }));
     });
 
+    // The packer needs the visible height, but only the panel's own area may change it. The composer below
+    // grows and shrinks the thread area on a click (opening a long reply), and a scrollbar appearing can nudge
+    // it by a pixel; following the thread viewport directly would re-pack the columns on those, moving threads
+    // between columns while the user scrolls. The outer wrapper keeps its height in both cases, so observe it
+    // and read the viewport from there.
     useEffect(() => {
-        const viewport = threadScrollRef.current;
-        if (!viewport) return;
+        const panel = outerRef.current;
+        if (!panel) return;
         const measure = () => {
-            if (viewport.clientHeight > 0) setThreadPanelHeight(viewport.clientHeight);
+            const height = threadScrollRef.current?.clientHeight ?? 0;
+            if (height > 0) setThreadPanelHeight(height);
         };
         const resize = new ResizeObserver(measure);
-        resize.observe(viewport);
+        resize.observe(panel);
         measure();
         return () => resize.disconnect();
     }, [hasContent]);
