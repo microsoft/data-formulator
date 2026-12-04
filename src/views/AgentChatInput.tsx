@@ -228,6 +228,9 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        // While an IME composes (Korean, Japanese, Chinese), Enter and Tab belong to the IME.
+        // Safari reports the Enter that confirms a composition as keyCode 229.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             if (canSend) onSend();

@@ -3328,6 +3328,8 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     setChatPrompt(val);
                 }}
                 onKeyDown={(event: any) => {
+                    // Keys pressed while an IME composes belong to the IME (see AgentChatInput).
+                    if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
                     // @-mention keyboard navigation
                     if (mentionDropdownOpen && mentionAvailableTables.length > 0) {
                         if (event.key === 'ArrowDown') {
