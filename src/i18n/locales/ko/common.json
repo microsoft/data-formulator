@@ -654,6 +654,8 @@
     "hidePanel": "개념 패널 숨기기"
   },
   "chartRec": {
+    "showLatest_one": "새 결과 1개 · 최신 항목 보기",
+    "showLatest_other": "새 결과 {{count}}개 · 최신 항목 보기",
     "skipAnswer": "건너뛰기",
     "generateFromDescription": "설명으로 차트 생성",
     "getSomeIdeas": "아이디어를 얻어보세요!",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "이 대시보드에 데이터 세트가 없습니다."
   },
   "workspace": {
+    "allSessions": "모든 세션…",
     "shareViaWormhole": "Wormhole로 공유",
     "receiveViaWormhole": "Wormhole로 받기",
     "publishExample": "예시로 게시",
@@ -981,6 +984,14 @@
     "workingTitle": "보고서 작업 중"
   },
   "sidebar": {
+    "groupToday": "오늘",
+    "groupYesterday": "어제",
+    "groupWeek": "지난 7일",
+    "groupMonth": "지난 30일",
+    "groupOlder": "이전",
+    "searchSessions": "세션 검색",
+    "sessionActions": "추가 작업",
+    "viewAllSessions": "모든 세션 보기",
     "openDataSources": "데이터 소스",
     "openUpload": "데이터 업로드",
     "openDataConnectors": "데이터 커넥터",

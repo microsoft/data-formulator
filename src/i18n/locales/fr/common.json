@@ -654,6 +654,8 @@
     "hidePanel": "Masquer le panneau de concepts"
   },
   "chartRec": {
+    "showLatest_one": "1 nouveau résultat · Afficher le plus récent",
+    "showLatest_other": "{{count}} nouveaux résultats · Afficher le plus récent",
     "skipAnswer": "Passer",
     "generateFromDescription": "Générer un graphique à partir de la description",
     "getSomeIdeas": "Quelques idées !",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "Aucun jeu de données dans ce tableau de bord."
   },
   "workspace": {
+    "allSessions": "Toutes les sessions…",
     "shareViaWormhole": "Partager via Wormhole",
     "receiveViaWormhole": "Recevoir via Wormhole",
     "publishExample": "Publier comme exemple",
@@ -981,6 +984,14 @@
     "workingTitle": "Élaboration de votre rapport en cours"
   },
   "sidebar": {
+    "groupToday": "Aujourd'hui",
+    "groupYesterday": "Hier",
+    "groupWeek": "7 derniers jours",
+    "groupMonth": "30 derniers jours",
+    "groupOlder": "Plus anciens",
+    "searchSessions": "Rechercher des sessions",
+    "sessionActions": "Plus d'actions",
+    "viewAllSessions": "Voir toutes les sessions",
     "openDataSources": "Sources de données",
     "openUpload": "Téléverser des données",
     "openDataConnectors": "Connecteurs de données",

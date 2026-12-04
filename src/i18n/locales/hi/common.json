@@ -654,6 +654,8 @@
     "hidePanel": "कॉन्सेप्ट पैनल छिपाएं"
   },
   "chartRec": {
+    "showLatest_one": "1 नया परिणाम · नवीनतम दिखाएँ",
+    "showLatest_other": "{{count}} नए परिणाम · नवीनतम दिखाएँ",
     "skipAnswer": "छोड़ें",
     "generateFromDescription": "विवरण से चार्ट उत्पन्न करें",
     "getSomeIdeas": "कुछ विचार प्राप्त करें!",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "इस डैशबोर्ड में कोई डेटासेट नहीं है।"
   },
   "workspace": {
+    "allSessions": "सभी सत्र…",
     "shareViaWormhole": "Wormhole से साझा करें",
     "receiveViaWormhole": "Wormhole से प्राप्त करें",
     "publishExample": "उदाहरण के रूप में प्रकाशित करें",
@@ -981,6 +984,14 @@
     "workingTitle": "आपकी रिपोर्ट पर काम हो रहा है"
   },
   "sidebar": {
+    "groupToday": "आज",
+    "groupYesterday": "कल",
+    "groupWeek": "पिछले 7 दिन",
+    "groupMonth": "पिछले 30 दिन",
+    "groupOlder": "पुराने",
+    "searchSessions": "सत्र खोजें",
+    "sessionActions": "अधिक क्रियाएँ",
+    "viewAllSessions": "सभी सत्र देखें",
     "openDataSources": "डेटा स्रोत",
     "openUpload": "डेटा अपलोड करें",
     "openDataConnectors": "डेटा कनेक्टर",

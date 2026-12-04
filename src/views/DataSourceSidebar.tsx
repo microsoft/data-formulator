@@ -1863,7 +1863,7 @@ const DataSourceSidebarPanel: React.FC<{
                             </Tooltip>
                         )}
                         <Box sx={{ flex: 1 }} />
-                        <Tooltip title={`${t('sidebar.sortSessionList', { defaultValue: 'Sort sessions' })}: ${({
+                        <Tooltip title={`${t('sidebar.sortSessions', { defaultValue: 'Sort sessions' })}: ${({
                             created_desc: t('sidebar.sortNewest'),
                             created_asc: t('sidebar.sortOldest'),
                             updated_desc: t('sidebar.sortRecentlyModified'),
@@ -1871,7 +1871,7 @@ const DataSourceSidebarPanel: React.FC<{
                         } as Record<SessionSortKey, string>)[sessionSort]}`}>
                         <IconButton
                             size="small"
-                            aria-label={t('sidebar.sortSessionList', { defaultValue: 'Sort sessions' })}
+                            aria-label={t('sidebar.sortSessions', { defaultValue: 'Sort sessions' })}
                             aria-haspopup="menu"
                             aria-expanded={sessionSortAnchor ? 'true' : undefined}
                             onClick={(event) => setSessionSortAnchor(event.currentTarget)}

@@ -709,6 +709,8 @@
     "hidePanel": "隐藏概念面板"
   },
   "chartRec": {
+    "showLatest_one": "1 个新结果 · 查看最新",
+    "showLatest_other": "{{count}} 个新结果 · 查看最新",
     "skipAnswer": "跳过",
     "generateFromDescription": "根据描述生成图表",
     "getSomeIdeas": "获取一些灵感！",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "该仪表盘中没有数据集。"
   },
   "workspace": {
+    "allSessions": "全部会话…",
     "shareViaWormhole": "通过 Wormhole 分享",
     "receiveViaWormhole": "通过 Wormhole 接收",
     "publishExample": "发布为示例",
@@ -981,6 +984,14 @@
     "workingTitle": "正在处理你的报告"
   },
   "sidebar": {
+    "groupToday": "今天",
+    "groupYesterday": "昨天",
+    "groupWeek": "过去 7 天",
+    "groupMonth": "过去 30 天",
+    "groupOlder": "更早",
+    "searchSessions": "搜索会话",
+    "sessionActions": "更多操作",
+    "viewAllSessions": "查看全部会话",
     "openDataSources": "数据源",
     "openUpload": "上传数据",
     "openDataConnectors": "数据连接器",

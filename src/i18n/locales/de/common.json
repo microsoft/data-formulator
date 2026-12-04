@@ -654,6 +654,8 @@
     "hidePanel": "Konzeptbereich ausblenden"
   },
   "chartRec": {
+    "showLatest_one": "1 neues Ergebnis · Neueste anzeigen",
+    "showLatest_other": "{{count}} neue Ergebnisse · Neueste anzeigen",
     "skipAnswer": "Überspringen",
     "generateFromDescription": "Diagramm aus Beschreibung generieren",
     "getSomeIdeas": "Holen Sie sich Ideen!",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "Keine Datensätze in diesem Dashboard."
   },
   "workspace": {
+    "allSessions": "Alle Sitzungen…",
     "shareViaWormhole": "Per Wormhole teilen",
     "receiveViaWormhole": "Per Wormhole empfangen",
     "publishExample": "Als Beispiel veröffentlichen",
@@ -981,6 +984,14 @@
     "workingTitle": "Arbeite an Ihrem Bericht"
   },
   "sidebar": {
+    "groupToday": "Heute",
+    "groupYesterday": "Gestern",
+    "groupWeek": "Letzte 7 Tage",
+    "groupMonth": "Letzte 30 Tage",
+    "groupOlder": "Älter",
+    "searchSessions": "Sitzungen suchen",
+    "sessionActions": "Weitere Aktionen",
+    "viewAllSessions": "Alle Sitzungen anzeigen",
     "openDataSources": "Datenquellen",
     "openUpload": "Daten hochladen",
     "openDataConnectors": "Daten-Connector",

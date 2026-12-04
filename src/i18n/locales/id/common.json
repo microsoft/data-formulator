@@ -654,6 +654,8 @@
     "hidePanel": "sembunyikan panel konsep"
   },
   "chartRec": {
+    "showLatest_one": "1 hasil baru · Tampilkan terbaru",
+    "showLatest_other": "{{count}} hasil baru · Tampilkan terbaru",
     "skipAnswer": "Lewati",
     "generateFromDescription": "Buat bagan dari deskripsi",
     "getSomeIdeas": "Dapatkan ide!",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "Tidak ada kumpulan data dalam dasbor ini."
   },
   "workspace": {
+    "allSessions": "Semua sesi…",
     "shareViaWormhole": "Bagikan lewat Wormhole",
     "receiveViaWormhole": "Terima lewat Wormhole",
     "publishExample": "Terbitkan sebagai contoh",
@@ -981,6 +984,14 @@
     "workingTitle": "Mengerjakan laporan Anda"
   },
   "sidebar": {
+    "groupToday": "Hari ini",
+    "groupYesterday": "Kemarin",
+    "groupWeek": "7 hari terakhir",
+    "groupMonth": "30 hari terakhir",
+    "groupOlder": "Lebih lama",
+    "searchSessions": "Cari sesi",
+    "sessionActions": "Tindakan lainnya",
+    "viewAllSessions": "Lihat semua sesi",
     "openDataSources": "Sumber Data",
     "openUpload": "Unggah data",
     "openDataConnectors": "Konektor data",

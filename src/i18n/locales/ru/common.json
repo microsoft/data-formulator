@@ -672,6 +672,10 @@
     "hidePanel": "скрыть concept panel"
   },
   "chartRec": {
+    "showLatest_one": "1 новый результат · Показать последний",
+    "showLatest_few": "{{count}} новых результата · Показать последние",
+    "showLatest_many": "{{count}} новых результатов · Показать последние",
+    "showLatest_other": "{{count}} нового результата · Показать последние",
     "skipAnswer": "Skip",
     "generateFromDescription": "Создать диаграмма из описание",
     "getSomeIdeas": "получить некоторые идеи!",
@@ -881,6 +885,7 @@
     "noDatasetsInDashboard": "Нет наборы данных в этот dashboard."
   },
   "workspace": {
+    "allSessions": "Все сеансы…",
     "shareViaWormhole": "Поделиться через Wormhole",
     "receiveViaWormhole": "Получить через Wormhole",
     "publishExample": "Опубликовать как пример",
@@ -1001,6 +1006,14 @@
     "workingTitle": "Working на ваш отчёт"
   },
   "sidebar": {
+    "groupToday": "Сегодня",
+    "groupYesterday": "Вчера",
+    "groupWeek": "Последние 7 дней",
+    "groupMonth": "Последние 30 дней",
+    "groupOlder": "Ранее",
+    "searchSessions": "Поиск сеансов",
+    "sessionActions": "Другие действия",
+    "viewAllSessions": "Показать все сеансы",
     "openDataSources": "Источники данных",
     "openUpload": "загрузить данные",
     "openDataConnectors": "данные коннекторы",

@@ -654,6 +654,8 @@
     "hidePanel": "hide concept panel"
   },
   "chartRec": {
+    "showLatest_one": "1 new result · Show latest",
+    "showLatest_other": "{{count}} new results · Show latest",
     "skipAnswer": "Skip",
     "generateFromDescription": "Generate chart from description",
     "getSomeIdeas": "Get some ideas!",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "No datasets in this dashboard."
   },
   "workspace": {
+    "allSessions": "All sessions…",
     "shareViaWormhole": "Share via wormhole",
     "receiveViaWormhole": "Receive via wormhole",
     "publishExample": "Publish as example",
@@ -981,6 +984,14 @@
     "workingTitle": "Working on your report"
   },
   "sidebar": {
+    "groupToday": "Today",
+    "groupYesterday": "Yesterday",
+    "groupWeek": "Previous 7 days",
+    "groupMonth": "Previous 30 days",
+    "groupOlder": "Older",
+    "searchSessions": "Search sessions",
+    "sessionActions": "More actions",
+    "viewAllSessions": "View all sessions",
     "openDataSources": "Data Sources",
     "openUpload": "Upload data",
     "openDataConnectors": "Data connectors",

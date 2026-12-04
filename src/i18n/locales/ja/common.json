@@ -654,6 +654,8 @@
     "hidePanel": "コンセプトパネルを非表示"
   },
   "chartRec": {
+    "showLatest_one": "新着結果 1 件 · 最新を表示",
+    "showLatest_other": "新着結果 {{count}} 件 · 最新を表示",
     "skipAnswer": "スキップ",
     "generateFromDescription": "説明からチャートを生成",
     "getSomeIdeas": "アイデアを提案してもらいます！",
@@ -861,6 +863,7 @@
     "noDatasetsInDashboard": "このダッシュボードにデータセットがありません。"
   },
   "workspace": {
+    "allSessions": "すべてのセッション…",
     "shareViaWormhole": "Wormhole で共有",
     "receiveViaWormhole": "Wormhole で受信",
     "publishExample": "サンプルとして公開",
@@ -981,6 +984,14 @@
     "workingTitle": "レポートに取り組んでいます"
   },
   "sidebar": {
+    "groupToday": "今日",
+    "groupYesterday": "昨日",
+    "groupWeek": "過去 7 日間",
+    "groupMonth": "過去 30 日間",
+    "groupOlder": "それ以前",
+    "searchSessions": "セッションを検索",
+    "sessionActions": "その他の操作",
+    "viewAllSessions": "すべてのセッションを表示",
     "openDataSources": "データソース",
     "openUpload": "データをアップロード",
     "openDataConnectors": "データコネクタ",
