@@ -3,7 +3,7 @@
 
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ambientShadow, identText, shadow, transition, ink, paper } from '../app/tokens';
+import { ambientShadow, shadow, transition, ink, paper, weight } from '../app/tokens';
 import { tableHeaderSurface } from '../app/look';
 import { TableVirtuoso } from 'react-virtuoso';
 import Table from '@mui/material/Table';
@@ -251,7 +251,7 @@ const DraggableHeader: React.FC<DraggableHeaderProps> = ({
                     arrow
                     placement="top"
                 >
-                    <Typography sx={{fontSize: textVar.sm, ...identText, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
+                    <Typography sx={{fontSize: textVar.sm, fontWeight: weight(600), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>
                         {columnDef.label}
                     </Typography>
                 </Tooltip>
@@ -698,7 +698,7 @@ export const SelectableDataGrid: React.FC<SelectableDataGridProps> = React.memo(
                                                         borderBottom: '2px solid', borderBottomColor: 'primary.main',
                                                     }}>
                                                         <Box component="span" sx={{ display: 'inline-flex' }}>{getIconFromType(columnDef.dataType)}</Box>
-                                                        <Typography sx={{ fontSize: textVar.sm, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{columnDef.label}</Typography>
+                                                        <Typography sx={{ fontSize: textVar.sm, fontWeight: weight(600), overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{columnDef.label}</Typography>
                                                     </Box>
                                                 </Tooltip>
                                             ) : (
