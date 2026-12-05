@@ -1,0 +1,188 @@
+# Copyright (c) Microsoft Corporation.
+# Licensed under the MIT License.
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from data_formulator.data_loader import socrata_data_loader as sc
+from data_formulator.data_loader.socrata_data_loader import SocrataDataLoader, normalize_portal_domain
+
+pytestmark = [pytest.mark.backend]
+
+_DOMAIN = "data.cityofnewyork.us"
+_DISCOVERY = "https://api.us.socrata.com/api/catalog/v1"
+_VIEW = f"https://{_DOMAIN}/api/views/erm2-nwe9.json"
+_ROWS = f"https://{_DOMAIN}/resource/erm2-nwe9.json"
+
+_VIEW_PAYLOAD = {
+    "name": "311 Service Requests",
+    "description": "All 311 service requests",
+    "rowsUpdatedAt": 1796439535,
+    "columns": [
+        {"fieldName": "unique_key", "name": "Unique Key", "dataTypeName": "text"},
+        {"fieldName": "created_date", "name": "Created Date", "dataTypeName": "calendar_date"},
+        {"fieldName": "borough", "name": "Borough", "dataTypeName": "text"},
+        {"fieldName": "latitude", "name": "Latitude", "dataTypeName": "number"},
+        {"fieldName": "location", "name": "Location", "dataTypeName": "point"},
+    ],
+}
+_CATALOG_PAYLOAD = {
+    "resultSetSize": 2,
+    "results": [
+        {"resource": {"id": "erm2-nwe9", "name": "311 Service Requests", "description": "All 311 requests",
+                      "updatedAt": "2026-12-05T20:19:05.000Z"}, "metadata": {"domain": _DOMAIN}},
+        {"resource": {"id": "8wbx-tsch", "name": "For Hire Vehicles", "updatedAt": "2026-12-05T20:19:05.000Z"},
+         "metadata": {"domain": _DOMAIN}},
+    ],
+}
+
+
+@pytest.fixture
+def loader(monkeypatch):
+    instance = SocrataDataLoader({"domain": _DOMAIN})
+    instance.calls = []
+    instance.catalog = [_CATALOG_PAYLOAD]
+    instance.pages = []
+    instance.errors = {}
+
+    def get(url, params=None, timeout=None):
+        instance.calls.append((url, params))
+        if url == _DISCOVERY:
+            payload = instance.catalog.pop(0) if instance.catalog else {"results": [], "resultSetSize": 0}
+        elif url == _VIEW:
+            payload = _VIEW_PAYLOAD
+        else:
+            payload = instance.pages.pop(0) if instance.pages else []
+        status = 200
+        if url in instance.errors:
+            status, payload = instance.errors[url]
+        return SimpleNamespace(status_code=status, headers={}, json=lambda: payload)
+
+    monkeypatch.setattr(instance._session, "get", get)
+    return instance
+
+
+def test_domain_is_normalized_and_validated():
+    assert normalize_portal_domain("https://data.cityofnewyork.us/") == _DOMAIN
+    assert normalize_portal_domain(" DATA.CityofNewYork.us ") == _DOMAIN
+    for bad in ("", "https://data.cityofnewyork.us/api", "http://data.cityofnewyork.us", "data.cityofnewyork.us:8443"):
+        with pytest.raises(ValueError):
+            normalize_portal_domain(bad)
+
+
+def test_list_tables_reads_the_catalog(loader):
+    tables = loader.list_tables()
+
+    assert [table["name"] for table in tables] == ["erm2-nwe9", "8wbx-tsch"]
+    assert tables[0]["path"] == ["erm2-nwe9"]
+    assert tables[0]["metadata"]["display_name"] == "311 Service Requests"
+    assert tables[0]["metadata"]["updated_at"] == "2026-12-05T20:19:05.000Z"
+    assert loader.calls[0][0] == _DISCOVERY
+    assert loader.calls[0][1]["domains"] == _DOMAIN
+    assert loader.calls[0][1]["only"] == "datasets"
+
+
+def test_list_tables_honours_the_dataset_pin(monkeypatch):
+    instance = SocrataDataLoader({"domain": _DOMAIN, "dataset_id": "8wbx-tsch"})
+    instance.calls = []
+
+    def get(url, params=None, timeout=None):
+        instance.calls.append((url, params))
+        return SimpleNamespace(status_code=200, headers={}, json=lambda: _CATALOG_PAYLOAD)
+
+    monkeypatch.setattr(instance._session, "get", get)
+
+    assert [table["name"] for table in instance.list_tables()] == ["8wbx-tsch"]
+
+
+def test_metadata_reports_source_types(loader):
+    metadata = loader.get_metadata(["erm2-nwe9"])
+    columns = {column["name"]: column for column in metadata["columns"]}
+
+    assert columns["created_date"]["type"] == "calendar_date"
+    assert columns["created_date"]["is_dttm"] is True
+    assert columns["latitude"]["is_dttm"] is False
+    assert columns["unique_key"]["description"] == "Unique Key"
+    assert metadata["description"] == "311 Service Requests: All 311 service requests"
+    assert metadata["updated_at"] == datetime.fromtimestamp(1796439535, tz=timezone.utc).isoformat()
+
+
+def test_fetch_pushes_soql_and_converts_types(loader):
+    loader.pages = [[
+        {"unique_key": "71333374", "created_date": "2026-12-03T02:06:33.000", "borough": "BROOKLYN",
+         "latitude": "40.689863601481306", "location": {"latitude": "40.689863601481306",
+                                                        "longitude": "-73.9", "human_address": "{}"}},
+    ]]
+    table = loader.fetch_data_as_arrow("erm2-nwe9", {
+        "size": 3,
+        "columns": ["unique_key", "created_date", "borough", "latitude", "location"],
+        "source_filters": [{"column": "borough", "operator": "IN", "value": ["BROOKLYN", "QUEENS"]}],
+        "sort_columns": ["created_date"],
+        "sort_order": "desc",
+    })
+
+    url, params = loader.calls[-1]
+    assert url == _ROWS
+    assert params["$select"] == "unique_key,created_date,borough,latitude,location"
+    assert params["$where"] == "borough IN ('BROOKLYN', 'QUEENS')"
+    assert params["$order"] == "created_date DESC"
+    assert params["$limit"] == 3
+    assert params["$offset"] == 0
+    row = table.to_pylist()[0]
+    assert row["unique_key"] == "71333374"
+    assert str(row["created_date"]).startswith("2026-12-03 02:06:33")
+    assert row["latitude"] == pytest.approx(40.689863601481306)
+    assert row["location"] == "40.689863601481306, -73.9"
+
+
+def test_fetch_pages_through_offset(loader, monkeypatch):
+    monkeypatch.setattr(sc, "_PAGE_SIZE", 2)
+    loader.pages = [
+        [{"unique_key": "1"}, {"unique_key": "2"}],
+        [{"unique_key": "3"}, {"unique_key": "4"}],
+    ]
+    table = loader.fetch_data_as_arrow("erm2-nwe9", {"size": 4, "columns": ["unique_key"]})
+
+    assert table.column("unique_key").to_pylist() == ["1", "2", "3", "4"]
+    row_calls = [params for url, params in loader.calls if url == _ROWS]
+    assert [params["$offset"] for params in row_calls] == [0, 2]
+    assert [params["$limit"] for params in row_calls] == [2, 2]
+
+
+def test_unknown_filter_column_is_rejected(loader):
+    with pytest.raises(ValueError, match="Unknown filter column"):
+        loader.fetch_data_as_arrow("erm2-nwe9", {
+            "size": 5,
+            "source_filters": [{"column": "nope", "operator": "EQ", "value": "x"}],
+        })
+
+
+def test_dataset_id_is_validated(loader):
+    with pytest.raises(ValueError, match="not a Socrata dataset id"):
+        loader.get_metadata(["../etc/passwd"])
+
+
+def test_http_error_is_explained(loader):
+    loader.errors[_VIEW] = (404, {"message": "Not Found"})
+    with pytest.raises(ValueError, match="no such dataset"):
+        loader.get_metadata(["erm2-nwe9"])
+
+
+def test_group_by_runs_locally(loader):
+    loader.pages = [[
+        {"unique_key": "1", "borough": "BROOKLYN"},
+        {"unique_key": "2", "borough": "BROOKLYN"},
+        {"unique_key": "3", "borough": "QUEENS"},
+    ]]
+    table = loader.query_data_as_arrow("erm2-nwe9", {
+        "columns": ["borough"],
+        "group_by": ["borough"],
+        "aggregates": [{"column": "unique_key", "op": "count", "as": "requests"}],
+        "order_by": [{"column": "requests", "dir": "desc"}],
+    }, 10)
+
+    assert table.to_pylist() == [{"borough": "BROOKLYN", "requests": 2}, {"borough": "QUEENS", "requests": 1}]

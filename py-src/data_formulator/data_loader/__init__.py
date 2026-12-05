@@ -80,6 +80,7 @@ _LOADER_SPECS: list[tuple[str, str, str, str]] = [
     ("dataverse",  "data_formulator.data_loader.dataverse_data_loader",  "DataverseDataLoader",  "requests"),
     ("local_folder", "data_formulator.data_loader.local_folder_data_loader", "LocalFolderDataLoader", "pyarrow"),
     ("sample_datasets", "data_formulator.data_loader.sample_datasets_loader", "SampleDatasetsLoader", "requests"),
+    ("socrata",    "data_formulator.data_loader.socrata_data_loader",    "SocrataDataLoader",    "requests"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -115,7 +116,7 @@ _BUILTIN_CATALOG_POLICIES: dict[str, CatalogCachePolicy] = {
             automatic_refresh="while_connected",
             automatic_refresh_kind="full",
         )
-        for key in ("mysql", "postgresql", "mssql", "clickhouse", "cube", "search_console")
+        for key in ("mysql", "postgresql", "mssql", "clickhouse", "cube", "search_console", "socrata")
     },
     **{
         key: CatalogCachePolicy(
