@@ -359,6 +359,13 @@ def probe_via_native_sql(
     return shape_probe_payload(result, out_limit, exact=True)
 
 
+def _fetch_arrow_table(result: Any) -> pa.Table:
+    fetch_arrow_table = getattr(result, "fetch_arrow_table", None)
+    if callable(fetch_arrow_table):
+        return fetch_arrow_table()
+    return result.fetch_record_batch().read_all()
+
+
 def run_probe_on_duckdb(
     loader: "ExternalDataLoader",
     path: list[str],
@@ -412,7 +419,7 @@ def run_probe_on_duckdb(
         con = duckdb.connect()
         try:
             con.register("t", arrow)
-            result = con.execute(sql).fetch_arrow_table()
+            result = _fetch_arrow_table(con.execute(sql))
         finally:
             con.close()
     except Exception as exc:
