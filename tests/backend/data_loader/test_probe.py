@@ -432,3 +432,29 @@ class TestMongoPipeline:
             loader._compile_probe_pipeline({"aggregates": [{"op": "median", "column": "x"}]}, 1)
 
 
+def test_fetch_arrow_table_uses_record_batch_when_method_is_unavailable():
+    table = object()
+
+    class _Reader:
+        def read_all(self):
+            return table
+
+    class _Result:
+        def fetch_record_batch(self):
+            return _Reader()
+
+    assert probe_utils._fetch_arrow_table(_Result()) is table
+
+
+def test_fetch_arrow_table_prefers_native_method_when_available():
+    table = object()
+
+    class _Result:
+        def fetch_arrow_table(self):
+            return table
+
+        def fetch_record_batch(self):
+            raise AssertionError("record-batch fallback should not be used")
+
+    assert probe_utils._fetch_arrow_table(_Result()) is table
+
