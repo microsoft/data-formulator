@@ -7,13 +7,15 @@
  * presenter's clicker) move between them; each has its own URL (/dev/about/<page>).
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Box, useTheme } from '@mui/material';
 import { useNavigate, useParams } from 'react-router-dom';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
 import PersonOutlineRoundedIcon from '@mui/icons-material/PersonOutlineRounded';
 import GitHubIcon from '@mui/icons-material/GitHub';
 import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineRounded';
+import ClosedCaptionRoundedIcon from '@mui/icons-material/ClosedCaptionRounded';
+import ClosedCaptionOffRoundedIcon from '@mui/icons-material/ClosedCaptionOffRounded';
 import QRCode from 'qrcode';
 import {
     ArchitectureDiagram, DesignFrame, DH, DW, FILL, INK, LINE, MONO, MUTED, Stars, Term, TYPE, u,
@@ -380,6 +382,103 @@ const ArchitecturePage: React.FC = () => <>
 /** The demo video (a 1080p web encode of video-production/neurips-demo, served from public/); null shows a placeholder. */
 const DEMO_VIDEO: string | null = '/demos/neurips-demo.mp4';
 const DEMO_POSTER = '/demos/neurips-demo-poster.webp';
+/** Captions for the voice-over, on by default (a booth is loud). */
+const DEMO_CAPTIONS = '/demos/neurips-demo.en.vtt';
+
+/** The demo player. The captions are drawn here rather than by the browser, small and low so they cover little of
+ *  the app, and rise above the player's controls while those show (paused, or the pointer is over the video). A CC
+ *  button in the corner turns them on and off. */
+const DemoVideo: React.FC<{ src: string }> = ({ src }) => {
+    const videoRef = useRef<HTMLVideoElement>(null);
+    const [captionsOn, setCaptionsOn] = useState(true);
+    const [caption, setCaption] = useState<string[]>([]);
+    const [paused, setPaused] = useState(true);
+    const [hover, setHover] = useState(false);
+    const controlsShown = paused || hover;
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        const tracks = video.textTracks;
+        const read = () => {
+            const track = tracks[0];
+            if (!track) return;
+            // The browser draws captions only in its fullscreen, where ours can't show; otherwise its caption menu
+            // turns ours on instead.
+            if (document.fullscreenElement !== video && track.mode === 'showing') { track.mode = 'hidden'; setCaptionsOn(true); }
+            setCaption([...(track.activeCues ?? [])].flatMap(cue => (cue as VTTCue).text.split('\n')));
+        };
+        const listen = () => {
+            const track = tracks[0];
+            if (!track) return;
+            if (track.mode !== 'hidden') track.mode = 'hidden';
+            track.addEventListener('cuechange', read);
+            read();
+        };
+        listen();
+        tracks.addEventListener('addtrack', listen);
+        tracks.addEventListener('change', read);
+        return () => {
+            tracks[0]?.removeEventListener('cuechange', read);
+            tracks.removeEventListener('addtrack', listen);
+            tracks.removeEventListener('change', read);
+        };
+    }, []);
+
+    const captionsOnRef = useRef(captionsOn);
+    captionsOnRef.current = captionsOn;
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        const onFullscreen = () => {
+            const track = video.textTracks[0];
+            if (!track) return;
+            if (document.fullscreenElement === video) {
+                track.mode = captionsOnRef.current ? 'showing' : 'hidden';
+            } else {
+                // Keep what was chosen in fullscreen.
+                if (track.mode === 'showing') setCaptionsOn(true);
+                else if (captionsOnRef.current && track.mode === 'disabled') setCaptionsOn(false);
+                track.mode = 'hidden';
+            }
+        };
+        document.addEventListener('fullscreenchange', onFullscreen);
+        return () => document.removeEventListener('fullscreenchange', onFullscreen);
+    }, []);
+
+    return <Box onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
+        sx={{ position: 'relative', width: '100%', height: '100%', containerType: 'inline-size' }}>
+        <Box component="video" ref={videoRef} src={src} poster={DEMO_POSTER} controls playsInline preload="metadata"
+            onPlay={() => setPaused(false)} onPause={() => setPaused(true)}
+            sx={{ display: 'block', width: '100%', height: '100%', bgcolor: '#000' }}>
+            <track kind="captions" src={DEMO_CAPTIONS} srcLang="en" label="English" default />
+        </Box>
+        {captionsOn && caption.length > 0 && <Box sx={{
+            position: 'absolute', left: '50%', transform: 'translateX(-50%)', bottom: controlsShown ? '6cqw' : '0.8cqw',
+            transition: 'bottom 160ms ease', pointerEvents: 'none', textAlign: 'center', width: 'max-content', maxWidth: '80%',
+        }}>
+            {caption.map((line, i) => <Box key={i} sx={{
+                display: 'table', mx: 'auto', px: '0.5em', py: '0.08em', fontSize: '1.35cqw', lineHeight: 1.35,
+                color: '#fff', bgcolor: 'rgba(0,0,0,0.72)', fontFamily: fontSans,
+            }}>{line}</Box>)}
+        </Box>}
+        <Box component="button" type="button" onClick={() => setCaptionsOn(on => !on)}
+            aria-pressed={captionsOn} aria-label={captionsOn ? 'Turn captions off' : 'Turn captions on'}
+            title={captionsOn ? 'Captions on' : 'Captions off'}
+            sx={{
+                position: 'absolute', top: '1cqw', right: '1cqw', display: 'flex', alignItems: 'center', gap: '0.4cqw',
+                px: '0.7cqw', py: '0.35cqw', border: 0, borderRadius: '0.5cqw', cursor: 'pointer',
+                bgcolor: 'rgba(0,0,0,0.55)', color: '#fff', fontFamily: fontSans, fontSize: '1cqw',
+                opacity: controlsShown ? 1 : 0, transition: 'opacity 160ms ease',
+                '&:hover': { bgcolor: 'rgba(0,0,0,0.75)' }, '&:focus-visible': { opacity: 1, outline: '2px solid #fff' },
+            }}>
+            {captionsOn
+                ? <ClosedCaptionRoundedIcon sx={{ fontSize: '1.8cqw' }} />
+                : <ClosedCaptionOffRoundedIcon sx={{ fontSize: '1.8cqw', opacity: 0.8 }} />}
+            {captionsOn ? 'Captions on' : 'Captions off'}
+        </Box>
+    </Box>;
+};
 
 /** The video fills the stage, 16:9, as large as its width or height allows less a small margin. The stage (not the
  *  deck's DW-wide canvas) is the limit, so it grows on wide screens. */
@@ -395,7 +494,7 @@ const NeuripsPage: React.FC = () => {
         }}>
             <Card sx={{ width: '100%', height: '100%', boxShadow: '0 24px 70px rgba(0,0,0,0.14)' }}>
                 {DEMO_VIDEO
-                    ? <Box component="video" src={DEMO_VIDEO} poster={DEMO_POSTER} controls playsInline preload="metadata" sx={{ display: 'block', width: '100%', height: '100%', bgcolor: '#000' }} />
+                    ? <DemoVideo src={DEMO_VIDEO} />
                     : <Box sx={{
                         height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: u(18),
                         bgcolor: FILL,
