@@ -293,6 +293,76 @@ def _dedup_list(items: list) -> list:
     return list(dict.fromkeys(items))
 
 
+def _aggregate_output_names(valid_agg: list) -> list[str]:
+    """Result column names produced for ``(field, function)`` aggregate pairs."""
+    names = []
+    for field, function in valid_agg:
+        fn = function.lower()
+        if fn == "count":
+            names.append("_count")
+        elif fn in ("avg", "average", "mean"):
+            names.append(f"{field}_{function}")
+        elif fn in ("sum", "min", "max"):
+            names.append(f"{field}_{fn}")
+    return names
+
+
+def _ignored_request_fields(
+    columns: list[str],
+    select_fields: list,
+    aggregate_fields_and_functions: list,
+    order_by_fields: list,
+    filters: list | None,
+) -> list[dict]:
+    """Fields a sample request names that the table does not have, by where
+    they were named. The query builders drop them quietly (a stale grid state
+    must keep working); apps report them, since a dropped group-by or filter
+    silently changes what the app shows.
+    """
+    known = set(columns)
+    pairs = [
+        (pair[0], pair[1]) for pair in aggregate_fields_and_functions or []
+        if isinstance(pair, (list, tuple)) and len(pair) == 2
+    ]
+    output_names = set(_aggregate_output_names([
+        (field, function) for field, function in pairs
+        if isinstance(function, str) and (field is None or field in known)
+    ]))
+    ignored: list[dict] = []
+
+    def note(field, use: str) -> None:
+        if isinstance(field, str) and field and field not in known:
+            entry = {"field": field, "use": use}
+            if entry not in ignored:
+                ignored.append(entry)
+
+    for field in select_fields or []:
+        note(field, "columns")
+    for field, _function in pairs:
+        note(field, "aggregates")
+    for field in order_by_fields or []:
+        if isinstance(field, str) and field not in output_names:
+            note(field, "orderBy")
+    for f in filters or []:
+        if isinstance(f, dict):
+            note(f.get("field"), "filters")
+    return ignored
+
+
+def _with_selection(filters: list | None, selection: list, columns: list[str]) -> tuple[list | None, list[str]]:
+    """An app's linked selection (filters in the same vocabulary) added to its own filters, for the
+    columns this table has; the selection's other fields are not about this table (``unlinked``)."""
+    if not isinstance(selection, list):
+        raise AppError(ErrorCode.INVALID_REQUEST, "selection must be a list of filters")
+    known = set(columns)
+    clauses = [f for f in selection if isinstance(f, dict) and isinstance(f.get("field"), str)]
+    applied = [f for f in clauses if f["field"] in known]
+    unlinked = sorted({f["field"] for f in clauses if f["field"] not in known})
+    if not applied:
+        return filters, unlinked
+    return [*(filters or []), *applied], unlinked
+
+
 def _build_parquet_sample_sql(
     columns: list[str],
     aggregate_fields_and_functions: list,
@@ -320,6 +390,9 @@ def _build_parquet_sample_sql(
     where_clause = _build_filter_where_duckdb(filters, columns, column_types, alias="t", search=search)
 
     if valid_agg:
+        # Aggregated rows can only be ordered by group keys or aggregate outputs.
+        sortable = set(valid_select) | set(_aggregate_output_names(valid_agg))
+        valid_order = [f for f in order_by_fields if f in sortable]
         select_parts = []
         for field, function in valid_agg:
             fn = function.lower()
@@ -431,18 +504,16 @@ def list_tables():
                 meta = workspace.get_table_metadata(table_name)
                 if meta is None:
                     continue
+                # Types come from the file's schema (the data as stored); the labels saved when it was written can be stale.
+                stored_types = workspace.column_app_types(table_name)
                 columns = []
                 for c in (meta.columns or []):
-                    col_entry: dict = {"name": c.name, "type": normalize_dtype_to_app_type(c.dtype)}
+                    col_entry: dict = {"name": c.name, "type": stored_types.get(c.name) or normalize_dtype_to_app_type(c.dtype)}
                     if c.description is not None:
                         col_entry["description"] = c.description
                     columns.append(col_entry)
-                if not columns and meta.file_type == "parquet":
-                    try:
-                        schema_info = workspace.get_parquet_schema(table_name)
-                        columns = [{"name": c["name"], "type": normalize_dtype_to_app_type(c["type"])} for c in schema_info.get("columns", [])]
-                    except Exception as e:
-                        logger.warning("Could not read parquet schema for %s", table_name, exc_info=e)
+                if not columns and stored_types:
+                    columns = [{"name": name, "type": app_type} for name, app_type in stored_types.items()]
                 if not columns:
                     try:
                         df = workspace.read_data_as_df(table_name)
@@ -487,6 +558,13 @@ def list_tables():
                     "source_type": meta.source_type,
                     "source_filename": meta.filename,
                     "original_name": meta.original_name,
+                    "content_hash": meta.content_hash,
+                    "origin": meta.origin,
+                    "role": meta.role,
+                    "edit_policy": meta.edit_policy or "protected",
+                    "input_sources": meta.input_sources,
+                    "imported_from": meta.imported_from,
+                    "stale": meta.stale,
                 }
                 if meta.description is not None:
                     table_entry["description"] = meta.description
@@ -551,6 +629,8 @@ def _apply_aggregation_and_sample(
             df_agg = pd.DataFrame([{k: df[c].agg(f) for k, (c, f) in agg_spec.items()}])
         total_row_count = len(df_agg)
         work = df_agg
+        # Aggregated rows can only be ordered by group keys or aggregate outputs.
+        valid_order = [f for f in order_by_fields if f in df_agg.columns]
     else:
         total_row_count = len(df)
         work = df[valid_select].copy() if valid_select else df.copy()
@@ -615,13 +695,20 @@ def sample_table():
         order_by_fields = data.get('order_by_fields', [])
         offset = data.get('offset', 0)
         filters = data.get('filters') or None
+        selection = data.get('selection') or []
         search = data.get('search') or None
+
+        if isinstance(sample_size, bool) or not isinstance(sample_size, int) or sample_size < 0:
+            raise AppError(ErrorCode.INVALID_REQUEST, "size must be a non-negative integer")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise AppError(ErrorCode.INVALID_REQUEST, "offset must be a non-negative integer")
 
         workspace = _get_workspace()
         if _should_use_duckdb(workspace, table_id):
             schema_info = workspace.get_parquet_schema(table_id)
             columns = [c["name"] for c in schema_info.get("columns", [])]
             column_types = _column_type_map(schema_info.get("columns", []))
+            applied, unlinked = _with_selection(filters, selection, columns)
             main_sql, count_sql = _build_parquet_sample_sql(
                 columns,
                 aggregate_fields_and_functions,
@@ -630,7 +717,7 @@ def sample_table():
                 order_by_fields,
                 sample_size,
                 offset,
-                filters=filters,
+                filters=applied,
                 column_types=column_types,
                 search=search,
             )
@@ -638,6 +725,8 @@ def sample_table():
             result_df = workspace.run_parquet_sql(table_id, main_sql)
         else:
             df = workspace.read_data_as_df(table_id)
+            columns = [str(c) for c in df.columns]
+            applied, unlinked = _with_selection(filters, selection, columns)
             result_df, total_row_count = _apply_aggregation_and_sample(
                 df,
                 aggregate_fields_and_functions,
@@ -646,15 +735,22 @@ def sample_table():
                 order_by_fields,
                 sample_size,
                 offset,
-                filters=filters,
+                filters=applied,
                 search=search,
             )
         result_df = _dedup_dataframe_columns(result_df)
         rows_json = df_to_safe_records(result_df)
+        ignored = _ignored_request_fields(
+            columns, select_fields, aggregate_fields_and_functions, order_by_fields, filters,
+        )
         return json_ok({
             "rows": rows_json,
             "total_row_count": total_row_count,
+            **({"ignored_fields": ignored} if ignored else {}),
+            **({"unlinked_fields": unlinked} if unlinked else {}),
         })
+    except AppError:
+        raise
     except Exception as e:
         classify_and_raise_db_error(e)
 
@@ -1233,9 +1329,16 @@ def classify_and_raise_db_error(error: Exception) -> None:
     """
     from data_formulator.errors import AppError, ErrorCode
 
-    logger.error("Database/workspace error", exc_info=error)
-
     error_msg = str(error)
+
+    # The workspace holds no data for the table: expected when the session and the workspace disagree,
+    # so report it as such rather than as an internal error.
+    if isinstance(error, FileNotFoundError):
+        logger.warning("Workspace data not found: %s", error_msg)
+        raise AppError(ErrorCode.TABLE_NOT_FOUND, "The table's data is missing from the workspace",
+                       detail=error_msg) from error
+
+    logger.error("Database/workspace error", exc_info=error)
 
     _SAFE_PATTERNS: list[tuple[str, str, str]] = [
         # (regex, ErrorCode, safe client message)
