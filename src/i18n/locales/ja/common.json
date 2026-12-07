@@ -1797,6 +1797,7 @@
     "projections": {
       "equalEarth": "イコールアース",
       "naturalEarth": "ナチュラルアース",
+      "eckert4": "Eckert IV",
       "mercator": "メルカトル",
       "equirectangular": "正距円筒",
       "orthographic": "地球儀",

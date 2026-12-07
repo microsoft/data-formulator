@@ -2,14 +2,15 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import * as d3 from 'd3';
-import { beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import '../../../../src/i18n';
-import { loadGeoSet, type GeoSet } from '../../../../src/maps/geography';
-import { cullShape, MapRenderer, textWidth, type Scene } from '../../../../src/maps/MapRenderer';
+import { boundarySet, loadGeoSet, type GeoSet } from '../../../../src/maps/geography';
+import { cullShape, MapRenderer, textWidth, viewProjection, type Scene } from '../../../../src/maps/MapRenderer';
 import { MapView } from '../../../../src/maps/MapView';
 import { buildLayer } from '../../../../src/maps/model';
 import { parseMapSpec } from '../../../../src/maps/spec';
+import { setWorldBoundaries, type WorldBoundaries } from '../../../../src/maps/worldBoundaries';
 
 let countries: GeoSet;
 let panelSize = { width: 900, height: 600 };
@@ -987,6 +988,74 @@ it('uses World Bank boundaries: areas of non-determined status apart from countr
     expect(credit.textContent).toBe('Map based on World Bank Official Boundaries (CC BY 4.0)');
     expect(credit.querySelector('a')?.getAttribute('href')).toContain('datacatalog.worldbank.org');
     expect(container.querySelector('[data-map-legends] [data-map-boundaries]')).toBeNull();
+});
+
+describe('a space\'s own world boundaries (the UN\'s)', () => {
+    const square = (x0: number, y0: number, x1: number, y1: number) => ({ type: 'Polygon', coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]] });
+    const area = (id: string, status: string, geometry: object) => ({ type: 'Feature', id, properties: { name: id, status }, geometry });
+    const document = {
+        areas: { type: 'FeatureCollection', features: [
+            area('SDN', 'state', square(20, 10, 30, 20)), area('SSD', 'state', square(20, 0, 30, 10)),
+            area('FRA', 'state', square(0, 44, 6, 50)), area('FLK', 'nsgt', square(-61, -52, -58, -51)),
+            area('NDLSA-Jammu-and-Kashmir', 'undetermined', square(74, 32, 78, 36)),
+        ] },
+        lines: {
+            coast: { type: 'MultiLineString', coordinates: [[[0, 44], [6, 44], [6, 50]]] },
+            border: { type: 'MultiLineString', coordinates: [[[20, 20], [30, 20]]] },
+            undetermined: { type: 'MultiLineString', coordinates: [[[20, 10], [30, 10]]] },
+            control: { type: 'MultiLineString', coordinates: [[[75, 33], [77, 35]]] },
+        },
+    };
+    const source: WorldBoundaries = {
+        data: '/api/spaces/unesco/boundaries', projection: 'eckert4', central_meridian: 11, credit: 'Boundaries: United Nations',
+        statement: 'The boundaries shown do not imply endorsement.',
+        notes: [
+            { text: 'Sudan note.', regions: ['SDN', 'SSD'] }, { text: 'Kashmir note.', regions: ['NDLSA-Jammu-and-Kashmir'] },
+            { text: 'Falklands note.', regions: ['FLK'] }, { text: '* Non-Self-Governing Territory', regions: [], status: 'nsgt' },
+        ],
+    };
+    const un = boundarySet(document as never, 'countries', source);
+    beforeAll(() => setWorldBoundaries(source));
+    afterAll(() => setWorldBoundaries(null));
+    const view = (extra: object = {}) => parseMapSpec(JSON.stringify({ view: { basemap: 'world', style: 'light', ...extra }, data: {}, layers: [] })).spec!;
+
+    it('draws in its projection, with its undetermined boundaries dashed and the Line of Control dotted', async () => {
+        expect(viewProjection({ basemap: 'world' })).toBe('eckert4');
+        expect(un.byId.get('FLK')?.properties.name).toMatch(/ \*$/);
+        expect(un.byId.get('NDLSA-Jammu-and-Kashmir')?.properties.ndlsa).toBe(true);
+        const { container } = render(<MapView spec={view()} data={{}} geoSets={{ countries: un }} />);
+        await flush();
+        const dashes = Array.from(container.querySelectorAll('.df-map-borders path')).map(path => path.getAttribute('stroke-dasharray')).filter(Boolean);
+        expect(dashes.sort()).toEqual(['0.5,3', '3,2']);
+    });
+
+    it('always shows its statement, and opens the notes about the regions on the map with the source', async () => {
+        const spec = { ...view(), source: 'UIS, November 2026 release' };
+        const { container } = render(<MapView spec={spec} data={{}} geoSets={{ countries: un }} />);
+        await flush();
+        expect(container.querySelector('[data-map-boundaries-credit]')).toHaveTextContent('Boundaries: United Nations');
+        expect(container.querySelector('[data-map-footer] [data-map-boundaries]')).toHaveTextContent('The boundaries shown do not imply endorsement.');
+        expect(screen.getAllByRole('button', { name: /Source \/ notes/ })).toHaveLength(1);
+        fireEvent.click(screen.getByRole('button', { name: /Source \/ notes/ }));
+        const notes = await screen.findByRole('dialog');
+        for (const text of ['UIS, November 2026 release', 'Sudan note.', 'Kashmir note.', 'Falklands note.', '* Non-Self-Governing Territory']) expect(notes).toHaveTextContent(text);
+    });
+
+    it('lists only the notes about regions in view', async () => {
+        render(<MapView spec={view({ center: [25, 12], zoom: 12 })} data={{}} geoSets={{ countries: un }} />);
+        await flush();
+        fireEvent.click(screen.getByRole('button', { name: /Source \/ notes/ }));
+        const notes = await screen.findByRole('dialog');
+        expect(notes).toHaveTextContent('Sudan note.');
+        expect(notes).not.toHaveTextContent('Kashmir note.');
+    });
+
+    it('keeps the statement and every note in view whole under a still picture', async () => {
+        const { container } = render(<MapView spec={view()} data={{}} geoSets={{ countries: un }} still legendBelow />);
+        await flush();
+        const strip = container.querySelector('[data-map-strip] [data-map-boundaries]')!;
+        for (const text of ['Boundaries: United Nations', 'do not imply endorsement', 'Sudan note.', '* Non-Self-Governing Territory']) expect(strip).toHaveTextContent(text);
+    });
 });
 
 it('colours hexagon counts piled into a few cells by their logarithm, so the rest are not all the palest', async () => {

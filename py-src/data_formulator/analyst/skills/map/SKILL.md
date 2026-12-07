@@ -227,7 +227,7 @@ table) or linked layers.
 {
   "subtitle": "GDP per capita, 1960–2020",
   "source": "World Bank",
-  "view": {"basemap": "world", "projection": "equalEarth"},
+  "view": {"basemap": "world"},
   "data": {"gdp": {"table": "gdp_per_capita"}},
   "fields": {"gdp_pc": {"semanticType": "Price", "unit": "USD", "displayName": "GDP per capita"}},
   "layers": [
@@ -249,7 +249,9 @@ table) or linked layers.
 
 - `basemap`: `world` (default), `world-detailed`, `us-states`, `us-counties`,
   `none`. Basemaps are offline.
-- `projection`: `equalEarth` (world default), `naturalEarth`, `mercator`,
+- `projection`: `equalEarth` (world default; a site with its own world
+  boundaries sets its own), `naturalEarth`, `eckert4` (the
+  UN's world maps), `mercator`,
   `equirectangular`, `orthographic` (a globe: drag to rotate; `spin: true`
   rotates it until touched), `albersUsa` (US default; insets Alaska and
   Hawaii), `albers`, `conicEqualArea`, `azimuthalEqualArea`, `stereographic`,

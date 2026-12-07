@@ -89,6 +89,19 @@ def logo_image(space: str):
     return response
 
 
+@space_bp.route("/<space>/boundaries", methods=["GET"])
+def boundaries(space: str):
+    """The world boundaries the space's maps draw (profile ``boundaries``), stored gzipped and sent as such."""
+    space = _site(space)
+    entry = (space_profile(space) or {}).get("boundaries") if space else None
+    path = _content_file(space, str((entry or {}).get("file") or "") if isinstance(entry, dict) else "",
+                         "Boundaries not found.")
+    response = send_file(path, mimetype="application/json", max_age=86400)
+    if path.suffix == ".gz":
+        response.headers["Content-Encoding"] = "gzip"
+    return response
+
+
 @space_bp.route("/<space>/install", methods=["POST"])
 def start_install(space: str):
     """Start building and installing the space's content (local installs only)."""

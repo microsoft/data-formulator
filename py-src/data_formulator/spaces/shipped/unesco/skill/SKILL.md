@@ -44,7 +44,9 @@ Each dataset's data guide has the details; in short:
 - Use the `*_regional` tables for regional and world figures: they are the official UIS aggregates.
 - For a world map, use the map skill (`write_map`) with a choropleth keyed by `country_id`
   (ISO 3166-1 alpha-3, `keyType: iso3`), or bubbles for numbers of people; the `*_national` tables
-  already carry it. A report embeds it with `![caption](map://files/<name>.map.json)`.
+  already carry it. A report embeds it with `![caption](map://files/<name>.map.json)`. Leave the
+  map's `projection` unset: maps here draw the United Nations' boundaries in the UN's projection, with
+  its notes under the map.
 - A question with a few parts that belong together (a total, its trend and where it is largest) or
   a comparison of two countries reads best as one small dashboard (`write_app`), as the example
   sessions do.

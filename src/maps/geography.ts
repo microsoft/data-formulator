@@ -22,6 +22,7 @@ import type { GeometryCollection, Topology } from 'topojson-specification';
 import antarcticaShape from './data/antarctica.json';
 import countryTable from './data/countries.json';
 import type { BasemapName, GeoSetName, KeyType } from './spec';
+import { currentWorldBoundaries, type BoundaryNote, type WorldBoundaries } from './worldBoundaries';
 
 export type RegionFeature = Feature<Geometry, { name: string; id: string; [key: string]: unknown }>;
 
@@ -35,11 +36,19 @@ export interface GeoSet {
     outline: Feature | FeatureCollection | null;
     /** World sets: borders of areas whose legal status is not determined, drawn dotted (and left out of `borders`). */
     disputedBorders?: MultiLineString;
+    /** A space's world boundaries: undetermined boundaries, drawn dashed (`disputedBorders` is then the Line of Control). */
+    undeterminedBorders?: MultiLineString;
+    /** A space's world boundaries: the coastline as lines (`outline` is then the land's areas, for the shore). */
+    coastline?: MultiLineString;
     /** World sets: the coastline without Antarctica, drawn while Antarctica is left off the map. */
     outlineWithoutAntarctica?: Feature;
     /** World sets: Antarctica (Natural Earth 1:110m), which the World Bank boundaries leave out; drawn when data lies there. */
     antarctica?: Feature;
+    /** A space's world boundaries: their source, statement and notes, shown under the map instead of the World Bank's. */
+    boundaries?: WorldBoundaries;
 }
+
+export type { BoundaryNote, WorldBoundaries };
 
 interface CountryRow { n: string | null; a2: string; a3: string; name: string; aliases: string[] }
 const COUNTRIES = countryTable as CountryRow[];
@@ -180,23 +189,82 @@ function usSet(topology: Atlas, object: 'states' | 'counties', name: string): Ge
     };
 }
 
+interface BoundaryDocument {
+    areas: FeatureCollection;
+    lines: Partial<Record<'coast' | 'border' | 'undetermined' | 'control', MultiLineString>>;
+}
+
+const builtBoundaries = new WeakMap<BoundaryDocument, Omit<GeoSet, 'name'>>();
+
+/**
+ * A space's world boundaries (see WorldBoundaries): countries keyed by ISO alpha-3 and areas of undetermined status
+ * as their own features (ids "NDLSA-…", which no country's data colours), with the source's own lines: borders,
+ * undetermined boundaries (dashed), the Line of Control (dotted) and the coastline. Antarctica is one of the areas.
+ */
+export function boundarySet(document: BoundaryDocument, name: string, source: WorldBoundaries): GeoSet {
+    let base = builtBoundaries.get(document);
+    if (!base) {
+        const features = document.areas.features.filter(item => item?.geometry && item.id !== undefined).map(item => {
+            const id = String(item.id);
+            const properties = (item.properties ?? {}) as { name?: string; status?: string };
+            const ndlsa = properties.status === 'undetermined';
+            const label = (ndlsa ? undefined : countryName(id)) ?? properties.name ?? id;
+            // Non-Self-Governing Territories carry an asterisk, explained in a note under the map, as on UN maps.
+            return { ...item, id, geometry: rewindGeometry(item.geometry),
+                properties: { ...properties, id, ndlsa, name: properties.status === 'nsgt' ? `${label} *` : label } } as RegionFeature;
+        });
+        const lines = document.lines ?? {};
+        base = {
+            features, byId: new Map(features.map(item => [item.properties.id, item])),
+            borders: lines.border ?? null, disputedBorders: lines.control, undeterminedBorders: lines.undetermined, coastline: lines.coast,
+            outline: { type: 'FeatureCollection', features: features.filter(item => item.properties.id !== 'ATA') },
+        };
+        builtBoundaries.set(document, base);
+    }
+    return { ...base, name, boundaries: source };
+}
+
+let boundaryDocument: { data: string; document: Promise<BoundaryDocument> } | null = null;
+
+/** World boundaries at a level of detail: a space's own (one level for every zoom), else the World Bank's. */
+async function worldSet(name: string, worldBank: () => Promise<{ default: unknown }>): Promise<GeoSet> {
+    const source = currentWorldBoundaries();
+    if (source) {
+        if (boundaryDocument?.data !== source.data) {
+            boundaryDocument = { data: source.data, document: fetch(source.data).then(response => {
+                if (!response.ok) throw new Error(`World boundaries: HTTP ${response.status}`);
+                return response.json() as Promise<BoundaryDocument>;
+            }) };
+        }
+        try {
+            return boundarySet(await boundaryDocument.document, name, source);
+        } catch (error) {
+            // The map still draws, on the World Bank's boundaries, crediting them.
+            console.warn('Could not load the space\'s world boundaries; drawing the World Bank\'s.', error);
+            boundaryDocument = null;
+        }
+    }
+    return countrySet((await worldBank()).default as unknown as Atlas, name);
+}
+
 const loaders: Record<string, () => Promise<GeoSet>> = {
-    countries: async () => countrySet((await import('./data/world-bank/coarse.json')).default as unknown as Atlas, 'countries'),
-    'countries-detailed': async () => countrySet((await import('./data/world-bank/medium.json')).default as unknown as Atlas, 'countries-detailed'),
-    'countries-fine': async () => countrySet((await import('./data/world-bank/fine.json')).default as unknown as Atlas, 'countries-fine'),
+    countries: () => worldSet('countries', () => import('./data/world-bank/coarse.json')),
+    'countries-detailed': () => worldSet('countries-detailed', () => import('./data/world-bank/medium.json')),
+    'countries-fine': () => worldSet('countries-fine', () => import('./data/world-bank/fine.json')),
     'us-states': async () => usSet((await import('us-atlas/states-10m.json')).default as unknown as Atlas, 'states', 'us-states'),
     'us-counties': async () => usSet((await import('us-atlas/counties-10m.json')).default as unknown as Atlas, 'counties', 'us-counties'),
 };
 const cache = new Map<string, Promise<GeoSet>>();
 
-/** A built-in boundary set, loaded once. */
+/** A built-in boundary set, loaded once (world sets once per world boundaries: a space may draw its own). */
 export function loadGeoSet(name: GeoSetName | 'countries-detailed' | 'countries-fine'): Promise<GeoSet> {
-    let set = cache.get(name);
+    const key = (COUNTRY_DETAIL_SETS as readonly string[]).includes(name) ? `${name} ${currentWorldBoundaries()?.data ?? ''}` : name;
+    let set = cache.get(key);
     if (!set) {
         if (!Object.hasOwn(loaders, name)) return Promise.reject(new Error(`Unknown boundary set: ${name}`));
         set = loaders[name]();
-        cache.set(name, set);
-        set.catch(() => cache.delete(name));
+        cache.set(key, set);
+        set.catch(() => cache.delete(key));
     }
     return set;
 }

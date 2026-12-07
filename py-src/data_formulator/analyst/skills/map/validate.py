@@ -22,7 +22,7 @@ from data_formulator.analyst.skills.map.templates import colors_ok, compile_temp
 
 logger = logging.getLogger(__name__)
 
-PROJECTIONS = ("equalEarth", "naturalEarth", "mercator", "equirectangular", "orthographic", "albersUsa",
+PROJECTIONS = ("equalEarth", "naturalEarth", "eckert4", "mercator", "equirectangular", "orthographic", "albersUsa",
                "albers", "conicEqualArea", "azimuthalEqualArea", "stereographic", "transverseMercator")
 BASEMAPS = ("world", "world-detailed", "us-states", "us-counties", "none")
 TILES = ("none", "light", "dark", "streets")

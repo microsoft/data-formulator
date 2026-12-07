@@ -11,6 +11,7 @@ import * as d3 from 'd3';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
 import { stateAbbr, type GeoSet } from './geography';
+import { currentWorldBoundaries } from './worldBoundaries';
 import { featureAnchor } from './model';
 import { frameBackground, viewStyle, type MapStyle } from './styles';
 import type { LayerModel, LonLat, Mark } from './model';
@@ -53,6 +54,8 @@ export interface RendererCallbacks {
     onInteract?: () => void;
     /** After a full draw: the projected width of 360° in pixels (picks the boundary detail). */
     onScale?: (worldWidth: number) => void;
+    /** After a full draw: whether a region shows in the frame (for notes about the regions on the map). */
+    onFrame?: (inView: (feature: Feature) => boolean) => void;
     /** A lasso (shift-drag, or drag in lasso mode) selected these marks; null when it caught none. */
     onLasso?: (selection: { layerId: string; keys: Set<string> } | null) => void;
 }
@@ -234,6 +237,20 @@ const labelAnchors = new WeakMap<Feature, LonLat>();
  * the cosine of its latitude, so it is roughly equal-area), which stays on the land of curved or hollow shapes
  * (Italy, Croatia, Chile) where a centroid would fall off it. Falls back to the centroid anchor.
  */
+/** A region's largest polygon (its mainland), where its name goes: the whole region for one polygon. */
+const mainParts = new WeakMap<Feature, Feature>();
+function mainPart(feature: Feature): Feature {
+    const cached = mainParts.get(feature);
+    if (cached) return cached;
+    const geometry = feature.geometry;
+    const polygons = geometry?.type === 'MultiPolygon' ? geometry.coordinates : [];
+    const area = (rings: number[][][]) => d3.geoArea({ type: 'Polygon', coordinates: rings } as never);
+    const largest = polygons.length > 1 ? polygons.reduce((best, rings) => area(rings) > area(best) ? rings : best) : null;
+    const part = largest ? { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: largest } } as Feature : feature;
+    mainParts.set(feature, part);
+    return part;
+}
+
 function labelAnchor(feature: Feature): LonLat {
     const cached = labelAnchors.get(feature);
     if (cached) return cached;
@@ -289,6 +306,26 @@ const isDark = (color: string | undefined) => {
     return 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b < 120;
 };
 
+/**
+ * Eckert IV, an equal-area projection with rounded sides and a flat pole line: the projection of the UN's world maps
+ * (map No. 4651). As d3-geo-projection's geoEckert4, which the app does not bundle.
+ */
+function eckert4Raw(lambda: number, phi: number): [number, number] {
+    const k = (2 + Math.PI / 2) * Math.sin(phi);
+    let theta = phi / 2;
+    for (let i = 0, delta = Infinity; i < 10 && Math.abs(delta) > 1e-6; i++) {
+        const cos = Math.cos(theta);
+        theta -= delta = (theta + Math.sin(theta) * (cos + 2) - k) / (2 * cos * (1 + cos));
+    }
+    return [2 / Math.sqrt(Math.PI * (4 + Math.PI)) * lambda * (1 + Math.cos(theta)), 2 * Math.sqrt(Math.PI / (4 + Math.PI)) * Math.sin(theta)];
+}
+eckert4Raw.invert = (x: number, y: number): [number, number] => {
+    const a = Math.max(-1, Math.min(1, y * Math.sqrt((4 + Math.PI) / Math.PI) / 2));
+    const k = Math.asin(a);
+    const c = Math.cos(k);
+    return [x / (2 / Math.sqrt(Math.PI * (4 + Math.PI)) * (1 + c)), Math.asin(Math.max(-1, Math.min(1, (k + a * (c + 2)) / (2 + Math.PI / 2))))];
+};
+
 export function makeProjection(name: ProjectionName): d3.GeoProjection {
     switch (name) {
         case 'mercator': return d3.geoMercator();
@@ -301,17 +338,24 @@ export function makeProjection(name: ProjectionName): d3.GeoProjection {
         case 'stereographic': return d3.geoStereographic();
         case 'transverseMercator': return d3.geoTransverseMercator();
         case 'naturalEarth': return d3.geoNaturalEarth1();
+        case 'eckert4': return d3.geoProjection(eckert4Raw).scale(180.739);
         default: return d3.geoEqualEarth();
     }
 }
 
-/** The projection a view uses: explicit, else Albers USA for US basemaps and Mercator under tiles. */
+/**
+ * The projection a view uses: explicit, else Albers USA for US basemaps, Mercator under tiles, and for the world the
+ * projection of the space's own boundaries (the UN's Eckert IV) or Equal Earth.
+ */
 export function viewProjection(view: MapView): ProjectionName {
     if (view.tiles && view.tiles !== 'none') return 'mercator';
     if (view.projection) return view.projection;
     if (view.basemap === 'us-states' || view.basemap === 'us-counties') return 'albersUsa';
-    return 'equalEarth';
+    return defaultWorldProjection();
 }
+
+/** A flat world map's projection when its spec names none. */
+export const defaultWorldProjection = (): ProjectionName => currentWorldBoundaries()?.projection ?? 'equalEarth';
 
 const SPHERE = { type: 'Sphere' } as unknown as d3.GeoPermissibleObjects;
 /** The rotation of a Pacific-centred world map (Datawrapper's "World (Pacific)"): centred on 160°E, edge near 20°W. */
@@ -1175,9 +1219,11 @@ export class MapRenderer {
      * The rotation (degrees) for a flat world map. Like Datawrapper's world basemaps, the edge only ever runs
      * through open ocean from pole to pole, so no continent is split: the Pacific (0°, the familiar map) or
      * the Atlantic (−160°, Pacific-centred, edge near 20°W). The Pacific-centred map is used only when it cuts
-     * fewer flows and tracks along their shortest (great-circle) routes.
+     * fewer flows and tracks along their shortest (great-circle) routes. A space's own boundaries may centre the
+     * familiar map elsewhere (the UN's on 11°E).
      */
     private edgeRotation(): number {
+        const home = -(this.scene?.basemap?.boundaries?.central_meridian ?? 0);
         const routes: number[][] = [];
         for (const model of this.scene!.models) {
             if (model.layer.visible === false) continue;
@@ -1188,12 +1234,12 @@ export class MapRenderer {
                 } else if (mark.line && mark.line.length > 1) routes.push(mark.line.map(point => point[0]));
             }
         }
-        if (!routes.length) return 0;
+        if (!routes.length) return home;
         const wrap = (lon: number) => ((lon + 540) % 360) - 180;
         const cuts = (rotation: number) => routes.filter(route => route.some((lon, index) =>
             // A step that jumps more than half the world crosses the edge.
             index > 0 && Math.abs(wrap(lon + rotation) - wrap(route[index - 1] + rotation)) > 180)).length;
-        return cuts(PACIFIC_CENTRED) < cuts(0) ? PACIFIC_CENTRED : 0;
+        return cuts(PACIFIC_CENTRED) < cuts(home) ? PACIFIC_CENTRED : home;
     }
 
     /** The middle of the data's places: flows count both ends, so routes face the viewer whole. */
@@ -1417,6 +1463,14 @@ export class MapRenderer {
         this.heavy = (scene.basemap?.features.length ?? 0) + scene.models.reduce((count, model) => count + model.marks.length, 0) > 1500
             || !!scene.basemap?.name.startsWith('countries') && this.zoomedIn(projection);
         this.callbacks.onScale?.(worldWidth);
+        if (this.callbacks.onFrame) {
+            const [width, height] = [this.width, this.height];
+            this.callbacks.onFrame(feature => {
+                // Bounds of what is drawn: empty for a region on a globe's far side.
+                const [[x0, y0], [x1, y1]] = path.bounds(feature);
+                return x1 >= x0 && x1 >= 0 && y1 >= 0 && x0 <= width && y0 <= height;
+            });
+        }
         const name = viewProjection(scene.view);
         const tiles = scene.view.tiles && scene.view.tiles !== 'none' ? scene.view.tiles : null;
         // Transitions only on small maps; thousands of animated paths stutter.
@@ -1454,29 +1508,39 @@ export class MapRenderer {
             .attr('stroke', 'none');
         this.setPath(landPaths, item => item, path);
         const borders = this.root.select<SVGGElement>('.df-map-borders');
-        // Interior borders, then the coastline (the land's outline) a shade darker.
+        // Interior borders, then the coastline (the land's outline) a shade darker. A space's own boundaries bring
+        // their coastline as lines, and Antarctica as one of their areas.
+        const antarcticaArea = showsAntarctica && drawnBasemap?.coastline ? drawnBasemap.byId.get('ATA') : undefined;
+        const coastLines = drawnBasemap?.coastline
+            ? (antarcticaArea ? { type: 'GeometryCollection', geometries: [drawnBasemap.coastline, antarcticaArea.geometry] } : drawnBasemap.coastline)
+            : null;
         const outlines = [
             ...(drawnBasemap?.borders ? [{ kind: 'border', shape: drawnBasemap.borders as unknown }] : []),
+            ...(drawnBasemap?.undeterminedBorders ? [{ kind: 'undetermined', shape: drawnBasemap.undeterminedBorders as unknown }] : []),
             ...(drawnBasemap?.disputedBorders ? [{ kind: 'disputed', shape: drawnBasemap.disputedBorders as unknown }] : []),
-            ...(drawnBasemap?.outline && !tiles ? [{ kind: 'coast', shape: (showsAntarctica
+            ...(coastLines && !tiles ? [{ kind: 'coast', shape: coastLines as unknown }] : []),
+            ...(!coastLines && drawnBasemap?.outline && !tiles ? [{ kind: 'coast', shape: (showsAntarctica
                 ? { type: 'FeatureCollection', features: [...(drawnBasemap.outline.type === 'FeatureCollection' ? drawnBasemap.outline.features : [drawnBasemap.outline]), ...this.antarctica()] }
                 : drawnBasemap.outlineWithoutAntarctica ?? drawnBasemap.outline) as unknown }] : []),
         ];
+        // Disputed borders are dotted and undetermined ones dashed, grey as on Datawrapper's world maps: visible on any fill.
+        const marked = (kind: string) => kind === 'disputed' || kind === 'undetermined';
         const borderPaths = borders.selectAll<SVGPathElement, { kind: string; shape: unknown }>('path').data(outlines, item => item.kind)
             .join('path').attr('fill', 'none').attr('vector-effect', 'non-scaling-stroke')
-            // Disputed borders are dotted grey, as on Datawrapper's world maps: visible on any fill.
-            .attr('stroke', item => item.kind === 'disputed' ? (style.mode === 'dark' ? '#8a939b' : '#888888')
+            .attr('stroke', item => marked(item.kind) ? (style.mode === 'dark' ? '#8a939b' : '#888888')
                 : tiles ? 'rgba(80,80,80,0.35)' : overField ? fieldLine(item.kind === 'coast' ? 0.55 : 0.25) : item.kind === 'coast' ? style.coast : style.border)
-            .attr('stroke-width', item => item.kind === 'disputed' ? 1.2 : item.kind === 'coast' ? 0.6 : tiles ? 0.6 : 0.7).attr('stroke-linejoin', 'round')
+            .attr('stroke-width', item => item.kind === 'disputed' ? 1.2 : item.kind === 'undetermined' ? 0.9 : item.kind === 'coast' ? 0.6 : tiles ? 0.6 : 0.7).attr('stroke-linejoin', 'round')
             .attr('stroke-linecap', item => item.kind === 'disputed' ? 'round' : null)
-            .attr('stroke-dasharray', item => item.kind === 'disputed' ? '0.5,3' : null)
+            .attr('stroke-dasharray', item => item.kind === 'disputed' ? '0.5,3' : item.kind === 'undetermined' ? '3,2' : null)
             .style('pointer-events', 'none');
         this.setPath(borderPaths, item => item.shape, path);
 
         // Shallow water: the coastline again under the land, in widening translucent rings, so the sea darkens
         // towards the shore. The land covers each ring's inner half. Islands too small on screen to carry the rings
         // are left out: round a speck of land they would read as a smudge on the water.
-        const coastShape = outlines.find(item => item.kind === 'coast')?.shape as Feature | FeatureCollection | undefined;
+        const coastShape = (coastLines && drawnBasemap?.outline
+            ? (antarcticaArea ? { type: 'FeatureCollection', features: [...(drawnBasemap.outline as FeatureCollection).features, antarcticaArea] } : drawnBasemap.outline)
+            : outlines.find(item => item.kind === 'coast')?.shape) as Feature | FeatureCollection | undefined;
         const shore = this.root.select<SVGGElement>('.df-map-shore');
         const shoreShape = style.shore && coastShape && !overField ? this.shoreShape(coastShape, SHORE_MIN_PX / projection.scale()) : null;
         const shorePaths = shore.selectAll<SVGPathElement, typeof SHORE_RINGS[number]>('path').data(shoreShape ? SHORE_RINGS : [])
@@ -2285,8 +2349,10 @@ export class MapRenderer {
             if (!(width > 18 && height > 10) || x1 < 0 || x0 > this.width || y1 < 0 || y0 > this.height) continue;
             // Atlas lettering: names in spaced capitals, in three sizes by how much room the place takes on screen.
             const tier = PLACE_TIERS.find(item => width * height >= item.area) ?? PLACE_TIERS[PLACE_TIERS.length - 1];
-            // A name needs comfortable room, so small countries stay unnamed until you zoom in.
-            const fits = (text: string) => labelWidth({ text, size: tier.size, tracking: tier.tracking } as Label) + 10 <= width * 0.6 && height >= 16;
+            // A name needs comfortable room on the land it sits on (the mainland, not the reach of far islands or
+            // Alaska), so small countries stay unnamed until you zoom in.
+            const [[mx0, my0], [mx1, my1]] = path.bounds(mainPart(feature) as never);
+            const fits = (text: string) => labelWidth({ text, size: tier.size, tracking: tier.tracking } as Label) + 10 <= (mx1 - mx0) * 0.6 && my1 - my0 >= 16;
             const name = properties.name.toLocaleUpperCase();
             const text = fits(name) ? name : basemap.name === 'us-states' ? stateAbbr(properties.id) : undefined;
             if (!text || !fits(text)) continue;

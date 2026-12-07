@@ -73,7 +73,7 @@ def test_blob_parquet_query_uses_native_duckdb_scan():
          patch.object(pa_dataset, "dataset", side_effect=AssertionError("Parquet must use native DuckDB")):
         connection = connect.return_value.__enter__.return_value
         expected = pa.table({"score": [9]})
-        connection.execute.return_value.fetch_arrow_table.return_value = expected
+        connection.sql.return_value.to_arrow_table.return_value = expected
         result = loader.fetch_data_as_arrow("az://fixture.blob.core.windows.net/data/reviews.parquet", {"size": 1})
         assert result is expected
         connection.read_parquet.assert_called_once_with(

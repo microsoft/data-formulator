@@ -134,6 +134,7 @@ and `intro` reads as the release's month and year (e.g. `2026-02` → February 2
 | `hero_image` | A picture in the release folder; installed, but no longer shown on the page |
 | `logo` | An image in the release folder (`.svg`, `.png`, `.jpg`, `.webp`), shown above the page title and beside the name in the app bar |
 | `chart_theme` | The space's chart theme, a Flint ThemeSpec (as saved by the theme skill: `id`, `label`, `extends`, `ink`, `type`, …): new charts and maps on the space use it unless the visitor picks another default, and it is listed with the chart themes |
+| `boundaries` | The world boundaries the space's maps draw instead of the World Bank's: `file` (in the release folder, built on install, e.g. by `spaces/un_boundaries.py` for the UN's; served at `/api/spaces/<id>/boundaries`), `projection` and `central_meridian` (world maps that name no projection use them), `credit` and `url` (the source's link under each map), `statement` (always shown under a map), and `notes`: a list of `{text, regions: [ids]}` or `{text, status}` (e.g. `nsgt`), each shown while its regions are on the map |
 | `attribution` | A line at the foot of the page, e.g. the data's source and license |
 | `links` | Links at the foot: a list of `{label, url}` |
 | `workspace_collapsed` | `true` to start sessions with the workspace folded into one card (its name and a few tables) |

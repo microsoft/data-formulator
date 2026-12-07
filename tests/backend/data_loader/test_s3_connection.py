@@ -58,7 +58,7 @@ def test_s3_native_scan_uses_temporary_parameterized_scoped_secret(loader, auth)
          patch.object(pa_dataset, "dataset", side_effect=AssertionError("No Arrow Parquet scan")):
         connection = connect.return_value.__enter__.return_value
         expected = pa.table({"value": [1]})
-        connection.execute.return_value.fetch_arrow_table.return_value = expected
+        connection.sql.return_value.to_arrow_table.return_value = expected
         assert loader.fetch_data_as_arrow("nested/reviews.parquet") is expected
         statement, values = connection.execute.call_args_list[0].args
         assert "CREATE SECRET" in statement and "PERSISTENT" not in statement

@@ -1797,6 +1797,7 @@
     "projections": {
       "equalEarth": "이퀄 어스",
       "naturalEarth": "내추럴 어스",
+      "eckert4": "Eckert IV",
       "mercator": "메르카토르",
       "equirectangular": "정거 원통",
       "orthographic": "지구본",

@@ -1833,6 +1833,7 @@
     "projections": {
       "equalEarth": "Equal Earth",
       "naturalEarth": "Natural Earth",
+      "eckert4": "Eckert IV",
       "mercator": "Меркатора",
       "equirectangular": "Равнопромежуточная",
       "orthographic": "Глобус",

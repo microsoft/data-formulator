@@ -1797,6 +1797,7 @@
     "projections": {
       "equalEarth": "इक्वल अर्थ",
       "naturalEarth": "नेचुरल अर्थ",
+      "eckert4": "Eckert IV",
       "mercator": "मर्केटर",
       "equirectangular": "समदूरस्थ बेलनाकार",
       "orthographic": "ग्लोब",

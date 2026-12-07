@@ -1797,6 +1797,7 @@
     "projections": {
       "equalEarth": "Equal Earth",
       "naturalEarth": "Natural Earth",
+      "eckert4": "Eckert IV",
       "mercator": "Mercator",
       "equirectangular": "Equirrectangular",
       "orthographic": "Globo",

@@ -1,5 +1,6 @@
 """The UIS demo shipped in data_formulator/spaces/shipped/unesco: its profile, images and build script."""
 
+import gzip
 import hashlib
 import importlib.util
 import io
@@ -12,7 +13,7 @@ import pytest
 import yaml
 
 from data_formulator import spaces
-from data_formulator.spaces import builder
+from data_formulator.spaces import builder, un_boundaries
 from data_formulator.session_format import SESSION_STATE_VERSION
 
 pytestmark = [pytest.mark.backend]
@@ -61,8 +62,9 @@ def test_install_copies_the_profile_and_images(tmp_path):
     content = site / profile["release"]
     assert (site / "profile.yaml").read_bytes() == build.PROFILE.read_bytes()
     assert (site / "skill" / "SKILL.md").read_bytes() == (DEMO / "skill" / "SKILL.md").read_bytes()
-    sessions = [name for name in spaces.referenced_files(profile) if name.endswith(".zip")]
-    assert builder.missing_files(profile, content) == sessions
+    # Missing until built: the sessions, and the UN boundaries the maps draw (downloaded on install).
+    built = [name for name in spaces.referenced_files(profile) if name.endswith((".zip", ".json.gz"))]
+    assert builder.missing_files(profile, content) == built
 
 
 def _fake_uis_download(raw: Path) -> None:
@@ -294,3 +296,54 @@ def test_install_builds_and_reports_what_is_still_missing(tmp_path):
 def test_install_rejects_unknown_datasets(tmp_path):
     with pytest.raises(build.InstallError, match="unknown datasets: nope"):
         build.install(tmp_path, tmp_path / "raw", only=["nope"], download_missing=False, log=lambda line: None)
+
+
+def test_un_boundaries_keep_the_uns_line_types_and_areas_of_undetermined_status():
+    def square(x0, y0, x1, y1):
+        return {"type": "Polygon", "coordinates": [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]]}
+    areas = {"features": [
+        {"properties": {"iso3cd": "PSE", "nam_en": "Gaza", "stscod": 2}, "geometry": square(34.2, 31.2, 34.6, 31.6)},
+        {"properties": {"iso3cd": "PSE", "nam_en": "West Bank", "stscod": 2}, "geometry": square(34.9, 31.3, 35.6, 32.5)},
+        {"properties": {"iso3cd": "xjk", "nam_en": "Jammu and Kashmir", "stscod": 99}, "geometry": square(72.5, 32.3, 79.4, 37.1)},
+        {"properties": {"iso3cd": "SDN", "nam_en": "", "stscod": 99}, "geometry": square(34.1, 22.0, 36.9, 23.1)},
+        {"properties": {"iso3cd": "FLK", "nam_en": "Falkland Islands (Malvinas)", "stscod": 3},
+         "geometry": square(-61.31234, -52.4, -57.7, -51.0)},
+    ]}
+    line = {"type": "LineString", "coordinates": [[0, 0], [1, 1]]}
+    lines = {"features": [{"properties": {"bdytyp": kind, "iso3cd": code}, "geometry": line}
+                          for kind, code in ((0, "FRA"), (0, "ATA"), (1, "FRA_ESP"), (3, "SDN_SSD"), (4, "IND_PAK"), (99, None))]}
+    document = un_boundaries.boundaries_document(areas, lines)
+    features = {item["id"]: item for item in document["areas"]["features"]}
+    # Parts sharing a code are one region; undetermined areas stand apart from the country that shares their code.
+    assert set(features) == {"PSE", "NDLSA-Jammu-and-Kashmir", "NDLSA-Halaib-Triangle", "FLK"}
+    assert len(features["PSE"]["geometry"]["coordinates"]) == 2 and features["PSE"]["properties"]["name"] == "PSE"
+    assert features["NDLSA-Halaib-Triangle"]["properties"]["status"] == "undetermined"
+    assert features["FLK"]["properties"]["status"] == "nsgt"
+    assert features["FLK"]["geometry"]["coordinates"][0][0][0] == [-61.312, -52.4]
+    # Coastline (Antarctica's drawn from its area), borders, undetermined (dashed) and Line of Control (dotted);
+    # the sheet's edges (99) are dropped.
+    assert {kind: len(value["coordinates"]) for kind, value in document["lines"].items()} == \
+        {"coast": 1, "border": 1, "undetermined": 1, "control": 1}
+
+
+def test_un_boundaries_are_served_gzipped_once_installed(tmp_path, monkeypatch):
+    monkeypatch.setenv("DF_SPACES_DIR", str(tmp_path))
+    profile = spaces.space_profile("unesco")
+    assert "boundaries" not in spaces.space_frontend_config("unesco")
+    assert profile["boundaries"]["file"] in spaces.referenced_files(profile)
+    target = spaces.space_content_dir("unesco") / profile["boundaries"]["file"]
+    target.parent.mkdir(parents=True)
+    target.write_bytes(gzip.compress(b'{"areas": {"features": []}, "lines": {}}'))
+
+    config = spaces.space_frontend_config("unesco")["boundaries"]
+    assert config["data"].startswith("/api/spaces/unesco/boundaries?v=")
+    assert config["projection"] == "eckert4" and config["central_meridian"] == 11 and "United Nations" in config["statement"]
+    assert {"status": "nsgt"}.items() <= config["notes"][-1].items()
+
+    from flask import Flask
+    from data_formulator.spaces.routes import space_bp
+    app = Flask(__name__)
+    app.register_blueprint(space_bp)
+    response = app.test_client().get("/api/spaces/unesco/boundaries")
+    assert response.status_code == 200 and response.headers["Content-Encoding"] == "gzip"
+    assert json.loads(gzip.decompress(response.data))["lines"] == {}

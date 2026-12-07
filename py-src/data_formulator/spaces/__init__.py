@@ -145,12 +145,46 @@ def _profile_problem(profile: Any) -> str | None:
             validate_theme(profile["chart_theme"], list(chart_catalog()["themes"]))
         except ValueError as exc:
             return f"'chart_theme': {exc}"
+    if (problem := _boundaries_problem(profile.get("boundaries"))):
+        return f"'boundaries': {problem}"
     return None
+
+
+def _boundaries_problem(boundaries: Any) -> str | None:
+    if boundaries is None:
+        return None
+    if not isinstance(boundaries, dict) or not isinstance(boundaries.get("file"), str) or not boundaries["file"].strip():
+        return "needs a 'file' (the boundaries file in the content folder)"
+    if not isinstance(boundaries.get("central_meridian", 0), (int, float)):
+        return "'central_meridian' is not a number"
+    notes = boundaries.get("notes") or []
+    if not isinstance(notes, list) or not all(isinstance(note, dict) and isinstance(note.get("text"), str)
+                                              and isinstance(note.get("regions", []), list) for note in notes):
+        return "'notes' is not a list of {text, regions or status}"
+    return None
+
+
+def _boundaries_config(space_id: str, profile: dict[str, Any], content: Path) -> dict[str, Any] | None:
+    """The space's world boundaries for its maps (profile ``boundaries``), once their file is installed."""
+    boundaries = profile.get("boundaries")
+    path = content / str(boundaries["file"]) if isinstance(boundaries, dict) else None
+    if not path or not path.is_file():
+        return None
+    return {
+        "data": f"/api/spaces/{space_id}/boundaries{_version(path)}",
+        **{key: boundaries[key] for key in ("projection", "central_meridian", "credit", "url", "statement")
+           if boundaries.get(key) not in (None, "")},
+        "notes": [{"text": str(note["text"]).strip(), "regions": [str(item) for item in note.get("regions") or []],
+                   **({"status": str(note["status"])} if note.get("status") else {})}
+                  for note in boundaries.get("notes") or []],
+    }
 
 
 def referenced_files(profile: dict[str, Any]) -> list[str]:
     """Every content file the profile names, relative to its release folder."""
     files = [profile.get("hero_image"), profile.get("logo")]
+    if isinstance(profile.get("boundaries"), dict):
+        files.append(profile["boundaries"].get("file"))
     for starter in profile.get("starters") or []:
         files.append(starter.get("file"))
         for story in starter.get("stories") or []:
@@ -416,6 +450,8 @@ def space_frontend_config(space_id: str) -> dict[str, Any]:
         "logo": space_logo_url(space_id),
         # The space's own chart theme (a Flint ThemeSpec): new charts and maps on the space use it.
         **({"chart_theme": profile["chart_theme"]} if isinstance(profile.get("chart_theme"), dict) else {}),
+        # The world boundaries its maps draw, when the space names its own (``boundaries``).
+        **({"boundaries": boundaries} if (boundaries := _boundaries_config(space_id, profile, content)) else {}),
         "attribution": profile.get("attribution", ""),
         "disclaimer": profile.get("disclaimer", ""),
         "install_note": profile.get("install_note", ""),

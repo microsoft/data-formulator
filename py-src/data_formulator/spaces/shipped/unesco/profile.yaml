@@ -34,8 +34,8 @@ sources:
     name: UIS datasets
 # Shown before the space is installed, beside the Install button (local installs).
 install_note: >-
-  Installing downloads about 100 MB of public data from the UNESCO Institute for Statistics and
-  builds the example sessions on this computer (about 250 MB).
+  Installing downloads about 100 MB of public data from the UNESCO Institute for Statistics and the
+  United Nations' world boundaries, and builds the example sessions on this computer (about 250 MB).
 # A screenshot of the app with an example session open, in the release's content folder.
 hero_image: hero.png
 # The UIS logotype in monochromatic blue (one of the two versions the brand guidelines allow), vector, from the UIS
@@ -104,6 +104,33 @@ analyst_rules: >-
 attribution: >-
   Data: UNESCO Institute for Statistics (UIS), Bulk Data Download Service: education, November
   2026 release; research and heritage spending, February 2026 release. Licensed under CC BY-SA 3.0 IGO.
+# World maps follow the UN's map of the world (Map No. 4651 Rev.4, issue #531), which cannot be used as a basemap
+# itself (a print PDF): they draw the UN boundaries it is made from (UN Geodata simplified, downloaded by build.py
+# under the UN's terms: credit the UN, no commercial use) in its projection, Eckert IV centred on 11°E, with its
+# lines (undetermined boundaries dashed, the Line of Control dotted) and its notes. The statement always shows
+# under a map; a note shows while its regions are on the map (`regions`: ids; `status`: the UN's, e.g. nsgt).
+boundaries:
+  file: boundaries/un-geodata.json.gz
+  projection: eckert4
+  central_meridian: 11
+  credit: "Boundaries: United Nations"
+  url: https://geoportal.un.org/arcgis/home/item.html?id=fa74ef8499094e41bf0d025006e37fc9
+  statement: >-
+    The boundaries and names shown and the designations used on this map do not imply official endorsement or
+    acceptance by the United Nations.
+  notes:
+    - text: Final boundary between the Republic of Sudan and the Republic of South Sudan has not yet been determined.
+      regions: [SDN, SSD]
+    - text: >-
+        Dotted line represents approximately the Line of Control in Jammu and Kashmir agreed upon by India and
+        Pakistan. The final status of Jammu and Kashmir has not yet been agreed upon by the parties.
+      regions: [NDLSA-Jammu-and-Kashmir]
+    - text: >-
+        A dispute exists between the Governments of Argentina and the United Kingdom of Great Britain and Northern
+        Ireland concerning sovereignty over the Falkland Islands (Malvinas).
+      regions: [FLK]
+    - text: "* Non-Self-Governing Territory"
+      status: nsgt
 # After "Powered by Data Formulator" at the foot of the page.
 disclaimer: >-
   The analyses are by an AI analyst working on UIS data; AI-generated analyses can be wrong, so check

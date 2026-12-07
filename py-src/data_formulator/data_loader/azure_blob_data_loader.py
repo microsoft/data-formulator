@@ -226,7 +226,7 @@ class AzureBlobDataLoader(ExternalDataLoader):
                                    if str(datatype) == "VARCHAR")
             sql = probe_utils.compile_probe_sql(query, limit, dialect=probe_utils.DUCKDB,
                                                 string_columns=string_columns)
-            return connection.execute(sql).fetch_arrow_table()
+            return connection.sql(sql).to_arrow_table()
 
     def preview_data(self, source_table: str, import_options: dict[str, Any] | None = None,
                      *, purpose: str = "ui") -> dict[str, Any]:

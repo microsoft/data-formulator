@@ -33,7 +33,8 @@ dependencies = [
     # MCP client for user-added MCP servers (local mode); also satisfies litellm's import.
     "mcp>=2.3,<3",
     "aiohttp>=3.14.4",
-    "duckdb",
+    # DuckDB 2.x: Arrow output comes from relations (con.sql(q).to_arrow_table()), not execute() results.
+    "duckdb>=2.0,<3",
     "numpy",
     "vl-convert-python",
     "beautifulsoup4",

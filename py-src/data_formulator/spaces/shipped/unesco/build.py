@@ -7,7 +7,8 @@ Downloads the UIS Bulk Data Download Service zips and background PDFs (each data
 latest release, see RELEASES), turns them into one Data Formulator session per dataset (starter)
 in profile.yaml, then one session per example analysis (story): its dataset plus the story's
 seed from stories/<id>/ (a question, its answer, tables, and map or app; see make_stories.py).
-It installs those sessions with profile.yaml and the front-page images (assets/) into
+It installs those sessions with profile.yaml, the front-page images (assets/) and the UN world boundaries its maps
+draw (profile ``boundaries``; ../../un_boundaries.py) into
 ``<spaces dir>/unesco/`` (default ``DF_SPACES_DIR``, ``~/.data_formulator/site-content``). No AI
 models are involved.
 
@@ -38,7 +39,7 @@ import pyarrow as pa
 import yaml
 
 from data_formulator.datalake.workspace_manager import WorkspaceManager
-from data_formulator.spaces import spaces_dir
+from data_formulator.spaces import spaces_dir, un_boundaries
 from data_formulator.spaces.builder import (InstallError, build_stories, dataset_state, finish, folder_source,
                                            save_session)
 
@@ -474,9 +475,27 @@ def install(root: Path | None = None, raw: Path | None = None, *, only: list[str
 
         with tempfile.TemporaryDirectory(prefix="uis-stories-") as tmp:
             build_stories(HERE, profile, starters, Path(tmp), content, log)
+        install_boundaries(profile, content, download=download_missing, refresh=rebuild)
         return finish(HERE, profile, space, log=log)
     finally:
         _log = print
+
+
+def install_boundaries(profile: dict, content: Path, *, download: bool = True, refresh: bool = False) -> None:
+    """The UN world boundaries the space's maps draw (profile ``boundaries``; see spaces/un_boundaries.py),
+    downloaded once; ``refresh`` downloads them again, keeping the installed copy if the UN cannot be reached."""
+    target = content / profile["boundaries"]["file"]
+    if (target.is_file() and not refresh) or not download:
+        return
+    _log(f"downloading the UN world boundaries ({un_boundaries.SERVICE})")
+    try:
+        un_boundaries.write(target)
+    except (OSError, ValueError) as exc:
+        if not target.is_file():
+            raise InstallError(f"could not download the UN world boundaries: {exc}") from exc
+        _log(f"  keeping the installed boundaries: {exc}")
+        return
+    _log(f"  -> {target.relative_to(content)} ({target.stat().st_size / 2**20:.1f} MB)")
 
 
 def main() -> None:
