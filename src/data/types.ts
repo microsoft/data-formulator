@@ -17,23 +17,36 @@ export const TypeList = [Type.Auto, Type.Number, Type.Date, Type.DateTime, Type.
 
 // ── Coerce helpers ──────────────────────────────────────────────────────
 
-/** A cell with no value: null/undefined, or a string that is empty or only whitespace. */
-export const isMissingValue = (v: any): boolean => v == null || (typeof v === 'string' && v.trim() === '');
+// ── Missing values ──────────────────────────────────────────────────────
 
-const coerceBoolean = (v: any): boolean | null => (isMissingValue(v) ? null : v === 'false' ? false : !!v);
-const coerceNumber = (v: any): number | null => (isMissingValue(v) ? null : +v);
+/** A cell with no value: null/undefined, or a string that is empty or only whitespace. Parsing reads it as null. */
+export const isBlank = (v: any): boolean => v == null || (typeof v === 'string' && v.trim() === '');
+
+/** Words that name missing data, compared trimmed and lower-cased. Parsing keeps them; charts and maps show them as gaps. */
+export const MISSING_LABELS = ['missing', 'unknown', 'no data', 'n/a', 'na', 'not available', 'not classified', 'unclassified',
+    'unspecified', 'not specified', 'not stated', 'not reported', 'null', 'nan', 'none'];
+const MISSING_LABEL_SET = new Set(MISSING_LABELS);
+
+/** Whether a value names missing data (No data, Unknown, N/A). */
+export const isMissingLabel = (v: unknown): boolean => !isBlank(v) && MISSING_LABEL_SET.has(String(v).trim().toLowerCase());
+
+/** Missing either way: a blank cell or a word that names missing data. */
+export const isMissingValue = (v: unknown): boolean => isBlank(v) || isMissingLabel(v);
+
+const coerceBoolean = (v: any): boolean | null => (isBlank(v) ? null : v === 'false' ? false : !!v);
+const coerceNumber = (v: any): number | null => (isBlank(v) ? null : +v);
 const coerceDate = (v: any) => {
-    if (isMissingValue(v)) return null;
+    if (isBlank(v)) return null;
     if (v instanceof Date) return v.toISOString().slice(0, 10);
     return v;
 };
 const coerceDateTime = (v: any) => {
-    if (isMissingValue(v)) return null;
+    if (isBlank(v)) return null;
     if (v instanceof Date) return v.toISOString();
     return v;
 };
-const coerceTime = (v: any) => (isMissingValue(v) ? null : v);
-const coerceDuration = (v: any) => (isMissingValue(v) ? null : v);
+const coerceTime = (v: any) => (isBlank(v) ? null : v);
+const coerceDuration = (v: any) => (isBlank(v) ? null : v);
 const coerceString = (v: any) => (v == null || v === '' ? null : v);
 
 export const CoerceType: Record<string, (v: any) => any> = {
@@ -119,7 +132,7 @@ export const getDType = (type: Type | undefined, domain: any[]): string => {
 /** Infer the most specific type that all non-null values satisfy. */
 export const testType = (values: any[]): string => {
     if (values.length === 0) return 'string';
-    const nonNull = values.filter(v => !isMissingValue(v));
+    const nonNull = values.filter(v => !isBlank(v));
     if (nonNull.length === 0) return 'string';
     if (nonNull.every(testBoolean)) return 'boolean';
     if (nonNull.every(testInteger)) return 'integer';

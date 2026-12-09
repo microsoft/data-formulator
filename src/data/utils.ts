@@ -6,7 +6,7 @@ import Column from './column';
 import * as ExcelJS from 'exceljs';
 
 import { DictTable } from '../components/ComponentType';
-import { CoerceType, TestType, Type, isMissingValue } from './types';
+import { CoerceType, TestType, Type, isBlank } from './types';
 import { ColumnTable } from './table';
 
 /**
@@ -167,7 +167,7 @@ export const inferTypeFromValueArray = (values: any[]): Type => {
 
     for (let i = 0; i < values.length; i++) {
         const v = values[i];
-        if (isMissingValue(v)) continue;
+        if (isBlank(v)) continue;
 
         for (let t = 0; t < types.length; t++) {
             if (!TestType[types[t]](v)) {
@@ -186,7 +186,7 @@ export const inferTypeFromValueArray = (values: any[]): Type => {
  */
 export const refineTemporalType = (values: any[], inferredType: Type): Type => {
     if (inferredType !== Type.DateTime) return inferredType;
-    const nonNull = values.filter(v => !isMissingValue(v));
+    const nonNull = values.filter(v => !isBlank(v));
     if (nonNull.length === 0) return inferredType;
     const allMidnight = nonNull.every(v => {
         if (typeof v !== 'string') return false;

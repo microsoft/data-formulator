@@ -10,6 +10,7 @@
 import * as d3 from 'd3';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
+import { isBlank } from '../data/types';
 import { stateAbbr, type GeoSet } from './geography';
 import { currentWorldBoundaries } from './worldBoundaries';
 import { featureAnchor } from './model';
@@ -279,7 +280,7 @@ function labelAnchor(feature: Feature): LonLat {
  * what a reader looks for first, so they are named first. Non-numeric colours leave every mark at 0.
  */
 function colorExtremity(marks: readonly Mark[]): Map<string, number> {
-    const valued = marks.filter(mark => mark.colorValue !== null && mark.colorValue !== undefined && mark.colorValue !== '')
+    const valued = marks.filter(mark => !isBlank(mark.colorValue))
         .map(mark => ({ key: mark.key, value: Number(mark.colorValue) }))
         .filter(item => Number.isFinite(item.value))
         .sort((a, b) => a.value - b.value);

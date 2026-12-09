@@ -13,6 +13,7 @@
 import { getRecommendedColorScheme, getRegistryEntry, resolveColorSchemeHint, resolveFieldSemantics } from 'flint-chart';
 
 import { canonicalSemanticType } from '../app/fieldSemantics';
+import { isBlank } from '../data/types';
 import type { Aggregate, ColorEncoding, SizeEncoding } from './spec';
 import { schemeKind } from './scales';
 
@@ -58,7 +59,7 @@ const isNumber = (value: unknown) => typeof value === 'number' && Number.isFinit
 /** A field's annotation: declared, else guessed from its name and values. */
 export function annotateField(field: string, values: unknown[], declared?: FieldAnnotation): FieldAnnotation {
     if (declared?.semanticType) return withoutContradictedDomain(declared, values);
-    const numeric = values.length > 0 && values.filter(value => value !== null && value !== undefined && value !== '').every(isNumber);
+    const numeric = values.length > 0 && values.filter(value => !isBlank(value)).every(isNumber);
     const guess = numeric ? NAME_HINTS.find(([pattern]) => pattern.test(field))?.[1] : undefined;
     const unit = declared?.unit ?? NAME_UNITS.find(([pattern]) => pattern.test(field))?.[1];
     const semanticType = guess?.semanticType ?? (numeric ? 'Number' : 'Category');

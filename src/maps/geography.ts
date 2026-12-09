@@ -19,6 +19,7 @@ import type { Feature, FeatureCollection, Geometry, MultiLineString, Position } 
 import { feature, mesh } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 
+import { isBlank } from '../data/types';
 import antarcticaShape from './data/antarctica.json';
 import countryTable from './data/countries.json';
 import type { BasemapName, GeoSetName, KeyType } from './spec';
@@ -107,7 +108,7 @@ const integerText = (value: unknown): string | null => {
 
 /** A country's ISO alpha-3 from a code or name of the given kind. */
 export function countryId(value: unknown, keyType: KeyType = 'auto'): string | null {
-    if (value === null || value === undefined || value === '') return null;
+    if (isBlank(value)) return null;
     const digits = integerText(value);
     if (keyType === 'iso-numeric' || (keyType === 'auto' && digits !== null)) {
         return digits === null ? null : countryByNumeric.get(pad(digits, 3))?.a3 ?? null;
@@ -127,7 +128,7 @@ export function countryId(value: unknown, keyType: KeyType = 'auto'): string | n
 
 /** A US state's two-digit FIPS from an abbreviation, name, or FIPS code. */
 export function stateId(value: unknown): string | null {
-    if (value === null || value === undefined || value === '') return null;
+    if (isBlank(value)) return null;
     const digits = integerText(value);
     if (digits !== null) return digits.length <= 2 ? pad(digits, 2) : null;
     const text = String(value).trim();
@@ -159,7 +160,7 @@ const toFeatures = (topology: Atlas, object: string, idOf: (geometry: { id?: str
  */
 function countrySet(topology: Atlas, name: string): GeoSet {
     const undetermined = (geometry: { properties?: unknown }) => !!(geometry.properties as { ndlsa?: boolean } | undefined)?.ndlsa;
-    const features = toFeatures(topology, 'countries', ({ id }) => id === undefined || id === null || id === '' ? null : String(id))
+    const features = toFeatures(topology, 'countries', ({ id }) => isBlank(id) ? null : String(id))
         .map(item => ({ ...item, properties: { ...item.properties, name: (item.properties.ndlsa ? undefined : countryName(item.properties.id)) ?? item.properties.name } }));
     const outline = feature(topology, topology.objects.land) as Feature | FeatureCollection;
     return {
@@ -352,7 +353,7 @@ export function layerGeoSet(geo: string | undefined, keyType: KeyType | undefine
 
 /** Resolve a row's key to a region id in `set`, or null when nothing matches. */
 export function regionId(value: unknown, set: GeoSet, keyType: KeyType = 'auto'): string | null {
-    if (value === null || value === undefined || value === '') return null;
+    if (isBlank(value)) return null;
     let id: string | null;
     if (set.name.startsWith('countries')) id = countryId(value, keyType);
     else if (set.name === 'us-states') id = stateId(value);
