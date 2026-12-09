@@ -163,6 +163,7 @@
       "databases": "数据库",
       "warehouses": "数据仓库",
       "semantic": "BI 与语义层",
+      "openData": "开放数据",
       "other": "其他"
     },
     "folderPathPlaceholder": "/你的数据文件夹路径",

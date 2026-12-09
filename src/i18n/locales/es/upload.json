@@ -163,6 +163,7 @@
       "databases": "Bases de datos",
       "warehouses": "Almacenes de datos",
       "semantic": "BI y semántica",
+      "openData": "Datos abiertos",
       "other": "Otros"
     },
     "folderPathPlaceholder": "/ruta/a/tu/carpeta/de/datos",

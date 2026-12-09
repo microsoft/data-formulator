@@ -163,6 +163,7 @@
       "databases": "Базы данных",
       "warehouses": "Хранилища данных",
       "semantic": "BI и семантика",
+      "openData": "Открытые данные",
       "other": "Другое"
     },
     "folderPathPlaceholder": "/путь//ваш/данные/папка",

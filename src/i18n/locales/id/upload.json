@@ -163,6 +163,7 @@
       "databases": "Basis data",
       "warehouses": "Gudang data",
       "semantic": "BI & semantik",
+      "openData": "Data terbuka",
       "other": "Lainnya"
     },
     "folderPathPlaceholder": "/path/ke/folder/data/anda",

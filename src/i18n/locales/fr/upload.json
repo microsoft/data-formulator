@@ -163,6 +163,7 @@
       "databases": "Bases de données",
       "warehouses": "Entrepôts",
       "semantic": "BI & sémantique",
+      "openData": "Données ouvertes",
       "other": "Autre"
     },
     "folderPathPlaceholder": "/chemin/vers/votre/dossier/de/données",

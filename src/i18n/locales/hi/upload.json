@@ -163,6 +163,7 @@
       "databases": "डेटाबेस",
       "warehouses": "डेटा वेयरहाउस",
       "semantic": "BI और सिमेंटिक",
+      "openData": "ओपन डेटा",
       "other": "अन्य"
     },
     "folderPathPlaceholder": "/path/to/your/data/folder",
