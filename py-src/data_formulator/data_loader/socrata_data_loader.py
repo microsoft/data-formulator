@@ -4,11 +4,10 @@
 """SocrataDataLoader — datasets on Socrata open-data portals, read through SODA 2.1.
 
 Each published dataset is one catalog leaf, addressed by its four-by-four id
-(``erm2-nwe9``). Column selection, filters, ordering and row limits are pushed to
-the portal as SoQL; grouping and aggregates of structured queries run locally in
-DuckDB over the filtered rows, so a result never depends on SoQL's aggregate
-semantics. Column names are the dataset's API field names, which is what SoQL
-accepts in ``$select``, ``$where`` and ``$order``.
+(``erm2-nwe9``). A structured query (columns, filters, grouping, aggregates,
+ordering, limit) compiles to one SoQL request, so the portal computes the
+result over the whole dataset. Column names are the dataset's API field names,
+which is what SoQL accepts in ``$select``, ``$where``, ``$group`` and ``$order``.
 """
 
 from __future__ import annotations
@@ -33,13 +32,11 @@ from data_formulator.security.sanitize import sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
-_DISCOVERY_API = "https://api.us.socrata.com/api/catalog/v1"
 _REQUEST_TIMEOUT_SECONDS = 120
 _PAGE_SIZE = 20_000          # SODA caps $limit at 50,000; 20k keeps one page cheap to parse
-_CATALOG_PAGE_SIZE = 100
-_CATALOG_MAX_DATASETS = 2_000
+_CATALOG_PAGE_SIZE = 500
+_CATALOG_MAX_DATASETS = 5_000
 _MAX_RETRIES = 3
-_AGGREGATE_SCAN_ROWS = 200_000
 _DATASET_ID_RE = re.compile(r"^[a-z0-9]{4}-[a-z0-9]{4}$")
 
 _NUMBER_TYPES = {"number", "money", "percent", "double", "integer"}
@@ -47,6 +44,7 @@ _DATE_TYPES = {"calendar_date", "date", "datetime", "timestamp"}
 _BOOL_TYPES = {"checkbox", "boolean"}
 _POINT_TYPES = {"point", "location", "polygon", "multipolygon", "line"}
 _COMPARISONS = {"EQ": "=", "NEQ": "!=", "GT": ">", "GTE": ">=", "LT": "<", "LTE": "<="}
+_AGGREGATES = {"count", "count_distinct", "sum", "avg", "min", "max"}
 
 
 def normalize_portal_domain(value: Any) -> str:
@@ -68,6 +66,13 @@ def normalize_portal_domain(value: Any) -> str:
             or "." not in host):
         raise ValueError("Enter a portal domain such as data.cityofnewyork.us, without a path or a port.")
     return host
+
+
+def _ident(name: str) -> str:
+    """Quote a field name for SoQL; backticks also allow ``:@computed_region_…`` columns."""
+    if "`" in name:
+        raise ValueError(f"Unsupported column name {name!r}.")
+    return f"`{name}`"
 
 
 def _kind(data_type: Any) -> str:
@@ -134,10 +139,11 @@ class SocrataDataLoader(ExternalDataLoader):
         return {
             **super().query_capabilities(),
             "guidance": (
-                "Socrata applies column selection, filters, ordering and row limits on the portal. Grouping and "
-                f"aggregates in structured queries run in the app over the filtered rows (at most "
-                f"{_AGGREGATE_SCAN_ROWS:,} rows), so filter first. Column names are the dataset's API field names; "
-                "their human labels appear in the column descriptions."
+                "Socrata runs column selection, filters, grouping, aggregates (count, count_distinct, sum, avg, "
+                "min, max), ordering and row limits on the portal as SoQL, so results cover the whole dataset. "
+                "Grouped queries over very large datasets can time out on the portal; filter first, for example "
+                "to a date range. Column names are the dataset's API field names; their human labels appear in "
+                "the column descriptions."
             ),
         }
 
@@ -158,7 +164,11 @@ class SocrataDataLoader(ExternalDataLoader):
         response = None
         for attempt in range(_MAX_RETRIES + 1):
             check_cancelled()
-            response = self._session.get(url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS)
+            try:
+                response = self._session.get(url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS)
+            except requests.Timeout as exc:
+                raise ValueError(f"Socrata did not answer within {_REQUEST_TIMEOUT_SECONDS} seconds on {self.domain}. "
+                                 "Add filters (for example a date range) or select fewer rows.") from exc
             if response.status_code in (429, 503) and attempt < _MAX_RETRIES:
                 try:
                     delay = float(response.headers.get("Retry-After") or 2 ** attempt)
@@ -187,9 +197,14 @@ class SocrataDataLoader(ExternalDataLoader):
         if status == 404:
             return (f"Socrata has no such dataset or endpoint on {self.domain} (404): {detail or 'not found'}. "
                     "Check the portal domain and the dataset id.").strip()
-        if status in (429, 503):
-            return (f"Socrata throttled the request ({status}) on {self.domain}: {detail or 'rate limit'}. "
+        if status == 429:
+            return (f"Socrata throttled the request (429) on {self.domain}: {detail or 'rate limit'}. "
                     "Wait a moment, narrow the query, or add an app token.").strip()
+        if status == 503:
+            # Socrata also answers 503 when a query times out or a function does not fit a column's type.
+            return (f"Socrata could not run the query (503) on {self.domain}: {detail or 'service unavailable'}. "
+                    "A large dataset may need filters (for example a date range), or an operation may not fit "
+                    "the column's type; without an app token this can also be throttling.").strip()
         if status == 400:
             return f"Socrata rejected the query (400): {detail or 'malformed SoQL'}".strip()
         return f"Socrata request failed ({status}) on {self.domain}: {detail or 'unknown error'}"
@@ -201,12 +216,15 @@ class SocrataDataLoader(ExternalDataLoader):
         return True
 
     def _catalog_page(self, offset: int, limit: int, query: str | None = None) -> dict[str, Any]:
-        params: dict[str, Any] = {"domains": self.domain, "limit": limit, "offset": offset, "only": "datasets"}
+        # The portal's own catalog: the US-wide one misses some portals (Seattle) and every EU one, and
+        # without domains/search_context a portal also lists datasets federated from other portals.
+        params: dict[str, Any] = {"domains": self.domain, "search_context": self.domain,
+                                  "limit": limit, "offset": offset, "only": "datasets"}
         if query:
             params["q"] = query
-        payload = self._request(_DISCOVERY_API, params)
+        payload = self._request(f"https://{self.domain}/api/catalog/v1", params)
         if not isinstance(payload, dict):
-            raise ValueError(f"The Socrata discovery API returned an unexpected response for {self.domain}.")
+            raise ValueError(f"{self.domain} did not return a Socrata catalog; check the portal domain.")
         return payload
 
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
@@ -329,11 +347,11 @@ class SocrataDataLoader(ExternalDataLoader):
         return rows[:limit]
 
     @staticmethod
-    def _value(row: dict[str, Any], column: _Column) -> Any:
-        raw = row.get(column.name)
+    def _value(row: dict[str, Any], key: str, kind: str) -> Any:
+        raw = row.get(key)
         if raw is None:
             return None
-        if column.kind == "point":
+        if kind == "point":
             if isinstance(raw, dict):
                 latitude, longitude = raw.get("latitude"), raw.get("longitude")
                 if latitude is not None and longitude is not None:
@@ -357,107 +375,42 @@ class SocrataDataLoader(ExternalDataLoader):
                     return value.strip().lower() in ("true", "1", "yes")
                 return bool(value)
             return pa.array([as_bool(value) for value in values], type=pa.bool_())
-        if kind == "number":
+        if kind in ("number", "integer", "float"):
             numbers = pd.to_numeric(pd.Series(values, dtype="object"), errors="coerce")
             present = numbers.dropna()
-            if len(present) and all(float(value).is_integer() for value in present):
+            if kind == "integer" or (kind == "number" and len(present)
+                                     and all(float(value).is_integer() for value in present)):
                 return pa.array(numbers.astype("Int64"), type=pa.int64(), from_pandas=True)
             return pa.array(numbers.astype("float64"), type=pa.float64(), from_pandas=True)
         return pa.array([None if value is None else str(value) for value in values], type=pa.string())
 
-    def _rows_to_arrow(self, rows: list[dict[str, Any]], columns: list[_Column]) -> pa.Table:
+    def _rows_to_arrow(self, rows: list[dict[str, Any]], outputs: list[tuple[str, str, str]]) -> pa.Table:
         return pa.table({
-            column.name: self._column_array([self._value(row, column) for row in rows], column.kind)
-            for column in columns
+            name: self._column_array([self._value(row, key, kind) for row in rows], kind)
+            for name, key, kind in outputs
         })
 
     def fetch_data_as_arrow(self, source_table: str, import_options: dict[str, Any] | None = None) -> pa.Table:
         options = import_options or {}
-        dataset_id = self._normalize_dataset_id(source_table)
-        columns, _ = self._dataset(dataset_id)
-        by_name = {column.name: column for column in columns}
         size = options.get("size")
         limit = min(size, MAX_IMPORT_ROWS) if isinstance(size, int) and size > 0 else MAX_IMPORT_ROWS
-        selected = [str(name) for name in options.get("columns") or []]
-        unknown = [name for name in selected if name not in by_name]
-        if unknown:
-            raise ValueError(f"Unknown column(s) {unknown} for dataset {dataset_id!r}.")
-        fields = [by_name[name] for name in dict.fromkeys(selected)] or columns
-        params: dict[str, Any] = {}
-        if selected:
-            params["$select"] = ",".join(field.name for field in fields)
-        where = self._compile_filters(by_name, [
-            {"column": item.get("column"), "op": item.get("operator") or item.get("op"), "value": item.get("value")}
-            for item in options.get("source_filters") or []
-        ])
-        if where:
-            params["$where"] = where
-        order = []
-        for name in options.get("sort_columns") or []:
-            if str(name) not in by_name:
-                raise ValueError(f"Unknown sort column {name!r} for dataset {dataset_id!r}.")
-            order.append(f"{name} {'DESC' if str(options.get('sort_order') or 'asc').lower() == 'desc' else 'ASC'}")
-        if order:
-            params["$order"] = ", ".join(order)
-        logger.info("Fetching Socrata dataset %s from %s (limit %d)", dataset_id, self.domain, limit)
-        rows = self._get_rows(dataset_id, params, limit)
-        return self._rows_to_arrow(rows, fields)
+        query = options.get("structured_query")
+        if query is None:
+            query = probe_utils.query_from_import_options(options)
+        return self.query_data_as_arrow(source_table, query, limit)
 
     # -- Structured queries ---------------------------------------------------
-
-    def _local_query(self, source_table: str, query: dict[str, Any], limit: int,
-                     scan_rows: int) -> tuple[pa.Table, bool]:
-        """Push filters to the portal, then project/group/aggregate the rows in DuckDB."""
-        import duckdb
-
-        dataset_id = self._normalize_dataset_id(source_table)
-        columns, _ = self._dataset(dataset_id)
-        known = {column.name for column in columns}
-        filters = query.get("filters") or []
-        grouped = bool(query.get("group_by") or query.get("aggregates"))
-        needed = [*(query.get("columns") or []), *(query.get("group_by") or []),
-                  *(agg.get("column") for agg in query.get("aggregates") or [] if isinstance(agg, dict)),
-                  *(item.get("column") for item in query.get("order_by") or [] if isinstance(item, dict))]
-        selected = [name for name in dict.fromkeys(needed) if name in known]
-        unknown = [name for name in (query.get("columns") or []) + (query.get("group_by") or []) if name not in known]
-        if unknown:
-            raise ValueError(f"Unknown columns {unknown} for dataset {dataset_id!r}.")
-        if not selected:
-            selected = [columns[0].name] if grouped else [column.name for column in columns]
-        options: dict[str, Any] = {
-            "columns": selected,
-            "source_filters": [{"column": item.get("column"), "operator": item.get("op") or item.get("operator"),
-                                "value": item.get("value")} for item in filters],
-        }
-        sortable = [item for item in query.get("order_by") or [] if isinstance(item, dict)]
-        pushable = (not grouped and len({str(item.get("dir", "asc")).lower() for item in sortable}) <= 1
-                    and all(item.get("column") in known for item in sortable))
-        if pushable:
-            options["size"] = limit
-            if sortable:
-                options["sort_columns"] = [item["column"] for item in sortable]
-                options["sort_order"] = str(sortable[0].get("dir", "asc")).lower()
-        else:
-            options["size"] = scan_rows + 1
-        arrow = self.fetch_data_as_arrow(dataset_id, options)
-        capped = not pushable and arrow.num_rows > scan_rows
-        if capped:
-            arrow = arrow.slice(0, scan_rows)
-        # The portal already applied the filters exactly; re-filtering locally would re-check labels.
-        local = {**query, "filters": []}
-        sql = probe_utils.compile_probe_sql(local, limit, relation="t", dialect=probe_utils.DUCKDB, strict=True)
-        with duckdb.connect(config=probe_utils.duckdb_query_config()) as connection:
-            connection.register("t", arrow)
-            return connection.execute(sql).fetch_arrow_table(), capped
 
     def query_data_as_arrow(self, source_table: str, query: dict[str, Any], limit: int) -> pa.Table:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
             raise ValueError("Structured query limit must be a positive integer.")
-        result, capped = self._local_query(source_table, query, limit, _AGGREGATE_SCAN_ROWS)
-        if capped:
-            raise ValueError(f"More than {_AGGREGATE_SCAN_ROWS:,} rows match; add filters or select fewer rows "
-                             "so the aggregate can be computed.")
-        return result
+        query = query or {}
+        if query.get("native") is not None:
+            self.check_native_query(query["native"])
+        dataset_id = self._normalize_dataset_id(source_table)
+        params, outputs = self._compile_query(dataset_id, query, limit)
+        logger.info("Querying Socrata dataset %s on %s (limit %d)", dataset_id, self.domain, limit)
+        return self._rows_to_arrow(self._get_rows(dataset_id, params, limit), outputs)
 
     def probe(self, path: list[str], query: dict[str, Any]) -> dict[str, Any]:
         if not path:
@@ -465,14 +418,87 @@ class SocrataDataLoader(ExternalDataLoader):
         query = query or {}
         out_limit = probe_utils.clamp_probe_limit(query.get("limit"))
         try:
-            table, capped = self._local_query(path[-1], query, out_limit, probe_utils.PROBE_SCAN_ROWS)
+            table = self.query_data_as_arrow(path[-1], query, out_limit)
         except (ValueError, requests.RequestException) as exc:
             return {"error": f"probe failed: {exc}"}
-        note = (f"computed over the first {probe_utils.PROBE_SCAN_ROWS:,} matching rows only (approximate)"
-                if capped else None)
-        return probe_utils.shape_probe_payload(table, out_limit, exact=not capped, extra_note=note)
+        return probe_utils.shape_probe_payload(table, out_limit, exact=True)
 
     # -- SoQL -----------------------------------------------------------------
+
+    def _compile_query(self, dataset_id: str, query: dict[str, Any],
+                       limit: int) -> tuple[dict[str, Any], list[tuple[str, str, str]]]:
+        """Compile a structured query to SoQL parameters and its (result name, row key, kind) outputs."""
+        columns, _ = self._dataset(dataset_id)
+        by_name = {column.name: column for column in columns}
+
+        def known(name: Any, role: str) -> _Column:
+            column = by_name.get(str(name or ""))
+            if column is None:
+                raise ValueError(f"Unknown {role} column {name!r} for dataset {dataset_id!r}; "
+                                 "use the dataset's field names.")
+            return column
+
+        selected = [known(name, "selected") for name in dict.fromkeys(query.get("columns") or [])]
+        group_by = [known(name, "group_by") for name in dict.fromkeys(query.get("group_by") or [])]
+        aggregates = query.get("aggregates") or []
+        params: dict[str, Any] = {}
+        if group_by or aggregates:
+            select = [_ident(column.name) for column in group_by]
+            outputs = [(column.name, column.name, column.kind) for column in group_by]
+            orderable = {column.name: _ident(column.name) for column in group_by}
+            for index, aggregate in enumerate(aggregates):
+                if not isinstance(aggregate, dict):
+                    raise ValueError("Each aggregate must be an object with op and column.")
+                op = str(aggregate.get("op") or "").strip().lower()
+                if op not in _AGGREGATES:
+                    raise ValueError(f"Unsupported aggregate {op!r}; use count, count_distinct, sum, avg, min or max.")
+                column = known(aggregate["column"], "aggregate") if aggregate.get("column") else None
+                if column is None and op != "count":
+                    raise ValueError(f"Aggregate {op} needs a column.")
+                if op in ("sum", "avg") and column.kind != "number":
+                    raise ValueError(f"{op} needs a number column; {column.name!r} is {column.source_type}.")
+                if column is None:
+                    expression = "count(*)"
+                elif op == "count_distinct":
+                    expression = f"count(distinct {_ident(column.name)})"
+                else:
+                    expression = f"{op}({_ident(column.name)})"
+                # SoQL aliases must be plain identifiers, so results are renamed after the request.
+                alias = f"agg_{index}"
+                select.append(f"{expression} AS {alias}")
+                name = str(aggregate.get("as") or (f"{op}_{column.name}" if column else op))
+                kind = "integer" if op in ("count", "count_distinct") else "float" if op == "avg" else column.kind
+                outputs.append((name, alias, kind))
+                orderable[name] = alias
+            params["$select"] = ", ".join(select)
+            if group_by:
+                params["$group"] = ", ".join(_ident(column.name) for column in group_by)
+            ties = [f"{_ident(column.name)} ASC" for column in group_by]
+        else:
+            if selected:
+                params["$select"] = ", ".join(_ident(column.name) for column in selected)
+            outputs = [(column.name, column.name, column.kind) for column in selected or columns]
+            orderable = {column.name: _ident(column.name) for column in columns}
+            ties = [":id ASC"]
+        names = [name for name, _, _ in outputs]
+        if len(set(names)) != len(names):
+            raise ValueError("Each result column needs its own name; set `as` on the aggregates.")
+        where = self._compile_filters(by_name, query.get("filters") or [])
+        if where:
+            params["$where"] = where
+        order = []
+        for item in query.get("order_by") or []:
+            name = str(item.get("column") or "") if isinstance(item, dict) else ""
+            if name not in orderable:
+                raise ValueError(f"Cannot order by {name or item!r}: use a "
+                                 f"{'grouped column or aggregate' if group_by or aggregates else 'dataset column'}.")
+            order.append(f"{orderable[name]} {'DESC' if str(item.get('dir') or 'asc').lower() == 'desc' else 'ASC'}")
+        if limit > _PAGE_SIZE:
+            # Paging with $offset needs a total order, or pages can skip or repeat rows.
+            order += [tie for tie in ties if tie.split(" ")[0] not in {entry.split(" ")[0] for entry in order}]
+        if order:
+            params["$order"] = ", ".join(order)
+        return params, outputs
 
     def _compile_filters(self, by_name: dict[str, _Column], items: list[dict[str, Any]]) -> str:
         clauses: list[str] = []
@@ -481,31 +507,37 @@ class SocrataDataLoader(ExternalDataLoader):
             column = by_name.get(name)
             if column is None:
                 raise ValueError(f"Unknown filter column {name!r}; use one of the dataset's field names.")
-            op = str(item.get("op") or "").strip().upper().replace(" ", "_")
+            field = _ident(name)
+            op = str(item.get("op") or item.get("operator") or "").strip().upper().replace(" ", "_")
             value = item.get("value")
             if op in {"IS_NULL", "ISNULL"}:
-                clauses.append(f"{name} IS NULL")
+                clauses.append(f"{field} IS NULL")
                 continue
             if op in {"IS_NOT_NULL", "ISNOTNULL"}:
-                clauses.append(f"{name} IS NOT NULL")
+                clauses.append(f"{field} IS NOT NULL")
                 continue
             if op in {"IN", "NOT_IN"}:
                 values = list(value) if isinstance(value, (list, tuple)) else [value]
                 if not values:
                     raise ValueError(f"Filter {name!r} with IN needs at least one value.")
                 literals = ", ".join(_soql_literal(entry, column) for entry in values)
-                clauses.append(f"{name} {'NOT IN' if op == 'NOT_IN' else 'IN'} ({literals})")
+                clauses.append(f"{field} {'NOT IN' if op == 'NOT_IN' else 'IN'} ({literals})")
                 continue
-            if op in {"LIKE", "ILIKE"}:
-                pattern = str(value or "")
-                if op == "ILIKE":
-                    # SoQL LIKE is case-sensitive, so lower both sides for ILIKE.
-                    clauses.append(f"lower({name}) LIKE {_soql_literal(pattern.lower(), column)}")
-                else:
-                    clauses.append(f"{name} LIKE {_soql_literal(pattern, column)}")
+            if op == "BETWEEN":
+                if not isinstance(value, (list, tuple)) or len(value) != 2:
+                    raise ValueError(f"Filter {name!r} with BETWEEN needs [low, high].")
+                clauses.append(f"{field} BETWEEN {_soql_literal(value[0], column)} "
+                               f"AND {_soql_literal(value[1], column)}")
+                continue
+            if op == "LIKE":
+                clauses.append(f"{field} LIKE {_soql_literal(str(value or ''), column)}")
+                continue
+            if op == "ILIKE":
+                # As in the shared SQL compiler, ILIKE means "contains, ignoring case"; SoQL LIKE is case-sensitive.
+                clauses.append(f"lower({field}) LIKE {_soql_literal('%' + str(value or '').lower() + '%', column)}")
                 continue
             if op not in _COMPARISONS:
                 raise ValueError(f"Unsupported filter operator {op!r} on {name!r}; "
-                                 "use EQ, NEQ, GT, GTE, LT, LTE, IN, NOT IN, LIKE or IS NULL.")
-            clauses.append(f"{name} {_COMPARISONS[op]} {_soql_literal(value, column)}")
+                                 "use EQ, NEQ, GT, GTE, LT, LTE, IN, NOT IN, BETWEEN, LIKE, ILIKE or IS NULL.")
+            clauses.append(f"{field} {_COMPARISONS[op]} {_soql_literal(value, column)}")
         return " AND ".join(clauses)

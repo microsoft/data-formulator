@@ -14,7 +14,7 @@ from data_formulator.data_loader.socrata_data_loader import SocrataDataLoader, n
 pytestmark = [pytest.mark.backend]
 
 _DOMAIN = "data.cityofnewyork.us"
-_DISCOVERY = "https://api.us.socrata.com/api/catalog/v1"
+_CATALOG = f"https://{_DOMAIN}/api/catalog/v1"
 _VIEW = f"https://{_DOMAIN}/api/views/erm2-nwe9.json"
 _ROWS = f"https://{_DOMAIN}/resource/erm2-nwe9.json"
 
@@ -51,7 +51,7 @@ def loader(monkeypatch):
 
     def get(url, params=None, timeout=None):
         instance.calls.append((url, params))
-        if url == _DISCOVERY:
+        if url == _CATALOG:
             payload = instance.catalog.pop(0) if instance.catalog else {"results": [], "resultSetSize": 0}
         elif url == _VIEW:
             payload = _VIEW_PAYLOAD
@@ -81,8 +81,9 @@ def test_list_tables_reads_the_catalog(loader):
     assert tables[0]["path"] == ["erm2-nwe9"]
     assert tables[0]["metadata"]["display_name"] == "311 Service Requests"
     assert tables[0]["metadata"]["updated_at"] == "2026-12-05T20:19:05.000Z"
-    assert loader.calls[0][0] == _DISCOVERY
+    assert loader.calls[0][0] == _CATALOG
     assert loader.calls[0][1]["domains"] == _DOMAIN
+    assert loader.calls[0][1]["search_context"] == _DOMAIN
     assert loader.calls[0][1]["only"] == "datasets"
 
 
@@ -127,9 +128,9 @@ def test_fetch_pushes_soql_and_converts_types(loader):
 
     url, params = loader.calls[-1]
     assert url == _ROWS
-    assert params["$select"] == "unique_key,created_date,borough,latitude,location"
-    assert params["$where"] == "borough IN ('BROOKLYN', 'QUEENS')"
-    assert params["$order"] == "created_date DESC"
+    assert params["$select"] == "`unique_key`, `created_date`, `borough`, `latitude`, `location`"
+    assert params["$where"] == "`borough` IN ('BROOKLYN', 'QUEENS')"
+    assert params["$order"] == "`created_date` DESC"
     assert params["$limit"] == 3
     assert params["$offset"] == 0
     row = table.to_pylist()[0]
@@ -151,6 +152,8 @@ def test_fetch_pages_through_offset(loader, monkeypatch):
     row_calls = [params for url, params in loader.calls if url == _ROWS]
     assert [params["$offset"] for params in row_calls] == [0, 2]
     assert [params["$limit"] for params in row_calls] == [2, 2]
+    # Paging needs a total order, or pages can skip or repeat rows.
+    assert row_calls[0]["$order"] == ":id ASC"
 
 
 def test_unknown_filter_column_is_rejected(loader):
@@ -172,17 +175,28 @@ def test_http_error_is_explained(loader):
         loader.get_metadata(["erm2-nwe9"])
 
 
-def test_group_by_runs_locally(loader):
-    loader.pages = [[
-        {"unique_key": "1", "borough": "BROOKLYN"},
-        {"unique_key": "2", "borough": "BROOKLYN"},
-        {"unique_key": "3", "borough": "QUEENS"},
-    ]]
+def test_group_by_and_aggregates_run_on_the_portal(loader):
+    loader.pages = [[{"borough": "BROOKLYN", "agg_0": "2", "agg_1": "40.5"},
+                     {"borough": "QUEENS", "agg_0": "1", "agg_1": "40.7"}]]
     table = loader.query_data_as_arrow("erm2-nwe9", {
-        "columns": ["borough"],
         "group_by": ["borough"],
-        "aggregates": [{"column": "unique_key", "op": "count", "as": "requests"}],
+        "aggregates": [{"column": "unique_key", "op": "count_distinct", "as": "requests"},
+                       {"column": "latitude", "op": "avg"}],
+        "filters": [{"column": "latitude", "op": "BETWEEN", "value": [40, 41]},
+                    {"column": "borough", "op": "ILIKE", "value": "Kl"}],
         "order_by": [{"column": "requests", "dir": "desc"}],
     }, 10)
 
-    assert table.to_pylist() == [{"borough": "BROOKLYN", "requests": 2}, {"borough": "QUEENS", "requests": 1}]
+    params = loader.calls[-1][1]
+    assert params["$select"] == "`borough`, count(distinct `unique_key`) AS agg_0, avg(`latitude`) AS agg_1"
+    assert params["$group"] == "`borough`"
+    assert params["$where"] == "`latitude` BETWEEN 40 AND 41 AND lower(`borough`) LIKE '%kl%'"
+    assert params["$order"] == "agg_0 DESC"
+    assert table.to_pylist() == [{"borough": "BROOKLYN", "requests": 2, "avg_latitude": 40.5},
+                                 {"borough": "QUEENS", "requests": 1, "avg_latitude": 40.7}]
+
+
+def test_sum_of_a_text_column_is_rejected_before_the_request(loader):
+    with pytest.raises(ValueError, match="sum needs a number column"):
+        loader.query_data_as_arrow("erm2-nwe9", {"aggregates": [{"column": "borough", "op": "sum"}]}, 1)
+    assert all(url != _ROWS for url, _ in loader.calls)
