@@ -5,7 +5,7 @@
 
 import * as d3 from 'd3';
 
-import { isMissingValue } from '../app/categoryColors';
+import { isBlank, isMissingValue } from '../data/types';
 
 import type { Aggregate, ClassMethod, ColorEncoding, SizeEncoding } from './spec';
 
@@ -184,7 +184,7 @@ export function formatter(format?: string, prefix = '', suffix = ''): (value: un
         return d3.format('.3~g')(number);
     };
     return (value: unknown) => {
-        if (value === null || value === undefined || value === '') return '—';
+        if (isBlank(value)) return '—';
         const number = typeof value === 'number' ? value : null;
         if (number === null) return String(value);
         if (!prefix && !suffix) return plain(number);
@@ -251,7 +251,7 @@ export function divergingOnSurface(interpolate: (t: number) => string, surface: 
 }
 
 const isNumericField = (values: unknown[]) => {
-    const present = values.filter(value => value !== null && value !== undefined && value !== '');
+    const present = values.filter(value => !isBlank(value));
     return present.length > 0 && present.every(value => toNumber(value) !== null && typeof value !== 'boolean');
 };
 
@@ -299,7 +299,7 @@ export function colorScale(encoding: ColorEncoding | undefined, values: unknown[
     if (categorical) {
         const rank = new Map((palette.order ?? []).map((level, index) => [String(level).trim().toLowerCase(), index]));
         const place = (value: string) => rank.get(value.trim().toLowerCase()) ?? Infinity;
-        const domain = (encoding.domain?.map(String) ?? Array.from(new Set(values.filter(value => value !== null && value !== undefined && value !== '').map(String)))
+        const domain = (encoding.domain?.map(String) ?? Array.from(new Set(values.filter(value => !isBlank(value)).map(String)))
             .sort((a, b) => place(a) - place(b) || a.localeCompare(b, undefined, { numeric: true })));
         const colors = scheme && scheme in CATEGORICAL_SCHEMES ? CATEGORICAL_SCHEMES[scheme] : palette.categorical ?? CATEGORICAL_SCHEMES.tableau10;
         // A scheme the spec names is the map's own choice; otherwise values keep their session colours, which already
@@ -324,7 +324,7 @@ export function colorScale(encoding: ColorEncoding | undefined, values: unknown[
         const placed = ramp ? Object.fromEntries(listed.map(value => [value, d3.color(along(value))!.formatHex()])) : undefined;
         const ordinal = pinnedOrdinal(domain, colors, { ...placed, ...pinned, ...session });
         return {
-            color: value => value === null || value === undefined || value === '' || gap(String(value)) ? noData : ordinal(String(value)),
+            color: value => isMissingValue(value) ? noData : ordinal(String(value)),
             legend: { kind: 'categories', title, items: listed.slice(0, 24).map(value => ({ value, label: value, color: ordinal(value) })) },
             categorical: true,
             categoryDomain: domain,

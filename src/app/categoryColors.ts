@@ -23,6 +23,8 @@
 
 import * as d3 from 'd3';
 
+import { isBlank, MISSING_LABELS } from '../data/types';
+
 /** For each field (its name and semantic type, see fieldKey), each value's rank among the theme's strong colours. */
 export type CategoryAssignment = Record<string, Record<string, number>>;
 
@@ -107,16 +109,13 @@ const NOT_IDENTITIES = new Set([
 const VALUE_ROLES: Record<'other' | 'total' | 'missing', string[]> = {
     other: ['other', 'others', 'all other', 'all others', 'rest of world', 'rest of the world', 'remainder'],
     total: ['total', 'grand total'],
-    missing: ['missing', 'unknown', 'no data', 'n/a', 'na', 'not available', 'not classified', 'unclassified', 'unspecified', 'not specified', 'not stated', 'not reported', 'null', 'nan', 'none'],
+    missing: MISSING_LABELS,
 };
 type ValueRole = keyof typeof VALUE_ROLES;
 const VALUE_ROLE = new Map(Object.entries(VALUE_ROLES).flatMap(([role, keys]) => keys.map(key => [key, role as ValueRole])));
 const ROLE_VALUES = new Set(VALUE_ROLE.keys());
 
 export const valueKey = (value: unknown) => String(value).trim().toLowerCase();
-
-/** Whether a value names missing data (No data, Unknown, N/A): a map draws it as its own no-data places. */
-export const isMissingValue = (value: unknown) => VALUE_ROLE.get(valueKey(value)) === 'missing';
 
 const BOOLEAN_WORDS: Record<string, boolean> = { true: true, false: false, yes: true, no: false };
 /** Codes that read as true/false only as a pair (Y and N) or in a Boolean field; 1/0 only in a Boolean field. */
@@ -374,7 +373,7 @@ function prepare(session: SessionCategoryColors, field: string, annotation: Cate
     if (trace) trace.kind = kind;
     const domain = new Map<string, string>();
     for (const value of values) {
-        if (value === null || value === undefined || value === '') continue;
+        if (isBlank(value)) continue;
         const key = valueKey(value);
         if (key && !domain.has(key)) domain.set(key, String(value));
     }

@@ -648,9 +648,11 @@ class SessionLayer:
         metadata = self.workspace.get_table_metadata(name)
         if metadata is None:
             return None
+        stored_types = self.workspace.column_app_types(name)
         table = {"kind": "input-table", "id": name, "displayId": metadata.original_name or name,
                  "source": {"kind": "workspace", "tableId": name},
-                 "snapshot": {"columns": [{"name": column.name, "type": column.dtype, "description": column.description}
+                 "snapshot": {"columns": [{"name": column.name, "type": stored_types.get(column.name) or column.dtype,
+                                           "description": column.description}
                                           for column in metadata.columns or []], "rowCount": metadata.row_count}}
         view = {**self._table_view(table), "origin": metadata.origin or metadata.source_type}
         if metadata.description:

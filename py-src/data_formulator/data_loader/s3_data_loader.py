@@ -125,7 +125,7 @@ class S3DataLoader(ExternalDataLoader):
         sql = probe_utils.compile_probe_sql(query, limit, dialect=probe_utils.DUCKDB)
         with duckdb.connect(config=probe_utils.duckdb_query_config()) as connection:
             self._register_source(connection, source)
-            return connection.execute(sql).fetch_arrow_table()
+            return connection.sql(sql).to_arrow_table()
 
     def fetch_data_as_arrow(
         self,

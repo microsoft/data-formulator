@@ -40,8 +40,8 @@ const ITEM_GAP = 8;
 
 /** Where panels under the title start, from the title block's measured height (0: no title). */
 export const panelTop = (headerHeight: number) => headerHeight ? 12 + headerHeight + 8 : 12;
-/** Where panels along the bottom end (above the boundaries' credit line when it shows). */
-export const bottomInset = (creditLine: boolean) => creditLine ? 26 : 16;
+/** Where panels along the bottom end (above the credit lines under the map when they show: true is one line). */
+export const bottomInset = (creditLines: boolean | number) => creditLines ? 26 + 13 * (Number(creditLines) - 1) : 16;
 
 /** A right-hand card sits below only the top panels that reach its column. */
 export function topRightPanelTop(width: number, panelWidth: number, topPanels: Box[], reserveTopRight: number): number {
@@ -94,7 +94,8 @@ export interface LayoutInput extends Size {
     stats?: Size | null;
     /** Panels that stay put in every layout (the zoom buttons). */
     fixed: Box[];
-    creditLine: boolean;
+    /** The credit lines under the map: none, one (true), or how many. */
+    creditLine: boolean | number;
     reserveTopRight: number;
     /** Where a bottom-right panel ends, from the bottom (above a tile attribution, the host's buttons). */
     bottomRight: number;

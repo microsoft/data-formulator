@@ -176,8 +176,9 @@ def filterable_columns(tree: dict[str, Any]) -> list[str]:
 
     grouped: set[str] = set()
     for group in groups:
-        if group.get("class") == "CONSTANT" and isinstance((group.get("value") or {}).get("value"), int):
-            index = group["value"]["value"] - 1
+        position = _integer_constant(group)
+        if position is not None:
+            index = position - 1
             column = passed_through(select[index]) if 0 <= index < len(select) else None
         else:
             column = passed_through(group)
@@ -190,6 +191,15 @@ def filterable_columns(tree: dict[str, Any]) -> list[str]:
         if column and output == column and (not groups or column in grouped):
             columns.append(column)
     return columns
+
+
+def _integer_constant(node: Any) -> int | None:
+    """An integer literal's value (GROUP BY 1), as DuckDB 2.x serializes it ({"literal": {"kind", "text"}})."""
+    if not isinstance(node, dict) or node.get("class") != "CONSTANT":
+        return None
+    literal = node.get("literal") or {}
+    text = str(literal.get("text", ""))
+    return int(text) if literal.get("kind") == "INTEGER" and text.lstrip("-").isdigit() else None
 
 
 def _scalar_params(params: Any) -> list[Any]:

@@ -10,7 +10,7 @@ python-dotenv
 litellm>=1.106,<1.107
 # MCP client for user-added MCP servers (local mode).
 mcp>=2.3,<3
-duckdb
+duckdb>=2.0,<3
 numpy
 vl-convert-python
 beautifulsoup4

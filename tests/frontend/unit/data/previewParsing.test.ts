@@ -24,4 +24,19 @@ describe('bounded file preview parsing', () => {
         expect(loadTextDataWrapper('preview', text, 'application/json', 20)?.rows).toHaveLength(20);
         expect(loadTextDataWrapper('full', text, 'application/json')?.rows).toHaveLength(50);
     });
+
+    it('treats whitespace-only cells as missing values, not as 0 or true', () => {
+        const table = createTableFromText('blanks', 'name,score,passed\nA,10,true\nB, , \nC, 20 ,false');
+
+        expect(table?.metadata).toEqual({
+            name: { type: 'string', levels: [] },
+            score: { type: 'integer', levels: [] },
+            passed: { type: 'boolean', levels: [] },
+        });
+        expect(table?.rows).toEqual([
+            { name: 'A', score: 10, passed: true },
+            { name: 'B', score: null, passed: null },
+            { name: 'C', score: 20, passed: false },
+        ]);
+    });
 });

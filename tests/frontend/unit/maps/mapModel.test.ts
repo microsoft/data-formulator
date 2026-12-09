@@ -107,6 +107,13 @@ describe('scales', () => {
         expect(own.color('No data')).toBe('#333333');
     });
 
+    it('reads blank-space cells as no data: a numeric column stays numeric, a category list skips them', () => {
+        expect(colorScale({ field: 'v' }, [1, ' ', 5], 'v').categorical).toBe(false);
+        const scale = colorScale({ field: 'v', type: 'categorical' }, ['Yes', ' ', 'No'], 'v', undefined, { noData: '#333333' });
+        expect(scale.color(' ')).toBe('#333333');
+        expect(scale.categoryDomain).toEqual(['No', 'Yes']);
+    });
+
     it('reads a template\'s colour column as levels when its colorType is ordinal', () => {
         const map = compileTemplate({ template: 'choropleth', data: { table: 't' }, encoding: { region: 'c', color: 'band' }, properties: { colorType: 'ordinal' } } as never);
         expect(map.layers[0].color?.type).toBe('ordinal');

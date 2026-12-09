@@ -33,7 +33,8 @@ dependencies = [
     # MCP client for user-added MCP servers (local mode); also satisfies litellm's import.
     "mcp>=2.3,<3",
     "aiohttp>=3.14.4",
-    "duckdb",
+    # DuckDB 2.x: Arrow output comes from relations (con.sql(q).to_arrow_table()), not execute() results.
+    "duckdb>=2.0,<3",
     "numpy",
     "vl-convert-python",
     "beautifulsoup4",
@@ -59,7 +60,7 @@ dependencies = [
     "psycopg2-binary", # postgresql
     "boto3", # s3, athena
     "google-cloud-bigquery", # bigquery
-    "google-auth", # bigquery, search console
+    "google-auth", # bigquery, search console, google analytics
     "db-dtypes", # bigquery
     "databricks-sql-connector", # databricks
     "snowflake-connector-python", # snowflake

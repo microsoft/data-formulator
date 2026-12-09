@@ -10,6 +10,7 @@
 import * as d3 from 'd3';
 import type { Feature, MultiPolygon, Polygon } from 'geojson';
 
+import { isBlank } from '../data/types';
 import { countryId, layerGeoSet, regionId, type GeoSet, type RegionFeature } from './geography';
 import { aggregate, CATEGORICAL_SCHEMES, colorScale, DIVERGING_SCHEMES, formatter, SEQUENTIAL_SCHEMES, sizeScale, toNumber, validSizeDomain, validSizeRange,
     type ColorScale, type Palette, type SizeScale } from './scales';
@@ -71,7 +72,7 @@ export const resolveField = (field: unknown, params: Params): string | undefined
 const resolveValue = (value: unknown, params: Params): unknown => isParamRef(value) ? params[value.param] : value;
 
 const comparable = (value: unknown): number | string | null => {
-    if (value === null || value === undefined || value === '') return null;
+    if (isBlank(value)) return null;
     const number = toNumber(value);
     if (number !== null && typeof value !== 'boolean') return number;
     if (typeof value === 'string') {
@@ -136,7 +137,7 @@ export function controlDomain(control: Control, data: Record<string, Row[]>): un
     for (const rows of sources) {
         for (const row of rows) {
             const value = row[control.field];
-            if (value === null || value === undefined || value === '') continue;
+            if (isBlank(value)) continue;
             if (!values.has(String(value))) values.set(String(value), value);
         }
     }
@@ -229,7 +230,7 @@ const tooltipName = (layer: Layer, rows: Row[], fallback: string) => {
         .find(name => typeof rows[0]?.[name] === 'string') : undefined;
     const field = layer.text ?? layer.key ?? named;
     const value = field ? rows[0]?.[field] : undefined;
-    return value === undefined || value === null || value === '' ? fallback : String(value);
+    return isBlank(value) ? fallback : String(value);
 };
 
 /**

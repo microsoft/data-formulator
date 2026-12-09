@@ -29,9 +29,9 @@ import { useTranslation } from 'react-i18next';
 
 import { colorUse, contextUses, sessionValueColors, solveCategoryColors, themeCategoryInk, type SessionCategoryColors } from '../app/categoryColors';
 import { resolvedChartTheme } from '../app/savedThemes';
-import { COUNTRY_DETAIL_SETS, countryDetail, loadGeoSet, type GeoSet } from './geography';
+import { COUNTRY_DETAIL_SETS, countryDetail, loadGeoSet, type BoundaryNote, type GeoSet, type WorldBoundaries } from './geography';
 import { MapLegend } from './MapLegend';
-import { MapRenderer, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
+import { defaultWorldProjection, MapRenderer, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
 import { buildLayer, controlDomain, initialParams, type LayerModel, type Mark, type Params } from './model';
 import { formatter, toNumber, type LegendModel } from './scales';
 import type { FieldAnnotation } from './semantics';
@@ -198,7 +198,7 @@ export const MapView: FC<MapViewProps> = (rawProps) => {
     const globe = override ? override === 'globe' : savedGlobe;
     const spec = useMemo(() => !override || globe === savedGlobe ? rawProps.spec : {
         ...rawProps.spec,
-        view: { ...saved, projection: globe ? 'orthographic' as const : 'equalEarth' as const, rotate: undefined, center: undefined, zoom: undefined, spin: undefined },
+        view: { ...saved, projection: globe ? 'orthographic' as const : defaultWorldProjection(), rotate: undefined, center: undefined, zoom: undefined, spin: undefined },
     }, [rawProps.spec, saved, override, globe, savedGlobe]);
     const projectionToggle = world && rawProps.interactive !== false && !rawProps.still
         ? { globe, toggle: () => setOverride(globe ? 'flat' : 'globe') } : undefined;
@@ -366,6 +366,11 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         const name = spec.view.basemap ?? 'world';
         return name === 'none' ? null : geoSets[name === 'world' ? 'countries' : name === 'world-detailed' ? 'countries-detailed' : name] ?? null;
     }, [spec.view.basemap, geoSets]);
+    // A space's own world boundaries (the UN's): their notes show while the regions they are about are on the map.
+    const boundarySet = basemap?.boundaries ? basemap : models.find(model => model.geoSet?.boundaries)?.geoSet ?? null;
+    const boundarySetRef = useRef(boundarySet);
+    boundarySetRef.current = boundarySet;
+    const [notesInView, setNotesInView] = useState('');
 
     const onHover = useCallback((hit: Hit | null, point: [number, number]) => setHover(hit ? { hit, point } : null), []);
     const onClick = useCallback((hit: Hit | null, event: MouseEvent) => {
@@ -387,6 +392,15 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             onHover, onClick, onDynamicLegends: setDynamicLegends,
             onLasso: selected => { setSelection(selected); setLasso(false); },
             onScale: worldWidth => setDetail(countryDetail(worldWidth, basemapRef.current)),
+            onFrame: inView => {
+                const set = boundarySetRef.current;
+                const notes = set?.boundaries?.notes ?? [];
+                const shown = notes.flatMap((note, index) => [
+                    ...note.regions.map(id => set!.byId.get(id)),
+                    ...(note.status ? set!.features.filter(item => item.properties.status === note.status) : []),
+                ].some(item => item && inView(item)) ? [index] : []);
+                setNotesInView(current => current === shown.join(',') ? current : shown.join(','));
+            },
         }, {
             points: count => t('map.pointCount', { count }), density: t('map.density'), low: t('map.low'), high: t('map.high'),
             perHexagon: t('map.pointsPerHexagon'), total: field => t('map.total', { field }), logScale: t('map.logScale'),
@@ -465,9 +479,20 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const tiles = spec.view.tiles && spec.view.tiles !== 'none' ? TILE_STYLES[spec.view.tiles] : null;
     // World boundaries carry their source and the UN-style disclaimer (World Bank Official Boundaries, CC BY 4.0).
     const worldBoundaries = !!basemap?.name.startsWith('countries') || models.some(model => !!model.geoSet?.name.startsWith('countries'));
+    const spaceBoundaries = boundarySet?.boundaries;
+    const boundaryNotes = spaceBoundaries ? notesInView.split(',').filter(Boolean).map(index => spaceBoundaries.notes?.[Number(index)]).filter((note): note is BoundaryNote => !!note) : [];
     const hasLegendItems = legends.length > 0 || unplaced > 0 || noData || !!footer;
     const hasLegendCard = !below && hasLegendItems;
     const footerLine = panels && (worldBoundaries || !!spec.source) && !below;
+    // A space's boundaries add their statement under the source, credit and notes, wrapping as the map narrows:
+    // panels along the bottom keep above however many lines it takes (13px each).
+    const footerRef = useRef<HTMLDivElement>(null);
+    const [footerHeight, setFooterHeight] = useState(0);
+    useLayoutEffect(() => {
+        const height = footerRef.current?.offsetHeight ?? 0;
+        setFooterHeight(current => current === height ? current : height);
+    });
+    const creditLines = !footerLine ? 0 : !spaceBoundaries ? 1 : Math.max(2, Math.round((footerHeight - 16) / 13) + 1);
 
     // Where the panels go (layout.ts): the controls and timeline share one box in a row under the title, a row along
     // the bottom, or a column at the left; the legend takes a corner or joins that box. Chosen by trying each
@@ -629,7 +654,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             : [size.width - EDGE - 34, size.height - bottomRight - reserveBottomRight - 170, size.width - EDGE, size.height - bottomRight - reserveBottomRight];
         const scene: Scene = { view: spec.view, basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion };
         const next = chooseLayout({
-            width: size.width, height: size.height, header, items, legend, stats, fixed: interactive ? [zoomBox] : [], creditLine: footerLine, reserveTopRight, bottomRight, pin,
+            width: size.width, height: size.height, header, items, legend, stats, fixed: interactive ? [zoomBox] : [], creditLine: creditLines, reserveTopRight, bottomRight, pin,
             timelineOnly: rowOrder.length === 1 && rowOrder[0] === 'timeline',
         }, arrangements => renderer.measureLayouts(scene, size.width, size.height, arrangements));
         setDecided({ key: decisionKey, layout: next, width: size.width, height: size.height });
@@ -737,14 +762,14 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             the rest on request). */}
         {hasControls && <Box ref={widgetsRef} data-map-widgets data-map-obstacle data-map-placement={placement}
             data-map-compact={compactRow ? '' : undefined} data-map-minimized={controlsMinimized ? '' : undefined} sx={{
-            position: 'absolute', left: EDGE, ...(placement === 'bottom' ? { bottom: bottomInset(footerLine) } : { top: detailsTopLeft }),
+            position: 'absolute', left: EDGE, ...(placement === 'bottom' ? { bottom: bottomInset(creditLines) } : { top: detailsTopLeft }),
             ...panelSx, py: 0.75, px: `${ROW_PADDING}px`, display: 'flex', gap: 1, boxSizing: 'border-box',
             // Minimised, it wraps within the room the whole box had (a column's width), so it never covers more than it did.
             ...(controlsMinimized ? { py: 0.5, px: 0.75, gap: 0.5, flexWrap: 'wrap', alignItems: 'center',
                 maxWidth: side ? WIDGET_WIDTH : Math.max(0, room + 2 * ROW_PADDING + 2) }
             // Scrolls only when a tall column of controls outgrows the panel, and never sideways.
             : side ? { width: WIDGET_WIDTH, flexDirection: 'column',
-                maxHeight: `calc(100% - ${detailsTopLeft + bottomInset(footerLine) + 8 + (legendCorner === 'bottom-left' ? legendSize.height : 0)}px)`,
+                maxHeight: `calc(100% - ${detailsTopLeft + bottomInset(creditLines) + 8 + (legendCorner === 'bottom-left' ? legendSize.height : 0)}px)`,
                 overflowY: widgetsOverflow ? 'auto' : 'hidden', overflowX: 'hidden' }
                 // At the top, the host's top-right buttons share the first row only when there is no title; at the bottom,
                 // the row stops short of the zoom buttons (and a legend beside them).
@@ -810,7 +835,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         {/* On the box's top-right corner, shown while the box is hovered (or the button focused), so it takes none of its room. */}
         {hasControls && !controlsMinimized && <Tooltip title={t('map.minimizeControls')}>
             <IconButton data-map-minimize size="small" aria-label={t('map.minimizeControls')} onClick={() => setControlsMinimized(true)}
-                sx={{ position: 'absolute', left: EDGE + widgetsWidth - 11, ...(placement === 'bottom' ? { bottom: bottomInset(footerLine) + widgetsHeight - 11 } : { top: detailsTopLeft - 11 }),
+                sx={{ position: 'absolute', left: EDGE + widgetsWidth - 11, ...(placement === 'bottom' ? { bottom: bottomInset(creditLines) + widgetsHeight - 11 } : { top: detailsTopLeft - 11 }),
                     width: 22, height: 22, p: 0, ...panelSx, borderRadius: '50%', opacity: 0, transition: 'opacity 120ms',
                     '&:hover, &:focus-visible': { opacity: 1, bgcolor: 'background.paper' } }}>
                 <CloseFullscreenIcon sx={{ fontSize: 12 }} />
@@ -820,7 +845,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         {/* The legend in its corner (when it does not join the controls' box). */}
         {panels && legendCorner && <Box ref={legendRef} data-map-legends data-map-obstacle data-map-corner={legendCorner} sx={{ position: 'absolute',
             ...(legendCorner === 'bottom-right' ? { right: EDGE + ZOOM_SPACE, bottom: tiles ? 30 : 16 }
-                : legendCorner === 'top-left' ? { left: EDGE, top: detailsTopLeft } : { left: EDGE, bottom: bottomInset(footerLine) }),
+                : legendCorner === 'top-left' ? { left: EDGE, top: detailsTopLeft } : { left: EDGE, bottom: bottomInset(creditLines) }),
             ...panelSx, p: denseLegend ? 0.75 : 1, display: 'flex', flexDirection: 'column', gap: 0.75,
             boxSizing: 'border-box',
             maxWidth: `min(${side && legendCorner === 'bottom-left' ? WIDGET_WIDTH : legendWidth}px, calc(100% - ${2 * EDGE + (legendCorner === 'bottom-right' ? ZOOM_SPACE : 0)}px))`,
@@ -848,14 +873,22 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
                 <IconButton size="small" aria-label={t(projectionToggle.globe ? 'map.flatView' : 'map.globeView')} onClick={projectionToggle.toggle} sx={{ borderRadius: 0 }}>
                     {projectionToggle.globe ? <MapOutlinedIcon sx={{ fontSize: 17 }} /> : <PublicOutlinedIcon sx={{ fontSize: 17 }} />}</IconButton></Tooltip>}
         </Box>}
-        {footerLine && <Box data-map-footer sx={{ position: 'absolute', left: 16, right: 200, bottom: 6, display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
-            {spec.source && (interactive ? <SourceDisclosure text={spec.source} /> : <SourceNote text={spec.source} lines={2} />)}
-            {worldBoundaries && <Tooltip title={t('map.boundariesDisclaimer')} placement="top-start">
-                <Typography data-map-boundaries sx={{ minWidth: 0, fontSize: '0.62rem', lineHeight: 1.3,
-                    color: titleInk?.secondary ?? 'text.secondary', opacity: 0.85, textShadow: `0 0 3px ${style.background}`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    <Link href={WORLD_BANK_BOUNDARIES_URL} target="_blank" rel="noopener noreferrer" color="inherit" underline="hover">{t('map.boundariesCredit')}</Link>
-                </Typography>
-            </Tooltip>}
+        {footerLine && <Box ref={footerRef} data-map-footer sx={{ position: 'absolute', left: 16, right: spaceBoundaries && !tiles && legendCorner !== 'bottom-right' ? EDGE + ZOOM_SPACE : 200, bottom: 6, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0,
+            ...(spaceBoundaries ? { color: titleInk?.secondary ?? 'text.secondary', textShadow: `0 0 3px ${style.background}` } : {}) }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+                {interactive && (spec.source || boundaryNotes.length > 0) && <SourceDisclosure text={spec.source} notes={boundaryNotes.map(note => note.text)} />}
+                {!interactive && spec.source && <SourceNote text={spec.source} lines={2} />}
+                {spaceBoundaries && <BoundaryCredit source={spaceBoundaries} />}
+                {worldBoundaries && !spaceBoundaries && <Tooltip title={t('map.boundariesDisclaimer')} placement="top-start">
+                    <Typography data-map-boundaries sx={{ minWidth: 0, fontSize: '0.62rem', lineHeight: 1.3,
+                        color: titleInk?.secondary ?? 'text.secondary', opacity: 0.85, textShadow: `0 0 3px ${style.background}`, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <Link href={WORLD_BANK_BOUNDARIES_URL} target="_blank" rel="noopener noreferrer" color="inherit" underline="hover">{t('map.boundariesCredit')}</Link>
+                    </Typography>
+                </Tooltip>}
+            </Box>
+            {spaceBoundaries && <BoundaryStatement source={spaceBoundaries} />}
+            {/* With no button to open, the notes are printed. */}
+            {spaceBoundaries && !interactive && boundaryNotes.map(note => <Typography key={note.text} data-map-boundary-note sx={{ ...footnoteSx, whiteSpace: 'normal' }}>{note.text}</Typography>)}
         </Box>}
         {tiles && <Typography sx={{ position: 'absolute', right: 8, bottom: 4, fontSize: '0.62rem', color: 'text.secondary', bgcolor: paper(0.7), px: 0.5 }}>{tiles.attribution}</Typography>}
         {interactive && viewProjection(spec.view) === 'orthographic' && size.width > 0 && <Typography sx={{ position: 'absolute', right: EDGE + ZOOM_SPACE,
@@ -879,10 +912,15 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             </Box>}
             {notes && <Box sx={{ ml: 'auto', maxWidth: '45%', minWidth: 160, alignSelf: 'flex-end', textAlign: 'right' }}>
                 {spec.source && <SourceNote text={spec.source} lines={2} />}
-                {worldBoundaries && <Typography data-map-boundaries sx={{ fontSize: '0.6rem', color: 'text.secondary', opacity: 0.85, lineHeight: 1.3 }}>
+                {worldBoundaries && !spaceBoundaries && <Typography data-map-boundaries sx={{ fontSize: '0.6rem', color: 'text.secondary', opacity: 0.85, lineHeight: 1.3 }}>
                     {t('map.boundariesCredit')}
                 </Typography>}
                 {footer}
+            </Box>}
+            {/* A space's boundaries keep their statement and notes whole in a picture, in its bottom-left corner. */}
+            {spaceBoundaries && <Box data-map-boundaries sx={{ flexBasis: '100%', fontSize: '0.58rem', lineHeight: 1.35, color: 'text.secondary' }}>
+                <Box>{[spaceBoundaries.credit, spaceBoundaries.statement].filter(Boolean).join(' · ')}</Box>
+                {boundaryNotes.map(note => <Box key={note.text}>{note.text}</Box>)}
             </Box>}
         </Box>}
     </Box>;
@@ -916,6 +954,18 @@ const CHIP_LIMIT = 4;
 const DETAILS_WIDTH = 240;
 const DETAILS_FIELDS = 6;
 
+const footnoteSx = { minWidth: 0, fontSize: '0.62rem', lineHeight: 1.3, color: 'inherit', opacity: 0.85, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } as const;
+
+/** The credit of a space's world boundaries (the UN's), linked to their source. */
+const BoundaryCredit: FC<{ source: WorldBoundaries }> = ({ source }) => !source.credit ? null
+    : <Typography data-map-boundaries-credit sx={{ ...footnoteSx, flexShrink: 0 }}>
+        {source.url ? <Link href={source.url} target="_blank" rel="noopener noreferrer" color="inherit" underline="hover">{source.credit}</Link> : source.credit}
+    </Typography>;
+
+/** The statement of a space's world boundaries (the UN's), always shown whole under the map. */
+const BoundaryStatement: FC<{ source: WorldBoundaries }> = ({ source }) => !source.statement ? null
+    : <Typography data-map-boundaries sx={{ ...footnoteSx, whiteSpace: 'normal' }}>{source.statement}</Typography>;
+
 /** A map's source note stays visible in still pictures. */
 const SourceNote: FC<{ text: string; lines?: number }> = ({ text, lines = 2 }) => {
     const [open, setOpen] = useState(false);
@@ -924,7 +974,8 @@ const SourceNote: FC<{ text: string; lines?: number }> = ({ text, lines = 2 }) =
             ...(open ? {} : { display: '-webkit-box', WebkitLineClamp: lines, WebkitBoxOrient: 'vertical', overflow: 'hidden' }) }}>{text}</Typography>;
 };
 
-const SourceDisclosure: FC<{ text: string }> = ({ text }) => {
+/** The map's source and the notes of its boundaries (a space's, about the regions on the map), behind one button. */
+const SourceDisclosure: FC<{ text?: string; notes?: string[] }> = ({ text, notes = [] }) => {
     const { t } = useTranslation();
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
     const id = React.useId();
@@ -940,8 +991,10 @@ const SourceDisclosure: FC<{ text: string }> = ({ text }) => {
         <Popover open={!!anchor} anchorEl={anchor} onClose={() => setAnchor(null)}
             anchorOrigin={{ vertical: 'top', horizontal: 'left' }} transformOrigin={{ vertical: 'bottom', horizontal: 'left' }}
             slotProps={{ paper: { id, role: 'dialog', 'aria-label': label,
-                sx: { p: 1.25, mb: 0.5, maxWidth: 'min(360px, calc(100vw - 32px))', maxHeight: '60vh', overflowY: 'auto' } } }}>
-            <Typography data-map-source sx={{ fontSize: '0.72rem', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</Typography>
+                sx: { p: 1.25, mb: 0.5, maxWidth: 'min(420px, calc(100vw - 32px))', maxHeight: '60vh', overflowY: 'auto' } } }}>
+            {text && <Typography data-map-source sx={{ fontSize: '0.72rem', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</Typography>}
+            {notes.map((note, index) => <Typography key={note} data-map-boundary-note
+                sx={{ fontSize: '0.72rem', color: 'text.secondary', mt: index === 0 && !text ? 0 : 0.75 }}>{note}</Typography>)}
         </Popover>
     </>;
 };

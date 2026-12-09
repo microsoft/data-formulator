@@ -315,7 +315,7 @@ def preview_file(register_source: Callable, source: str, import_options: dict[st
         selected = query["columns"] or available_columns
         query["columns"] = selected[:20]
         sql = compile_probe_sql(query, options["size"], dialect=DUCKDB)
-        table = connection.execute(sql).fetch_arrow_table()
+        table = connection.sql(sql).to_arrow_table()
     result = ExternalDataLoader.format_preview(
         table, options, purpose=purpose, columns_omitted=max(0, len(selected) - 20),
         schema_source="footer" if source.lower().endswith(".parquet") else "inferred",
@@ -610,7 +610,7 @@ def run_probe_on_duckdb(
         con = duckdb.connect()
         try:
             con.register("t", arrow)
-            result = con.execute(sql).fetch_arrow_table()
+            result = con.sql(sql).to_arrow_table()
         finally:
             con.close()
     except Exception as exc:

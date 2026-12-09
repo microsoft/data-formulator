@@ -21,7 +21,7 @@ import { compileTemplate, templateErrors, type TemplateSpec } from './templates'
 export type Row = Record<string, unknown>;
 
 export const PROJECTIONS = [
-    'equalEarth', 'naturalEarth', 'mercator', 'equirectangular', 'orthographic', 'albersUsa',
+    'equalEarth', 'naturalEarth', 'eckert4', 'mercator', 'equirectangular', 'orthographic', 'albersUsa',
     'albers', 'conicEqualArea', 'azimuthalEqualArea', 'stereographic', 'transverseMercator',
 ] as const;
 export type ProjectionName = typeof PROJECTIONS[number];

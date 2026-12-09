@@ -1797,6 +1797,7 @@
     "projections": {
       "equalEarth": "等地球投影",
       "naturalEarth": "自然地球投影",
+      "eckert4": "Eckert IV",
       "mercator": "墨卡托",
       "equirectangular": "等距圆柱",
       "orthographic": "地球仪",

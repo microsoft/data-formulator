@@ -40,7 +40,7 @@ def test_native_text_reader_compatibility(tmp_path, extension, content, expected
     path.write_text(content, encoding="utf-8")
     with duckdb.connect() as connection:
         probe_utils.register_file_scan(connection, str(path))
-        assert connection.execute("SELECT * FROM t").fetch_arrow_table().to_pylist() == expected
+        assert connection.sql("SELECT * FROM t").to_arrow_table().to_pylist() == expected
 
 
 @pytest.mark.parametrize("content", ['[1, 2]', '[{"value": 1}, 2]', '{"value": invalid}'])
@@ -81,13 +81,13 @@ def test_preview_preserves_nested_structure_with_a_cell_budget():
 def test_native_preview_projects_before_execution():
     with patch("duckdb.connect") as connect:
         connection = connect.return_value.__enter__.return_value
-        connection.execute.return_value.fetch_arrow_table.return_value = pa.table({"field_0": [1]})
+        connection.sql.return_value.to_arrow_table.return_value = pa.table({"field_0": [1]})
         register = Mock()
         register.return_value.columns = [f"field_{index}" for index in range(30)]
         probe_utils.preview_file(register, "data.parquet", {"size": 5})
     register.assert_called_once_with(connection, "data.parquet", preview=True)
     connection.table.assert_not_called()
-    statement = connection.execute.call_args.args[0]
+    statement = connection.sql.call_args.args[0]
     assert '"field_19"' in statement
     assert '"field_20"' not in statement
     assert statement.endswith("LIMIT 5")
@@ -261,7 +261,7 @@ class TestCompileProbeSql:
             probe_utils.register_file_scan(connection, str(path))
             plan = connection.execute("EXPLAIN " + sql).fetchone()[1]
             scan_plan = plan.split("PARQUET_SCAN", 1)[1]
-            assert "list_contains" in scan_plan
+            assert "title IN" in scan_plan
             assert "Filters:" in scan_plan
             assert connection.execute(sql).fetchall() == [("first", "first review"), ("second", "second review")]
 

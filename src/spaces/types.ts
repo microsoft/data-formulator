@@ -3,6 +3,8 @@
 
 import type { ReactNode } from 'react';
 
+import type { WorldBoundaries } from '../maps/worldBoundaries';
+
 /** An example analysis of a starter's data: a saved session answering its prompt, or run live without one. */
 export interface SpaceStory {
     id: string;
@@ -94,6 +96,8 @@ export interface SpaceConfig {
     logo?: string | null;
     /** The space's chart theme (a Flint ThemeSpec): new charts and maps on the space use it unless the user picks another. */
     chart_theme?: { id: string; label: string; [part: string]: unknown };
+    /** The world boundaries the space's maps draw instead of the World Bank's (e.g. the UN's), once installed. */
+    boundaries?: WorldBoundaries;
     attribution?: string;
     /** A note after "Powered by Data Formulator" at the foot of the page; [text](url) is a link. */
     disclaimer?: string;

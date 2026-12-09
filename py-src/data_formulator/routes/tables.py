@@ -504,18 +504,16 @@ def list_tables():
                 meta = workspace.get_table_metadata(table_name)
                 if meta is None:
                     continue
+                # Types come from the file's schema (the data as stored); the labels saved when it was written can be stale.
+                stored_types = workspace.column_app_types(table_name)
                 columns = []
                 for c in (meta.columns or []):
-                    col_entry: dict = {"name": c.name, "type": normalize_dtype_to_app_type(c.dtype)}
+                    col_entry: dict = {"name": c.name, "type": stored_types.get(c.name) or normalize_dtype_to_app_type(c.dtype)}
                     if c.description is not None:
                         col_entry["description"] = c.description
                     columns.append(col_entry)
-                if not columns and meta.file_type == "parquet":
-                    try:
-                        schema_info = workspace.get_parquet_schema(table_name)
-                        columns = [{"name": c["name"], "type": normalize_dtype_to_app_type(c["type"])} for c in schema_info.get("columns", [])]
-                    except Exception as e:
-                        logger.warning("Could not read parquet schema for %s", table_name, exc_info=e)
+                if not columns and stored_types:
+                    columns = [{"name": name, "type": app_type} for name, app_type in stored_types.items()]
                 if not columns:
                     try:
                         df = workspace.read_data_as_df(table_name)

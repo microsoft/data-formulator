@@ -17,6 +17,7 @@ import {
     spaceChartThemeId,
 } from './dfSlice'
 import { setSpaceTheme, type SavedTheme } from './savedThemes';
+import { setWorldBoundaries } from '../maps/worldBoundaries';
 import { getBrowserId, generateUUID } from './identity';
 import type { AuthInfo } from './oidcConfig';
 import { OidcCallback } from './OidcCallback';
@@ -1263,6 +1264,9 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
     // A space's own chart theme is used by id like a saved theme.
     const spaceTheme = useSelector((state: DataFormulatorState) => state.serverConfig.SPACE?.chart_theme);
     useEffect(() => { setSpaceTheme(spaceTheme as SavedTheme | undefined); }, [spaceTheme]);
+    // A space's own world boundaries (e.g. the UN's) are what its maps draw.
+    const spaceBoundaries = useSelector((state: DataFormulatorState) => state.serverConfig.SPACE?.boundaries);
+    useEffect(() => { setWorldBoundaries(spaceBoundaries); }, [spaceBoundaries]);
 
     // Validate persisted workspace still exists on the backend
     const activeWorkspace = useSelector((state: DataFormulatorState) => state.activeWorkspace);

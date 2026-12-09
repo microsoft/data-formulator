@@ -877,7 +877,7 @@ class DataverseDataLoader(ExternalDataLoader):
         sql = probe_utils.compile_probe_sql(local, limit, relation="t", dialect=probe_utils.DUCKDB, strict=True)
         with duckdb.connect(config=probe_utils.duckdb_query_config()) as connection:
             connection.register("t", arrow)
-            return connection.execute(sql).fetch_arrow_table(), capped
+            return connection.sql(sql).to_arrow_table(), capped
 
     def query_data_as_arrow(self, source_table: str, query: dict[str, Any], limit: int) -> pa.Table:
         if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:

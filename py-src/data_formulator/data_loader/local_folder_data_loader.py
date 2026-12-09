@@ -282,7 +282,7 @@ class LocalFolderDataLoader(ExternalDataLoader):
             if resolved.suffix.lower() == ".parquet":
                 self._last_total_rows = pq.ParquetFile(str(resolved)).metadata.num_rows
             probe_utils.register_file_scan(connection, str(resolved))
-            return connection.execute(sql).fetch_arrow_table()
+            return connection.sql(sql).to_arrow_table()
 
     def probe(self, path: list[str], query: dict[str, Any]) -> dict[str, Any]:
         if not path:
