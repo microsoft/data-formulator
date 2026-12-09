@@ -160,6 +160,12 @@ describe('inferTypeFromValueArray', () => {
     expect(inferTypeFromValueArray([null, '2024-01-15', '', '2024-02-20'])).toBe(Type.Date);
   });
 
+  it('should skip whitespace-only strings during inference', () => {
+    expect(inferTypeFromValueArray(['10', ' ', '20'])).toBe(Type.Integer);
+    expect(inferTypeFromValueArray(['true', '\t', 'false'])).toBe(Type.Boolean);
+    expect(inferTypeFromValueArray(['2024-01-15', '  ', '2024-02-20'])).toBe(Type.Date);
+  });
+
   it('should return Boolean (first candidate) for empty array', () => {
     // No values to filter against → first candidate type survives
     expect(inferTypeFromValueArray([])).toBe(Type.Boolean);

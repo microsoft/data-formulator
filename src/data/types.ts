@@ -17,20 +17,23 @@ export const TypeList = [Type.Auto, Type.Number, Type.Date, Type.DateTime, Type.
 
 // ── Coerce helpers ──────────────────────────────────────────────────────
 
-const coerceBoolean = (v: any): boolean | null => (v == null || v === '' ? null : v === 'false' ? false : !!v);
-const coerceNumber = (v: any): number | null => (v == null || v === '' ? null : +v);
+/** A cell with no value: null/undefined, or a string that is empty or only whitespace. */
+export const isMissingValue = (v: any): boolean => v == null || (typeof v === 'string' && v.trim() === '');
+
+const coerceBoolean = (v: any): boolean | null => (isMissingValue(v) ? null : v === 'false' ? false : !!v);
+const coerceNumber = (v: any): number | null => (isMissingValue(v) ? null : +v);
 const coerceDate = (v: any) => {
-    if (v == null || v === '') return null;
+    if (isMissingValue(v)) return null;
     if (v instanceof Date) return v.toISOString().slice(0, 10);
     return v;
 };
 const coerceDateTime = (v: any) => {
-    if (v == null || v === '') return null;
+    if (isMissingValue(v)) return null;
     if (v instanceof Date) return v.toISOString();
     return v;
 };
-const coerceTime = (v: any) => (v == null || v === '' ? null : v);
-const coerceDuration = (v: any) => (v == null || v === '' ? null : v);
+const coerceTime = (v: any) => (isMissingValue(v) ? null : v);
+const coerceDuration = (v: any) => (isMissingValue(v) ? null : v);
 const coerceString = (v: any) => (v == null || v === '' ? null : v);
 
 export const CoerceType: Record<string, (v: any) => any> = {
@@ -116,7 +119,7 @@ export const getDType = (type: Type | undefined, domain: any[]): string => {
 /** Infer the most specific type that all non-null values satisfy. */
 export const testType = (values: any[]): string => {
     if (values.length === 0) return 'string';
-    const nonNull = values.filter(v => v != null && v !== '');
+    const nonNull = values.filter(v => !isMissingValue(v));
     if (nonNull.length === 0) return 'string';
     if (nonNull.every(testBoolean)) return 'boolean';
     if (nonNull.every(testInteger)) return 'integer';
