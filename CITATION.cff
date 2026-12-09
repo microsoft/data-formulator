@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use Data Formulator in your research, please cite it using the metadata below."
+message: "If you use Data Formulator, please cite it using the metadata below. The papers under references describe earlier research on Data Formulator."
 title: "Data Formulator"
 type: software
 authors:
@@ -12,28 +12,6 @@ keywords:
   - data transformation
   - large language models
   - AI agents
-preferred-citation:
-  type: conference-paper
-  title: "Data Formulator 2: Iterative Creation of Data Visualizations, with AI Transforming Data Along the Way"
-  authors:
-    - family-names: Wang
-      given-names: Chenglong
-      orcid: "https://orcid.org/0000-0002-5933-6620"
-    - family-names: Lee
-      given-names: Bongshin
-      orcid: "https://orcid.org/0000-0002-4217-627X"
-    - family-names: Drucker
-      given-names: Steven
-    - family-names: Marshall
-      given-names: Dan
-    - family-names: Gao
-      given-names: Jianfeng
-  collection-title: "Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems"
-  publisher:
-    name: "Association for Computing Machinery"
-  year: 2025
-  doi: "10.1145/3706598.3713296"
-  url: "https://arxiv.org/abs/2408.16119"
 references:
   - type: article
     title: "Data Formulator: AI-powered Concept-driven Visualization Authoring"
@@ -55,3 +33,24 @@ references:
     year: 2024
     doi: "10.1109/TVCG.2023.3326585"
     url: "https://arxiv.org/abs/2309.10094"
+  - type: conference-paper
+    title: "Data Formulator 2: Iterative Creation of Data Visualizations, with AI Transforming Data Along the Way"
+    authors:
+      - family-names: Wang
+        given-names: Chenglong
+        orcid: "https://orcid.org/0000-0002-5933-6620"
+      - family-names: Lee
+        given-names: Bongshin
+        orcid: "https://orcid.org/0000-0002-4217-627X"
+      - family-names: Drucker
+        given-names: Steven
+      - family-names: Marshall
+        given-names: Dan
+      - family-names: Gao
+        given-names: Jianfeng
+    collection-title: "Proceedings of the 2025 CHI Conference on Human Factors in Computing Systems"
+    publisher:
+      name: "Association for Computing Machinery"
+    year: 2025
+    doi: "10.1145/3706598.3713296"
+    url: "https://arxiv.org/abs/2408.16119"
