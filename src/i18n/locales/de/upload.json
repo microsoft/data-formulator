@@ -163,6 +163,7 @@
       "databases": "Datenbanken",
       "warehouses": "Data Warehouses",
       "semantic": "BI & semantisch",
+      "openData": "Offene Daten",
       "other": "Andere"
     },
     "folderPathPlaceholder": "/pfad/zu/ihrem/daten/ordner",

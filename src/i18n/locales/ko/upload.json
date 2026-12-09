@@ -163,6 +163,7 @@
       "databases": "데이터베이스",
       "warehouses": "웨어하우스",
       "semantic": "BI 및 시맨틱",
+      "openData": "오픈 데이터",
       "other": "기타"
     },
     "folderPathPlaceholder": "/your/data/folder 경로",

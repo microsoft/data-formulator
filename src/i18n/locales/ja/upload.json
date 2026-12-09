@@ -163,6 +163,7 @@
       "databases": "データベース",
       "warehouses": "データウェアハウス",
       "semantic": "BI・セマンティックモデル",
+      "openData": "オープンデータ",
       "other": "その他"
     },
     "folderPathPlaceholder": "/データ/フォルダーへの/パス",
