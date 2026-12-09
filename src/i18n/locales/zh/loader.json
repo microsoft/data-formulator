@@ -63,6 +63,9 @@
     "google_analytics": {
       "authInstructions": "**示例**\n\nproperty_id：`123456789`，可在 Google Analytics 的 **Admin → Property details** 中找到。\n\n**登录**\n\n- **Service account file:** 在 Google Cloud 项目中启用 **Google Analytics Data API**（如需列出媒体资源，还要启用 **Google Analytics Admin API**），创建服务账号和 JSON 密钥，然后填写密钥文件的路径。在 Google Analytics 中打开 **Admin → Property access management**，以 **Viewer** 角色添加服务账号的邮箱。\n- **Application default credentials:** gcloud 自带的客户端无法申请 Analytics 访问权限，因此请在已启用这些 API 的项目中创建类型为 **Desktop app** 的 OAuth 客户端 ID，下载其 JSON，然后运行 `gcloud auth application-default login --client-id-file=<client.json> --scopes=https://www.googleapis.com/auth/analytics.readonly`。将 `GOOGLE_APPLICATION_CREDENTIALS` 设为服务账号密钥也可以。\n\n**范围**\n\n将 `property_id` 留空可列出该身份可以读取的所有媒体资源，或输入一个媒体资源 ID 只打开该资源。\n\n**数据**\n\n不按 Date 筛选时，按媒体资源的时区查询截至昨天的最近 28 天。列是该媒体资源的维度和指标，包括自定义定义。部分维度和指标组合不兼容，Google 会返回错误消息拒绝。"
     },
+    "socrata": {
+      "authInstructions": "**示例**\n\ndomain: `data.cityofnewyork.us` · dataset_id: `erm2-nwe9`\n\n**查找域名**\n\nSocrata（Tyler Data & Insights）运营着许多开放数据门户，例如 `data.cityofnewyork.us`（纽约市）、`data.cityofchicago.org`（芝加哥）、`data.seattle.gov`（西雅图）、`data.ny.gov`（纽约州）和 `data.cdc.gov`（CDC）。域名就是门户目录页地址栏中的主机名，不含 `https://` 和路径。\n\n**应用令牌（可选）**\n\n已发布的数据集无需令牌即可加载。令牌可以提高请求配额：登录任意一个 Socrata 门户，打开个人资料菜单，依次选择 **Developer Settings** 和 **Create New App Token**，然后粘贴令牌。同一个令牌适用于所有 Socrata 门户，访问仍为只读。\n\n**数据**\n\n每个已发布的数据集按其四四格式的 ID 列出，例如 `erm2-nwe9`，描述中包含门户上的显示名称。列名是数据集的 API 字段名（`created_date`、`borough`）；门户上的可读标签显示在列描述中。日期加载为时间戳，`point` 或 `location` 列加载为 `latitude, longitude` 文本。\n\n**限制**\n\n筛选、分组、聚合、排序和行数限制都在门户上执行，因此结果覆盖整个数据集。对非常大的数据集分组可能会超时；请先筛选，例如限定日期范围。没有应用令牌时，连续大量请求可能会被限流；请稍候重试，或添加令牌。"
+    },
     "athena": {
       "aws_profile": "default",
       "aws_access_key_id": "访问密钥 ID",
