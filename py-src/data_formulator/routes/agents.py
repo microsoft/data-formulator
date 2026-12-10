@@ -936,7 +936,6 @@ def analyst_streaming():
                 external_references=external_references,
                 session_state=content.get("session_state"),
                 conversation_id=conversation_id,
-                connector_form=content.get("connector_form"),
                 references=content.get("references"),
                 timezone=content.get("timezone"),
             ):

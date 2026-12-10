@@ -12,7 +12,6 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, ButtonBase, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
     LinearProgress, Radio, RadioGroup, TextField, Tooltip, Typography } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import TerminalIcon from '@mui/icons-material/Terminal';
 import LanguageIcon from '@mui/icons-material/Language';
@@ -27,7 +26,6 @@ import { metaText, ink, weight } from '../app/tokens';
 import { loadToolsPolicy, onToolsDialogRequest, saveToolsPolicy, toolsConfig, type ToolsChange, type ToolsMode, type ToolsPolicy } from '../app/toolsSettings';
 import { AddServerForm, setupPanelSx, StatusLine, ToolPage, ToolSwitch, toolkitIcon, useMcpSettings, type McpServer } from './McpServers';
 import { ItemCard, itemCardGridSx } from './ItemCard';
-import { mcpFormDone, McpProposalPanel, useMcpProposal } from './McpProposal';
 import { TerminalFilesystemSummary } from './TerminalApprovalDialog';
 import { BrowserDetails, BrowserStatusLabel } from './BrowserAccess';
 import { browserConfig, browserOn, checkBrowser, loadBrowserStatus, saveBrowserSettings, type BrowserChoice, type BrowserStatus } from '../app/browserSettings';
@@ -175,7 +173,7 @@ const HomeHeading = ({ children }: { children: React.ReactNode }) =>
  * The page the dialog shows instead of the home page: the terminal, a toolkit (added or not), a custom server, adding
  * a custom server, or an agent's suggestion to review.
  */
-type Page = 'terminal' | 'browser' | 'custom' | 'proposal' | `pack:${string}` | `server:${string}` | `account:${string}`;
+type Page = 'terminal' | 'browser' | 'custom' | `pack:${string}` | `server:${string}` | `account:${string}`;
 
 /** What signing in to each provider lets the agent do (design-docs/72). */
 const ACCOUNT_ABOUT: Record<string, string> = {
@@ -202,9 +200,6 @@ export const ToolsAccessButton = () => {
     const loadAccounts = () => accountsApi.list().then(result => setAccounts(result.available ? result.accounts : []))
         .catch(() => setAccounts([]));
     const mcp = useMcpSettings(open && !!config.MCP_AVAILABLE);
-    // An agent's MCP proposal under review (its text turn).
-    const [proposalTurnId, setProposalTurnId] = useState<string>();
-    const proposal = useMcpProposal(proposalTurnId);
 
     const applyPolicy = (next: ToolsPolicy) => {
         setPolicy(next);
@@ -241,22 +236,14 @@ export const ToolsAccessButton = () => {
         return !!saved;
     };
     const go = (next?: Page) => { setPage(next); setDraft({}); mcp.setNotice(''); };
-    const show = (turnId?: string) => {
-        setOpen(true); go(turnId ? 'proposal' : undefined); setProposalTurnId(turnId);
+    const show = () => {
+        setOpen(true); go(undefined);
         void loadPolicy();
         if (config.BROWSER_AVAILABLE) void loadBrowserStatus().then(applyBrowser).catch(() => undefined);
         if (config.MCP_AVAILABLE) { void mcp.load(); void mcp.loadPacks(); void loadAccounts(); }
     };
-    useEffect(() => onToolsDialogRequest(turnId => show(turnId)), [config.MCP_AVAILABLE]);
+    useEffect(() => onToolsDialogRequest(() => show()), [config.MCP_AVAILABLE]);
     useEffect(() => { if (page?.startsWith('pack:')) void mcp.loadPackTools(page.slice('pack:'.length)); }, [page]);
-    // A reviewed proposal closes the dialog once its new servers are connected; one still signing in or
-    // failing stays in view so the user sees why.
-    const proposalAdded = proposal?.form.mcp.add.map(item => item.addedId).filter(Boolean) ?? [];
-    const proposalSettled = !!proposal && mcpFormDone(proposal.form.mcp) && proposalAdded.every(id =>
-        mcp.snapshot?.servers.find(server => server.id === id)?.status === 'connected');
-    useEffect(() => {
-        if (open && proposalSettled) { setOpen(false); setProposalTurnId(undefined); }
-    }, [open, proposalSettled]);
 
     // Tools are the deployment's, the same in a space as in the standard app (design-docs/77).
     if (!config.TOOLS_MODE) return null;
@@ -271,7 +258,6 @@ export const ToolsAccessButton = () => {
         + (config.MCP_AVAILABLE ? (mcp.snapshot ? servers.filter(server => server.enabled).length : config.MCP_SERVERS_ON ?? 0) : 0);
     const error = policyError || mcp.error;
     const modes: [ToolsMode, string][] = [['off', 'Off'], ['ask', 'Ask every time'], ['auto', 'Auto when safe']];
-    const reviewing = !!proposalTurnId && !!config.MCP_AVAILABLE && !!proposal && !mcpFormDone(proposal.form.mcp);
     const canAdd = !!config.MCP_AVAILABLE && !!mcp.snapshot;
     const packServer = (packId: string) => servers.find(server => server.pack === packId);
     const pageOf = (server: McpServer): Page => server.pack && packs.some(pack => pack.id === server.pack) ? `pack:${server.pack}` : `server:${server.id}`;
@@ -283,13 +269,11 @@ export const ToolsAccessButton = () => {
     const shown = page === 'terminal' ? (policy?.available ? page : undefined)
         : page === 'browser' ? (browser?.available ? page : undefined)
         : page === 'custom' ? (canAdd ? page : undefined)
-        : page === 'proposal' ? (reviewing ? page : undefined)
         : shownAccount ? page
         : shownPack || shownServer ? page : undefined;
     const pageTitle = shown === 'terminal' ? t('tools.terminal.name', { defaultValue: 'Terminal' })
         : shown === 'browser' ? t('browser.name', { defaultValue: 'Browser' })
         : shown === 'custom' ? t('tools.add.custom', { defaultValue: 'Custom MCP server' })
-        : shown === 'proposal' ? proposal?.form.title
         : shownAccount ? shownAccount.name
         : shownServer?.name ?? (shownPack ? t(`mcp.pack.${shownPack.id}.name`, { defaultValue: shownPack.name }) : undefined);
     const addPack = async () => { if (shownPack) await mcp.addPack(shownPack.id, draft); };
@@ -336,7 +320,6 @@ export const ToolsAccessButton = () => {
                 {shown === 'terminal' && policy && <TerminalDetails policy={policy} busy={busy} onChange={change} />}
                 {shown === 'browser' && browser && <BrowserDetails status={browser} busy={busy} onChange={changeBrowser}
                     onCheck={async () => { await runBrowser(checkBrowser); }} />}
-                {shown === 'proposal' && <McpProposalPanel turnId={proposalTurnId!} settings={mcp} onDismiss={() => { setProposalTurnId(undefined); go(undefined); }} />}
                 {shownAccount && <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                     <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
                         <Box sx={{ display: 'flex', color: 'primary.main', pt: 0.5, '& svg': { fontSize: 22 } }}><LoginIcon /></Box>
@@ -396,11 +379,6 @@ export const ToolsAccessButton = () => {
                                     : t('tools.modeHint.off', { defaultValue: 'The agent uses no tools.' })}
                             </Typography>
                         </Box>
-                        {reviewing && <Box sx={{ display: 'grid' }}>
-                            <ToolCard icon={<LightbulbOutlinedIcon />} name={proposal!.form.title} onOpen={() => go('proposal')}
-                                status={<Typography component="span" variant="caption" sx={{ color: 'primary.main' }}>
-                                    {t('mcp.form.suggested', { defaultValue: 'Suggested by the agent' })}</Typography>} />
-                        </Box>}
                         <HomeHeading>{t('tools.home.yours', { defaultValue: 'Your tools' })}</HomeHeading>
                         <Box sx={{ ...itemCardGridSx, opacity: mode === 'off' ? 0.6 : 1 }}>
                             {policy?.available && <ToolCard icon={<TerminalIcon />} name={t('tools.terminal.name', { defaultValue: 'Terminal' })}

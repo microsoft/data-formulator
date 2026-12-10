@@ -32,5 +32,6 @@ def test_an_empty_session_starts_ready_to_acquire_data_or_set_up_a_source(agent)
         "meta", "connected_data", "configure", "terminal"}
 
 
-def test_a_connector_form_preloads_configure(agent):
-    assert agent._initial_loaded_skills(DATA, {"connector": "postgres"}) == {"meta", "configure"}
+def test_a_setup_file_on_the_canvas_preloads_configure(agent):
+    on_canvas = {"canvasTarget": {"type": "file", "fileName": "warehouse.connection.json"}}
+    assert agent._initial_loaded_skills(DATA, on_canvas) == {"meta", "configure"}

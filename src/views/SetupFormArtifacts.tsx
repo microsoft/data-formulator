@@ -38,6 +38,7 @@ import { deleteSession, openSession, renameSession } from '../app/sessionThunks'
 import { takeAutoSubmit } from '../app/setupForms';
 import { openSessionInNewTab } from '../app/sessionTabs';
 import { notifyWorkspaceFilesChanged } from '../app/workspaceService';
+import { notifySetupChanged } from '../app/setupFiles';
 import type { ScheduleConfig, ScheduleFormArtifact, SessionsFormArtifact, SetupFormTarget, TextTurn, WorkflowFormArtifact } from '../components/ComponentType';
 import { availableModel, defaultScheduleConfig, ScheduleChanges, scheduleCadence, scheduleFacts, schedulingAvailable as fetchSchedulingAvailable, workflowApi,
     WorkflowSetup, RunInputs, workflowSetupContentSx } from './WorkflowSchedules';
@@ -220,9 +221,24 @@ export const SessionsFormArtifactView: React.FC<{ turn: TextTurn; form: Sessions
 const workflowFilename = (name: string) => `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'workflow'}.workflow.yaml`;
 
 /** A proposed workflow definition: Illustration/YAML views with Save and Run. Inline (non-canvas) inside conversation history. */
-export const WorkflowFormArtifactView: React.FC<{ turn: TextTurn; form: WorkflowFormArtifact; canvas?: boolean }> = ({ turn, form, canvas = false }) => {
-    const { t } = useTranslation();
+/** A workflow proposal stored on a thread turn (sessions from before workflow drafts were files, design-docs/82). */
+export const WorkflowTurnView: React.FC<{ turn: TextTurn; form: WorkflowFormArtifact; canvas?: boolean }> = ({ turn, form, canvas = false }) => {
     const dispatch = useDispatch<AppDispatch>();
+    return <WorkflowFormArtifactView id={turn.id} form={form} canvas={canvas} onSaved={workflow => dispatch(dfActions.updateTextTurn({
+        id: turn.id, form: { ...form, title: workflow.definition.name, workflow } }))} />;
+};
+
+export const WorkflowFormArtifactView: React.FC<{
+    /** Unique per view (a turn's ID, or a setup file's name): it keys the view's elements. */
+    id: string;
+    form: WorkflowFormArtifact;
+    canvas?: boolean;
+    /** The thread node a run started here follows (default: `id`). */
+    parentNodeId?: string;
+    /** The definition was saved to the user's workflows. */
+    onSaved?: (workflow: WorkflowFormArtifact['workflow']) => void;
+}> = ({ id, form, canvas = false, parentNodeId, onSaved }) => {
+    const { t } = useTranslation();
     const proposal = form.workflow;
     const { definition, target } = proposal;
     const workspaceId = useSelector((state: DataFormulatorState) => state.activeWorkspace?.id);
@@ -267,7 +283,7 @@ export const WorkflowFormArtifactView: React.FC<{ turn: TextTurn; form: Workflow
     const scheduleIncomplete = scheduling && (!scheduleConfig.weekdays.length || !scheduleConfig.model_id);
     const change = target ? scheduleChange(target.schedule, proposedSchedule) : null;
     const generation = useRef(0);
-    useEffect(() => { generation.current += 1; return () => { generation.current += 1; }; }, [workspaceId, turn.id]);
+    useEffect(() => { generation.current += 1; return () => { generation.current += 1; }; }, [workspaceId, id]);
     const chooseMode = (next: TargetMode) => {
         setMode(next);
         // A new copy of a scheduled workflow would run alongside it, so it starts unscheduled.
@@ -323,12 +339,12 @@ export const WorkflowFormArtifactView: React.FC<{ turn: TextTurn; form: Workflow
                     {t(`workflow.scheduleChange.${change}`)}</Typography>}
                 <Tabs value={definitionView} onChange={(_, value) => setDefinitionView(value)} aria-label={t('workflow.definitionView')}
                     sx={{ minHeight: 36, borderBottom: 1, borderColor: 'divider', '& .MuiTab-root': { minHeight: 36, px: 1.5, fontSize: textVar.sm, textTransform: 'none' } }}>
-                    <Tab id={`workflow-illustration-${turn.id}`} aria-controls={`workflow-definition-view-${turn.id}`} value="illustration" label={t('workflow.illustration')} />
-                    <Tab id={`workflow-yaml-${turn.id}`} aria-controls={`workflow-definition-view-${turn.id}`} value="yaml" label="YAML" />
+                    <Tab id={`workflow-illustration-${id}`} aria-controls={`workflow-definition-view-${id}`} value="illustration" label={t('workflow.illustration')} />
+                    <Tab id={`workflow-yaml-${id}`} aria-controls={`workflow-definition-view-${id}`} value="yaml" label="YAML" />
                 </Tabs>
             </Box>
         </Box>
-        <Box data-workflow-definition-content role="tabpanel" id={`workflow-definition-view-${turn.id}`} aria-labelledby={`workflow-${definitionView}-${turn.id}`}
+        <Box data-workflow-definition-content role="tabpanel" id={`workflow-definition-view-${id}`} aria-labelledby={`workflow-${definitionView}-${id}`}
             sx={canvas ? { flex: 1, minHeight: 0, overflowY: 'auto', px: { xs: 2, sm: 3 }, pt: 2, pb: 2 } : { pt: 2 }}>
             <Box sx={{ width: '100%', maxWidth: 900, mx: 'auto', ...(definitionView === 'yaml' ? { height: canvas ? '100%' : 480, minHeight: 160 } : {}) }}>
                 {definitionView === 'yaml' ? <MarkdownEditor fileName="definition.workflow.yaml" value={proposal.content} onChange={() => {}} readOnly showToolbar={false} lineWrap /> : <>
@@ -379,7 +395,7 @@ export const WorkflowFormArtifactView: React.FC<{ turn: TextTurn; form: Workflow
                     sx={{ textTransform: 'none', flexShrink: 0, color: 'text.secondary' }} onClick={() => setSetupOpen(true)}>{t('workflow.runWorkflow')}</Button>
             </Box>
         </Box>
-        <Dialog open={saveOpen} onClose={() => !saving && setSaveOpen(false)} fullWidth maxWidth="sm" aria-labelledby={`workflow-save-${turn.id}`}>
+        <Dialog open={saveOpen} onClose={() => !saving && setSaveOpen(false)} fullWidth maxWidth="sm" aria-labelledby={`workflow-save-${id}`}>
             <Box component="form" onSubmit={async event => {
                     event.preventDefault();
                     const path = updating ? target!.id : filename.trim();
@@ -401,13 +417,14 @@ export const WorkflowFormArtifactView: React.FC<{ turn: TextTurn; form: Workflow
                             ...(scheduling ? { schedule: scheduleConfig } : {}) },
                             saved: { path: saved.path, content_hash: saved.content_hash, ...(scheduling ? { scheduled: true } : {}) } };
                         if (!scheduling) delete workflow.definition.schedule;
-                        dispatch(dfActions.updateTextTurn({ id: turn.id, form: { ...form, title: name, workflow } }));
+                        onSaved?.(workflow);
+                        notifySetupChanged();
                         notifyWorkspaceFilesChanged();
                         setSaveOpen(false);
                     } catch (reason) { if (current === generation.current) setSaveError(errorMessage(reason, t('workflow.saveFailed'))); }
                     finally { if (current === generation.current) setSaving(false); }
             }}>
-                <DialogTitle id={`workflow-save-${turn.id}`}>{t('workflow.saveWorkflow')}</DialogTitle>
+                <DialogTitle id={`workflow-save-${id}`}>{t('workflow.saveWorkflow')}</DialogTitle>
                 <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
                     {saveError && <Alert severity="error">{saveError}</Alert>}
                     {target && <TargetChoice target={target} noun={t('setupForm.workflowNoun')} value={mode} onChange={chooseMode} disabled={saving} />}
@@ -431,7 +448,7 @@ export const WorkflowFormArtifactView: React.FC<{ turn: TextTurn; form: Workflow
                         {scheduling ? t('workflow.saveAndSchedule') : updating ? t('workflow.update') : t('app.save')}</Button></DialogActions>
             </Box>
         </Dialog>
-        <Dialog open={setupOpen} onClose={() => !starting && setSetupOpen(false)} fullWidth maxWidth="sm" aria-labelledby={`workflow-setup-${turn.id}`}>
+        <Dialog open={setupOpen} onClose={() => !starting && setSetupOpen(false)} fullWidth maxWidth="sm" aria-labelledby={`workflow-setup-${id}`}>
             <Box component="form" onSubmit={async event => {
                 event.preventDefault();
                 if (starting || busy || readOnly || !hasModel) return;
@@ -440,11 +457,11 @@ export const WorkflowFormArtifactView: React.FC<{ turn: TextTurn; form: Workflow
                     parameter.type === 'number' && values[parameter.name] !== '' ? Number(values[parameter.name]) : values[parameter.name]]));
                 setStarting(true); setError('');
                 // A run started from this definition follows it in the thread.
-                try { await executeWorkflow({ content: proposal.content, setup: { parameters, instructions: instructions.trim() } }, () => setSetupOpen(false), turn.id); }
+                try { await executeWorkflow({ content: proposal.content, setup: { parameters, instructions: instructions.trim() } }, () => setSetupOpen(false), parentNodeId ?? id); }
                 catch (reason) { if (current === generation.current) { setError(errorMessage(reason, t('workflow.runFailed'))); setSetupOpen(false); } }
                 finally { if (current === generation.current) setStarting(false); }
             }}>
-                <DialogTitle id={`workflow-setup-${turn.id}`} sx={{ fontSize: textVar.xl, lineHeight: 1.5, fontWeight: weight(400), overflowWrap: 'anywhere', pb: 2 }}>
+                <DialogTitle id={`workflow-setup-${id}`} sx={{ fontSize: textVar.xl, lineHeight: 1.5, fontWeight: weight(400), overflowWrap: 'anywhere', pb: 2 }}>
                     <Box component="span" sx={{ color: 'text.primary' }}>{t('workflow.runWorkflowPrefix')}</Box>{' '}
                     <Box component="span" sx={{ color: 'primary.main' }}>{definition.name}</Box>
                 </DialogTitle>

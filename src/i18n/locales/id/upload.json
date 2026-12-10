@@ -232,6 +232,10 @@
       "requirements": "Memerlukan Python 3.11+ dan ",
       "requirementsTail": ". Lebih suka pip, conda, atau Docker? Lihat ",
       "otherInstallMethods": "metode instalasi lain"
-    }
+    },
+    "dataSources": "Sumber data",
+    "switchDataSource": "Ganti sumber data",
+    "askAgentTip": "Minta agen mencari dan memuat data",
+    "askAgentPrompt": "Saya ingin bantuan menemukan dan memuat data."
   }
 }

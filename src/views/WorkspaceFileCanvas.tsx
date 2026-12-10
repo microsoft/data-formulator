@@ -33,6 +33,7 @@ import {
 } from '../app/workspaceService';
 import { iconVar, textVar } from '../app/layout';
 import { FileTypeIcon } from '../icons';
+import { setupFileKind } from '../app/setupFiles';
 import { formatCellValue } from './ViewUtils';
 
 const WorkspaceWorkbookPreview = React.lazy(() => import('./WorkspaceWorkbookPreview').then(module => ({
@@ -46,6 +47,7 @@ const WorkspacePdfPreview = React.lazy(() => import('./WorkspacePdfPreview').the
 const HtmlAppPreview = React.lazy(() => import('./HtmlAppPreview'));
 const ReactAppPreview = React.lazy(() => import('./ReactAppPreview'));
 const MapPreview = React.lazy(() => import('../maps/MapPreview'));
+const SetupFileView = React.lazy(() => import('./SetupFileView').then(module => ({ default: module.SetupFileView })));
 const ShareDialog = React.lazy(() => import('../components/ShareDialog'));
 
 const textDrafts = new Map<string, { content: string; savedContent: string; hash: string }>();
@@ -58,18 +60,20 @@ const warnUnsavedDrafts = (event: BeforeUnloadEvent) => {
  * `floatingAppControls`: the host canvas floats its own close button at the top
  * right, so HTML apps can preview full-bleed with floating source/reload buttons.
  */
-export const WorkspaceFileCanvas: FC<{ fileName: string; sourceFile?: File; floatingAppControls?: boolean }> = ({ fileName, sourceFile, floatingAppControls = false }) => {
+export const WorkspaceFileCanvas: FC<{ fileName: string; sourceFile?: File; floatingAppControls?: boolean;
+    /** The host titles the file and owns its actions (a connection's table pane): show only the file, no title or ⋯ bar. */
+    chromeless?: boolean }> = ({ fileName, sourceFile, floatingAppControls = false, chromeless = false }) => {
     const identity = useSelector((state: DataFormulatorState) => state.identity);
     const workspaceId = useSelector((state: DataFormulatorState) => state.activeWorkspace?.id);
     const draftKey = JSON.stringify([identity?.type, identity?.id, workspaceId, fileName]);
     return <WorkspaceFileContent key={`${draftKey}:${!!sourceFile}`} fileName={fileName} draftKey={draftKey} sourceFile={sourceFile}
-        floatingAppControls={floatingAppControls} />;
+        floatingAppControls={floatingAppControls} chromeless={chromeless} />;
 };
 
 /** Automatic repairs of an app the agent just wrote before its errors are left to the user. */
 const MAX_APP_AUTO_FIXES = 2;
 
-const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?: File; floatingAppControls: boolean }> = ({ fileName, draftKey, sourceFile, floatingAppControls }) => {
+const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?: File; floatingAppControls: boolean; chromeless: boolean }> = ({ fileName, draftKey, sourceFile, floatingAppControls, chromeless }) => {
     const { t } = useTranslation();
     const dispatch = useDispatch();
     const mounted = useRef(false);
@@ -118,8 +122,10 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
     const isReactApp = /\.app\.jsx$/i.test(fileName);
     const isMap = /\.map\.json$/i.test(fileName);
     const isApp = isHtml || isReactApp || isMap;
+    // A setup file (a connection, MCP servers, a workflow; design-docs/82) opens as its form, its source behind ⋯.
+    const isSetup = !!setupFileKind(fileName) && !sourceFile;
     const [styleOpen, setStyleOpen] = useState(false);
-    const hasPreview = isMarkdown || isApp;
+    const hasPreview = isMarkdown || isApp || isSetup;
     const [appReloadKey, setAppReloadKey] = useState(0);
     const dirty = textFile !== null && textFile.content !== textFile.savedContent;
     // Only agent-editable workspace apps can be repaired with edit_file.
@@ -318,8 +324,8 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
         autoSaveTimer.current = window.setTimeout(() => void flushAutoSave(), 500);
     };
     useEffect(() => () => window.clearTimeout(autoSaveTimer.current), []);
-    // The map view saves as it goes; only its source editor has Save and Discard.
-    const autoSaves = isMap && mode === 'preview' && !temporary && !sourceFile;
+    // The map view and setup forms save as they go; only their source editor has Save and Discard.
+    const autoSaves = (isMap || isSetup) && mode === 'preview' && !temporary && !sourceFile;
 
     const discard = () => {
         if (!textFile || saving || renaming) return;
@@ -379,7 +385,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
         }} sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: 'background.default', display: 'flex', flexDirection: 'column' }}>
             {/* The file's name at the top left, quiet, as in a code editor; a running app shows none. Its
                 tools float at the top right, as on charts; rename and download sit behind ⋯. */}
-            {!(textFile && isApp && mode === 'preview') && <Box data-file-title title={fileName} sx={{ position: 'absolute', top: 10, left: 20, right: 300,
+            {!chromeless && !(textFile && isApp && mode === 'preview') && <Box data-file-title title={fileName} sx={{ position: 'absolute', top: 10, left: 20, right: 300,
                 zIndex: 9, height: 30, display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0, pointerEvents: 'none' }}>
                 <FileTypeIcon path={fileName} size={16} active activeColor="text.secondary" />
                 <Typography component="span" sx={{ fontSize: '0.8125rem', fontWeight: weight(500), color: 'text.primary', flexShrink: 1, minWidth: 0,
@@ -388,7 +394,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: 'var(--df-font-mono)' }}>{headerMeta}</Typography>}
             </Box>}
             {/* Its text size (that of its Save and Discard buttons) is also what the ⋯ menu sizes itself from. */}
-            <Box data-file-actions sx={{ position: 'absolute', top: 10, right: 20, zIndex: 10, display: 'flex', alignItems: 'center', gap: 0.5,
+            {!chromeless && <Box data-file-actions sx={{ position: 'absolute', top: 10, right: 20, zIndex: 10, display: 'flex', alignItems: 'center', gap: 0.5,
                 fontSize: '0.8125rem' }}>
                 {dirty && !autoSaves && <Box component="span" role="status" aria-label="Unsaved changes" title="Unsaved changes"
                     sx={{ width: 7, height: 7, mr: 0.5, borderRadius: '50%', bgcolor: 'text.secondary' }} />}
@@ -402,12 +408,13 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                         sx={{ ...floatingPillSx, minWidth: 0, height: 30, px: 1.5, borderRadius: '15px', fontSize: '0.8125rem', textTransform: 'none' }}>Discard</Button>
                 </>}
                 {/* Apps and maps open as apps; their source is behind ⋯, with a way back. */}
-                {textFile && isApp && mode === 'edit' && <Button size="small" color="inherit" aria-label={t('htmlApp.backToApp')}
+                {textFile && (isApp || isSetup) && mode === 'edit' && <Button size="small" color="inherit"
+                    aria-label={t(isSetup ? 'setupFile.backToForm' : 'htmlApp.backToApp')}
                     startIcon={<ArrowBackIcon sx={{ fontSize: '16px !important' }} />} onClick={() => setMode('preview')}
                     sx={{ ...floatingPillSx, minWidth: 0, height: 30, px: 1.5, borderRadius: '15px', fontSize: '0.8125rem', textTransform: 'none' }}>
-                    {t(isMap ? 'htmlApp.backToMap' : 'htmlApp.backToApp')}
+                    {t(isSetup ? 'setupFile.backToForm' : isMap ? 'htmlApp.backToMap' : 'htmlApp.backToApp')}
                 </Button>}
-                {textFile && hasPreview && !isApp && <ToggleButtonGroup exclusive value={mode} size="small" aria-label="File view"
+                {textFile && hasPreview && !isApp && !isSetup && <ToggleButtonGroup exclusive value={mode} size="small" aria-label="File view"
                     onChange={(_, value) => { if (value) setMode(value); }}
                     // Same height and pill as the round buttons beside it; the selected half is an inset chip.
                     sx={{ ...floatingPillSx, boxSizing: 'border-box', height: 30, borderRadius: '15px', p: '3px', gap: '2px', alignItems: 'center',
@@ -456,7 +463,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                         <ListItemIcon><EditOutlinedIcon /></ListItemIcon>
                         <ListItemText>{t('canvas.rename', { defaultValue: 'Rename' })}</ListItemText>
                     </MenuItem>}
-                    {textFile && isApp && mode === 'preview' && <MenuItem onClick={() => { setMoreAnchor(null); setMode('edit'); }}>
+                    {textFile && (isApp || isSetup) && mode === 'preview' && <MenuItem onClick={() => { setMoreAnchor(null); setMode('edit'); }}>
                         <ListItemIcon><CodeIcon /></ListItemIcon>
                         <ListItemText>{t('htmlApp.viewSource')}</ListItemText>
                     </MenuItem>}
@@ -465,7 +472,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                         <ListItemText>{t('dataThread.downloadFile', { defaultValue: 'Download file' })}</ListItemText>
                     </MenuItem>
                 </Menu>
-            </Box>
+            </Box>}
             {isPdf && !textFile && <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5, flexShrink: 0,
                 py: 0.25, borderBottom: '1px solid', borderColor: 'divider' }}>
                 <Typography sx={{ minWidth: 72, textAlign: 'center', fontSize: textVar.sm, color: 'text.secondary' }}>
@@ -518,7 +525,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
             {saveError && <Alert severity="error">{saveError}</Alert>}
             <Box sx={{ flex: 1, minHeight: 0, overflow: 'hidden', bgcolor: sunkSurface,
                 // Room for the floating tools, except an app preview, which they float over.
-                pt: textFile && isApp && mode === 'preview' ? 0 : 6, boxSizing: 'border-box' }}>
+                pt: chromeless || (textFile && isApp && mode === 'preview') ? 0 : 6, boxSizing: 'border-box' }}>
                 {!loading && workbookFile && <Suspense fallback={<LoadingStatus label={t('dataThread.loadingFilePreview', { defaultValue: 'Loading file preview...' })} sx={{ height: '100%', p: 2 }} />}>
                     <WorkspaceWorkbookPreview file={workbookFile} fileName={fileName} errorLabel={t('dataThread.previewUnavailable', {
                         defaultValue: 'A quick preview is not available for this file type.',
@@ -536,6 +543,11 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                                 onAskFix={autoFix ? autoFixApp : askAgentToFix} autoFix={autoFix} onHealthy={releaseApp} fixPending={agentBusy} />
                             : <HtmlAppPreview html={textFile.content} title={fileName} reloadKey={appReloadKey}
                                 onAskFix={autoFix ? autoFixApp : askAgentToFix} autoFix={autoFix} onHealthy={releaseApp} fixPending={agentBusy} />}
+                    </Suspense>
+                    : isSetup && mode === 'preview'
+                    ? <Suspense fallback={<LoadingStatus label={t('dataThread.loadingFilePreview', { defaultValue: 'Loading file preview...' })} sx={{ height: '100%', p: 2 }} />}>
+                        <SetupFileView fileName={fileName} content={textFile.content} contentHash={textFile.hash}
+                            onChange={readOnly || saving || renaming ? undefined : updateAndSave} />
                     </Suspense>
                     : isMarkdown && mode === 'preview'
                     ? <Box ref={textScrollRef} sx={{ height: '100%', overflow: 'auto', px: 3, py: 2, boxSizing: 'border-box', fontSize: textVar.md, overflowWrap: 'anywhere', '& img': { maxWidth: '100%' }, '& pre': { overflow: 'auto' }, ...quoteHighlightSx }}>

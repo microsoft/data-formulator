@@ -23,6 +23,7 @@ from data_formulator.analyst.skills.html_app.skill import (
     REACT_APP_SUFFIX, check_app_revision, replace_file_in_place,
 )
 from data_formulator.analyst.skills.map.skill import MAP_SUFFIX, check_map_revision
+from data_formulator.analyst.skills.configure import setup_files
 from data_formulator.analyst.workspace_inputs import WorkspaceInputEngine, workspace_table_input
 from .data_loading import WorkspaceDataLoading
 
@@ -188,6 +189,8 @@ class WorkspaceSkill:
             target = target.strip()
             to_scratch = target.startswith("scratch/")
             filename = target.removeprefix("scratch/") if to_scratch else target.removeprefix("files/")
+            if to_scratch and setup_files.setup_kind(filename):
+                raise ValueError("Setup files (connections, MCP servers, workflows) live under files/")
             content = args.get("content")
             expected_hash = args.get("expected_content_hash")
             patching = "replacements" in args or "append_text" in args
@@ -265,6 +268,10 @@ class WorkspaceSkill:
                 raise ValueError("Output must be a DataFrame, bytes, or UTF-8 text without null bytes")
             if len(encoded) > 128 * 1024 * 1024:
                 raise ValueError("Files must be under 128 MB")
+            # A setup file is known by its name: a plain file that looks like one saves, with a hint (design-docs/82).
+            setup_hint = setup_files.misnamed(filename, encoded.decode("utf-8", errors="replace"),
+                                              original.decode("utf-8", errors="replace") if editing else None) \
+                if len(encoded) <= setup_files.MAX_CHARS * 4 else None
             if to_scratch:
                 ctx.workspace.save_scratch_file(filename, encoded, expected_content_hash=expected_hash if editing else None,
                                                 display_name=display_name)
@@ -275,8 +282,12 @@ class WorkspaceSkill:
                     "path": target, "file_size": len(encoded), "content_hash": hashlib.sha256(encoded).hexdigest(),
                     **({"display_name": display_name} if display_name else {}),
                     "temporary": True, "note": f"Cite it as {target}; code reads it there.",
+                    **({"setup_hint": setup_hint} if setup_hint else {}),
                 }, ensure_ascii=False))
             app = None
+            setup = setup_files.check(filename, content)
+            if setup is not None and display_name is None:
+                display_name = setup["title"]
             if editing:
                 previous = original.decode("utf-8", errors="replace") if len(original) <= 2_000_000 else None
                 app = check_app_revision(filename, previous, content, ctx) or check_map_revision(filename, content, ctx)
@@ -307,9 +318,21 @@ class WorkspaceSkill:
                 **({"app": True, "tables": app["tables"], "warnings": app["warnings"]} if app is not None else {}),
                 **({"color_scales": app["color_scales"]} if app is not None and app.get("color_scales") else {}),
                 **({"replaces": replaces} if replaces else {}),
+                **({"setup": self._setup_result(ctx, setup, metadata.name, content)} if setup is not None else {}),
+                **({"setup_hint": setup_hint} if setup_hint else {}),
                 **self._helper_info(metadata.name),
             }, ensure_ascii=False))
         return ToolResult(text=f"workspace has no tool '{name}'.")
+
+    @staticmethod
+    def _setup_result(ctx, setup: dict[str, Any], name: str, content: str) -> dict[str, Any]:
+        status = SessionFiles(ctx).setup_status(f"files/{name}", content)
+        result = {"kind": setup["kind"], **({"warnings": setup["warnings"]} if setup["warnings"] else {}), "status": status}
+        if setup_files.connects_on_write(status):
+            result["auto_connect"] = True
+            result["note"] = ("It needs nothing from the user and the user lets tools run automatically, so the form "
+                              "opening now connects it by itself: tell the user it is connecting, not to click Connect.")
+        return result
 
     @staticmethod
     def _helper_info(name: str) -> dict[str, Any]:
@@ -346,7 +369,11 @@ class WorkspaceSkill:
             moved = ctx.workspace.rename_workspace_file(name, new_name)
         except FileNotFoundError:
             raise ValueError(f"{source} does not exist. Use list_files to see the workspace files.") from None
+        # A name with a setup ending makes a setup file (design-docs/82): its status says whether it is valid.
+        setup = SessionFiles(ctx).setup_status(f"files/{moved.name}", ctx.workspace.read_workspace_file(moved.name)[1]
+                                               .decode("utf-8", errors="replace")) if setup_files.setup_kind(moved.name) else None
         return {"moved": {"from": source, "to": f"files/{moved.name}"}, "content_hash": moved.content_hash,
+                **({"setup_status": setup} if setup is not None else {}),
                 **WorkspaceSkill._helper_info(moved.name)}
 
     def handle_action(

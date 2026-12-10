@@ -389,21 +389,11 @@
     "showingPreview": "最初の {{count}} 行をプレビューしています",
     "previewRowsNotice": "最初の {{count}} 行のみプレビューしています",
     "maxRows": "最大行数",
-    "addFilter": "フィルターを追加",
-    "filterColumn": "列",
-    "filterValue": "値",
-    "filterValueTo": "終了値",
-    "filterValueSearch": "入力して検索します",
-    "filterOptionsTruncated": "結果が多すぎます。入力して絞り込んでください。",
-    "noValueNeeded": "値は不要です",
-    "opBetween": "BETWEEN",
-    "opContains": "CONTAINS",
-    "refreshPreview": "プレビュー",
-    "noMatchingRows": "現在のフィルターに一致する行がありません",
     "noPreviewAvailable": "利用可能なプレビューがありません",
     "loaded": "読み込み済み",
     "unload": "アンロード",
     "loadTable": "テーブルを読み込みます",
+    "loadFile": "ファイルを読み込みます",
     "sourceMetadata": "ソースメタデータ",
     "noSourceMetadata": "ソースメタデータがありません",
     "columnsCount": "列",
@@ -415,8 +405,7 @@
       "partial": "一部",
       "unavailable": "利用不可",
       "not_synced": "未同期"
-    },
-    "loadInNewSession": "新しいセッションに読み込みます"
+    }
   },
   "canvas": {
     "close": "キャンバスを閉じます"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}}分",
     "timeHours": "{{count}}時間",
     "timeYesterday": "昨日",
-    "timeDays": "{{count}}日"
+    "timeDays": "{{count}}日",
+    "addConnectorShort": "コネクタを追加",
+    "browseAll": "すべて参照",
+    "openInFullView": "全画面表示で開く"
   },
   "workflow": {
     "title": "ワークフロー",
@@ -1473,6 +1465,29 @@
     "delete": "削除",
     "scheduleMoved": "スケジュールはワークフローの一部になりました。変更するにはワークフローのスケジュールボタンを使ってください。"
   },
+  "setupFile": {
+    "backToForm": "フォームに戻る",
+    "mcpTitle": "MCP サーバー",
+    "connectionFailed": "接続に失敗しました: {{error}}",
+    "invalid": "このファイルは修正が必要です: {{error}}",
+    "unreadable": "このセットアップファイルを読み込めません（{{error}}）。ソースで修正するか、エージェントに依頼してください。",
+    "localCommand": "サンドボックスの外で、お使いのコンピューター上でコマンドを実行します。",
+    "legacyForm": "このフォームは以前のバージョンの Data Formulator のものです。エージェントにもう一度設定を依頼してください。",
+    "state": {
+      "needsReview": "確認待ち",
+      "connected": "接続済み",
+      "failed": "接続に失敗",
+      "invalid": "修正が必要",
+      "applied": "適用済み",
+      "pending": "未適用",
+      "added": "追加済み",
+      "toAdd": "未追加",
+      "saved": "保存済み",
+      "unsaved": "変更は未保存",
+      "notSaved": "未保存",
+      "unknownTarget": "{{revises}} はあなたのワークフローではありません"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "エージェントに修正を依頼",
     "askedAgentToFix": "エージェントに送信しました",
@@ -1729,11 +1744,6 @@
       "animate": "アニメーション",
       "none": "なし"
     },
-    "frame": "表示範囲",
-    "frames": {
-      "data": "データ",
-      "basemap": "地図全体"
-    },
     "show": "表示",
     "selectedCount": "{{count}} 件を選択",
     "clearSelection": "選択を解除",
@@ -1766,8 +1776,34 @@
     "closeStyle": "スタイルパネルを閉じる",
     "titleLabel": "タイトル",
     "projection": "投影法",
-    "basemap": "ベースマップ",
-    "streetMap": "道路地図",
+    "kind": "地図",
+    "kinds": {
+      "drawn": "描画",
+      "streets": "道路地図"
+    },
+    "where": "範囲",
+    "areas": {
+      "data": "データに合わせる",
+      "world": "世界",
+      "us": "アメリカ合衆国",
+      "places": "場所を選ぶ…"
+    },
+    "placesHint": "国または米国の州を追加",
+    "usStates": "米国の州",
+    "countries": "国",
+    "outside": "範囲外",
+    "outsides": {
+      "faded": "淡色",
+      "hidden": "非表示",
+      "shown": "表示"
+    },
+    "streetLook": "道路",
+    "streetLooks": {
+      "colour": "カラー",
+      "lines": "線画",
+      "light": "ライトグレー",
+      "dark": "ダークグレー"
+    },
     "graticule": "経緯線",
     "automatic": "自動",
     "showLayer": "{{name}} を表示",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "正積円錐",
       "azimuthalEqualArea": "正積方位",
       "stereographic": "平射",
-      "transverseMercator": "横メルカトル"
-    },
-    "basemaps": {
-      "world": "世界の国",
-      "world-detailed": "世界の国（詳細）",
-      "us-states": "米国の州",
-      "us-counties": "米国の郡",
-      "none": "なし"
-    },
-    "tiles": {
-      "none": "なし（オフライン）",
-      "light": "明るい道路地図",
-      "dark": "暗い道路地図",
-      "streets": "道路地図"
+      "transverseMercator": "横メルカトル",
+      "planar": "平面図 (x/y)"
     },
     "methods": {
       "continuous": "連続",

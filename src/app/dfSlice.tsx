@@ -1240,12 +1240,6 @@ const focusAfterInterruption = (drafts: DraftNode[] | undefined, focusedId: Focu
     return interrupted ? { type: 'draft', draftId: interrupted.id } : focusedId;
 };
 
-/** The connector form owned by a text turn, if that turn holds one. */
-const connectorFormOf = (state: DataFormulatorState, turnId: string) => {
-    const form = state.textTurns.find(turn => turn.id === turnId)?.form;
-    return form?.kind === 'connector' ? form : undefined;
-};
-
 export const dataFormulatorSlice = createSlice({
     name: 'dataFormulatorSlice',
     initialState: initialState,
@@ -2423,11 +2417,6 @@ export const dataFormulatorSlice = createSlice({
             let dataLoaderType = action.payload.dataLoaderType;
             let params = action.payload.params;
             state.dataLoaderConnectParams[dataLoaderType] = params;
-            const form = connectorFormOf(state, dataLoaderType.replace(/^connector-form:/, ''));
-            if (form?.draft && dataLoaderType.startsWith('connector-form:')) {
-                form.draft.revision += 1;
-                form.draft.changedByAgent = [];
-            }
         },
         updateDataLoaderConnectParam: (state, action: PayloadAction<{dataLoaderType: string, paramName: string, paramValue: string}>) => {
             let dataLoaderType = action.payload.dataLoaderType;
@@ -2437,11 +2426,6 @@ export const dataFormulatorSlice = createSlice({
             let paramName = action.payload.paramName;
             let paramValue = action.payload.paramValue;
             state.dataLoaderConnectParams[dataLoaderType][paramName] = paramValue;
-            const form = connectorFormOf(state, dataLoaderType.replace(/^connector-form:/, ''));
-            if (form?.draft && dataLoaderType.startsWith('connector-form:')) {
-                form.draft.revision += 1;
-                form.draft.changedByAgent = form.draft.changedByAgent.filter(name => name !== paramName);
-            }
         },
         deleteDataLoaderConnectParams: (state, action: PayloadAction<string>) => {
             let dataLoaderType = action.payload;
@@ -2540,51 +2524,6 @@ export const dataFormulatorSlice = createSlice({
             const turn = state.textTurns.find(a => a.id === id);
             if (turn) Object.assign(turn, patch);
         },
-        selectConnectorFormSource: (state, action: PayloadAction<{ id: string; sourceType: string; title: string; fields: string[]; revision?: number; prefilled?: Record<string, string> }>) => {
-            const { id, sourceType, title, fields } = action.payload;
-            const form = connectorFormOf(state, id);
-            const connector = form?.connector;
-            if (form?.draft && action.payload.revision !== undefined && form.draft.revision !== action.payload.revision) {
-                form.draft.conflict = true;
-                return;
-            }
-            if (!connector || connector.status === 'connected' || connector.sourceType === sourceType) return;
-            connector.sourceType = sourceType;
-            delete connector.prefilled;
-            if (action.payload.prefilled) connector.prefilled = action.payload.prefilled;
-            delete connector.connectorId;
-            delete connector.connectionName;
-            if (form) {
-                form.title = title;
-                form.draft = {
-                    revision: (form.draft?.revision ?? 0) + 1,
-                    fields, changedByAgent: [], conflict: false,
-                };
-                delete state.dataLoaderConnectParams[`connector-form:${id}`];
-            }
-        },
-        initializeConnectorDraft: (state, action: PayloadAction<{ id: string; fields: string[] }>) => {
-            const form = connectorFormOf(state, action.payload.id);
-            if (!form || form.connector.status === 'connected') return;
-            if (!form.draft) form.draft = { revision: 0, fields: [], changedByAgent: [], conflict: false };
-            form.draft.fields = action.payload.fields;
-        },
-        patchConnectorDraft: (state, action: PayloadAction<{ id: string; revision: number; values: Record<string, string> }>) => {
-            const { id, revision, values } = action.payload;
-            const form = connectorFormOf(state, id);
-            if (!form?.draft || form.connector.status === 'connected') return;
-            if (form.draft.revision !== revision) {
-                form.draft.conflict = true;
-                return;
-            }
-            const key = `connector-form:${id}`;
-            const params = state.dataLoaderConnectParams[key] ??= {};
-            const fields = Object.keys(values).filter(name => form.draft!.fields.includes(name) && typeof values[name] === 'string');
-            for (const name of fields) params[name] = values[name];
-            form.draft.revision += 1;
-            form.draft.changedByAgent = fields;
-            form.draft.conflict = false;
-        },
         removeTextTurn: (state, action: PayloadAction<string>) => {
             const turnId = action.payload;
             const turn = state.textTurns.find(a => a.id === turnId);
@@ -2596,7 +2535,6 @@ export const dataFormulatorSlice = createSlice({
                 candidate.id !== turnId && candidate.parentNodeId === turn.parentNodeId);
             const hasProducedArtifacts = !!turn && threadGraphOf(state).childrenOf(turnId).length > 0;
             state.textTurns = state.textTurns.filter(a => a.id !== turnId);
-            delete state.dataLoaderConnectParams[`connector-form:${turnId}`];
             // Removing the only reply to a question reopens it.
             if (turn?.prompt && parentTurn?.answered && !hasSiblingTurns && !hasProducedArtifacts) {
                 parentTurn.answered = false;

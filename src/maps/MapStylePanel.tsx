@@ -2,25 +2,25 @@
 // Licensed under the MIT License.
 
 /**
- * The map's style panel: the user edits the view (projection, basemap, tiles) and each
+ * The map's style panel: the user edits the view (drawn or street map, where, style, projection) and each
  * layer's marks and encodings (show as, colour field, scheme, classes, size, opacity),
  * like Tableau's Marks card. Edits patch the file's JSON, keeping keys the panel does not know.
  */
 
 import React, { FC, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, Checkbox, Collapse, IconButton, MenuItem, Select, Slider, Switch, TextField, Tooltip, Typography } from '@mui/material';
+import { Autocomplete, Box, Checkbox, Collapse, IconButton, MenuItem, Select, Slider, Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 
-import { layerGeoSet } from './geography';
+import { AREA_PLACES, countryId, layerGeoSet } from './geography';
 import { BIVARIATE_SCHEMES, CATEGORICAL_SCHEMES, DIVERGING_SCHEMES, SEQUENTIAL_SCHEMES } from './scales';
 import { bindChannel, boundField, channelBinding, CHOICE_CHANNELS, compatibleTemplates, switchTemplate, TEMPLATE_DEFS, TEMPLATES, type Encoding, type TemplateName } from './templates';
-import { BASEMAPS, CLASS_METHODS, FLOW_DIRECTIONS, MAP_STYLES, PROJECTIONS, TILES, type LayerType, type MapSpec, type MapStyleName, type Row } from './spec';
-import { mapStyle, viewStyleName } from './styles';
+import { areaOutside, CLASS_METHODS, FLOW_DIRECTIONS, isGeoFile, isUsArea, MAP_STYLES, normalizeMap, OUTSIDES, PROJECTIONS, STREET_LOOKS, type GeographyName, type LayerType, type MapSpec, type MapStyleName, type Row } from './spec';
+import { mapStyle } from './styles';
 import { themeIconUrl, useThemeChoices } from '../views/ChartThemePicker';
 import { weight } from '../app/tokens';
 
@@ -28,7 +28,7 @@ type Raw = Record<string, any>;
 
 const builtInSet = (name: string) => name.startsWith('countries') ? 'countries' : name;
 
-/** Pin each keyed layer's boundaries when the basemap that implied them changes. */
+/** Pin each keyed layer's boundaries when the geography that implied them changes. */
 export function pinJoins(draft: Raw, from: string, to: string) {
     for (const layer of Array.isArray(draft.layers) ? draft.layers : []) {
         for (const location of [layer, layer.from, layer.to]) {
@@ -38,6 +38,19 @@ export function pinJoins(draft: Raw, from: string, to: string) {
         }
     }
 }
+
+/** The boundaries an area implies (the panel's view of MapSpec.boundaries, before layers say more). */
+const boundariesOf = (area: unknown): GeographyName => isGeoFile(area) ? area : isUsArea(area) ? 'us-states' : 'world';
+
+/** The Where menu's entry for an area. */
+const areaChoice = (area: unknown): string =>
+    area === undefined ? 'data' : area === 'world' ? 'world' : isGeoFile(area) ? area
+        : Array.isArray(area) && area.length === 1 && countryId(area[0]) === 'USA' ? 'us' : 'places';
+
+/** A place as the picker lists it: a country's ISO alpha-3, or a state's US-XX. */
+const placeId = (place: string): string => /^US-/i.test(place) ? place.toUpperCase() : countryId(place) ?? place;
+
+const DEFAULT_STYLE: MapStyleName = 'dark';
 
 /** Mark types a layer can switch between with its current fields. */
 export function compatibleTypes(layer: Raw): LayerType[] {
@@ -170,14 +183,24 @@ export const MapStylePanel: FC<{
         mutate(draft);
         onChange(`${JSON.stringify(draft, null, 2)}\n`);
     };
-    const view = raw.view ?? {};
+    // Earlier maps' keys (basemap, geography, tiles, background, fit) are read, and saved back, in today's terms.
+    const current = normalizeMap(raw);
+    const view = (current.view ?? {}) as Raw;
+    const streets = typeof view.streets === 'string';
     const setView = (key: string, value: unknown) => patch(draft => {
+        const before = boundariesOf(view.area);
+        Object.assign(draft, normalizeMap(draft));
         draft.view = { ...(draft.view ?? {}) };
         if (value === undefined || value === '') delete draft.view[key]; else draft.view[key] = value;
-        // A new projection or basemap reframes the map.
-        if (key === 'projection' || key === 'basemap') { delete draft.view.center; delete draft.view.zoom; delete draft.view.rotate; }
-        // Layers keep joining the boundaries they joined before: US states stay states on a world basemap.
-        if (key === 'basemap') pinJoins(draft, view.basemap ?? 'world', (value as string | undefined) ?? 'world');
+        // Where the map is, its projection, or a switch between drawn and street map reframes it.
+        if (key === 'area' || key === 'projection' || key === 'streets') { delete draft.view.center; delete draft.view.zoom; delete draft.view.rotate; }
+        if (key === 'area') {
+            // A projection made for another place (Albers USA, a plan's) gives way to the new area's own.
+            if (draft.view.projection === 'albersUsa' || draft.view.projection === 'planar') delete draft.view.projection;
+            if (!Array.isArray(value)) delete draft.view.outside;
+            // Layers keep joining the boundaries they joined before: US states stay states on a world map.
+            pinJoins(draft, before, boundariesOf(value));
+        }
     });
     const rawLayers: Raw[] = Array.isArray(raw.layers) ? raw.layers : [];
     const setLayer = (index: number, mutate: (layer: Raw) => void) => patch(draft => mutate(draft.layers[index]));
@@ -206,56 +229,77 @@ export const MapStylePanel: FC<{
                 <TextField size="small" fullWidth value={raw.title ?? ''} disabled={readOnly} onChange={event => patch(draft => { draft.title = event.target.value; })}
                     slotProps={{ htmlInput: { 'aria-label': t('map.titleLabel'), style: { fontSize: '0.78rem', padding: '4px 8px' } } }} />
             </Row>
-            <Row label={t('map.projection')}>
-                <Select size="small" value={view.projection ?? ''} displayEmpty disabled={readOnly || (view.tiles && view.tiles !== 'none')} sx={selectSx}
-                    inputProps={{ 'aria-label': t('map.projection') }} onChange={event => setView('projection', event.target.value || undefined)}>
-                    <MenuItem value="" sx={itemSx}>{t('map.automatic')}</MenuItem>
-                    {PROJECTIONS.map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.projections.${name}`)}</MenuItem>)}
+            <Row label={t('map.kind')}>
+                <ToggleButtonGroup size="small" exclusive value={streets ? 'streets' : 'drawn'} disabled={readOnly || view.projection === 'planar'}
+                    onChange={(_, kind) => kind && setView('streets', kind === 'streets' ? view.streets ?? (mapStyle(view.style).mode === 'dark' ? 'dark' : 'lines') : undefined)}
+                    sx={{ '& .MuiToggleButton-root': { py: 0.25, px: 1.25, fontSize: '0.72rem', textTransform: 'none' } }}>
+                    <ToggleButton value="drawn">{t('map.kinds.drawn')}</ToggleButton>
+                    <ToggleButton value="streets">{t('map.kinds.streets')}</ToggleButton>
+                </ToggleButtonGroup>
+            </Row>
+            <Row label={t('map.where')}>
+                <Select size="small" value={areaChoice(view.area)} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.where') }}
+                    onChange={event => {
+                        const choice = event.target.value;
+                        setView('area', choice === 'data' ? undefined : choice === 'world' ? 'world' : choice === 'us' ? ['USA'] : choice === 'places' ? [] : choice);
+                    }}>
+                    <MenuItem value="data" sx={itemSx}>{t('map.areas.data')}</MenuItem>
+                    {/* A street map is a local map. */}
+                    <MenuItem value="world" disabled={streets} sx={itemSx}>{t('map.areas.world')}</MenuItem>
+                    <MenuItem value="us" sx={itemSx}>{t('map.areas.us')}</MenuItem>
+                    <MenuItem value="places" sx={itemSx}>{t('map.areas.places')}</MenuItem>
+                    {isGeoFile(view.area) && <MenuItem value={view.area} sx={itemSx}>{view.area.slice('files/'.length)}</MenuItem>}
                 </Select>
             </Row>
-            <Row label={t('map.basemap')}>
-                <Select size="small" value={view.basemap ?? 'world'} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.basemap') }}
-                    onChange={event => setView('basemap', event.target.value === 'world' ? undefined : event.target.value)}>
-                    {BASEMAPS.map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.basemaps.${name}`)}</MenuItem>)}
+            {areaChoice(view.area) === 'places' && <Row label={t('map.places')}>
+                <Autocomplete multiple size="small" fullWidth disabled={readOnly} options={AREA_PLACES} disableCloseOnSelect
+                    value={(view.area as string[]).map(place => AREA_PLACES.find(item => item.id === placeId(place)) ?? { id: place, name: place, state: false })}
+                    groupBy={item => item.state ? t('map.usStates') : t('map.countries')}
+                    getOptionLabel={item => item.name} isOptionEqualToValue={(a, b) => a.id === b.id}
+                    onChange={(_, items) => setView('area', items.map(item => item.id))}
+                    slotProps={{ chip: { size: 'small' } }}
+                    sx={{ '& .MuiInputBase-root': { fontSize: '0.74rem', py: '2px !important' }, '& .MuiChip-root': { height: 20, fontSize: '0.7rem' } }}
+                    renderInput={params => <TextField {...params} placeholder={(view.area as string[]).length ? '' : t('map.placesHint')}
+                        slotProps={{ htmlInput: { ...params.inputProps, 'aria-label': t('map.places') } }} />} />
+            </Row>}
+            {/* A drawn map fades or hides what lies outside its places (a US map in Albers USA draws only the US); a street map shows its own. */}
+            {!streets && Array.isArray(view.area) && view.area.length > 0 && !(isUsArea(view.area) && !view.projection) && <Row label={t('map.outside')}>
+                <Select size="small" value={areaOutside(view)} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.outside') }}
+                    onChange={event => setView('outside', event.target.value === 'faded' ? undefined : event.target.value)}>
+                    {OUTSIDES.map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.outsides.${name}`)}</MenuItem>)}
                 </Select>
-            </Row>
-            <Row label={t('map.frame')}>
-                <Select size="small" value={view.fit ?? 'data'} disabled={readOnly || !!view.center} sx={selectSx} inputProps={{ 'aria-label': t('map.frame') }}
-                    onChange={event => setView('fit', event.target.value === 'data' ? undefined : event.target.value)}>
-                    {(['data', 'basemap'] as const).map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.frames.${name}`)}</MenuItem>)}
+            </Row>}
+            {streets ? <Row label={t('map.streetLook')}>
+                <Select size="small" value={view.streets} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.streetLook') }}
+                    onChange={event => setView('streets', event.target.value)}>
+                    {STREET_LOOKS.map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.streetLooks.${name}`)}</MenuItem>)}
                 </Select>
-            </Row>
-            <Row label={t('map.streetMap')}>
-                <Select size="small" value={view.tiles ?? 'none'} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.streetMap') }}
-                    onChange={event => setView('tiles', event.target.value === 'none' ? undefined : event.target.value)}>
-                    {TILES.map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.tiles.${name}`)}</MenuItem>)}
-                </Select>
-            </Row>
-            <Row label={t('map.graticule')}>
-                <Switch size="small" checked={!!view.graticule} disabled={readOnly} onChange={event => setView('graticule', event.target.checked || undefined)}
-                    slotProps={{ input: { 'aria-label': t('map.graticule') } }} />
-            </Row>
+            </Row> : <>
+                <Row label={t('map.mapStyle')}>
+                    <Select size="small" value={view.style ?? DEFAULT_STYLE} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.mapStyle') }}
+                        renderValue={value => <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><StyleSwatch name={value as MapStyleName} />{t(`map.styles.${value}`)}</Box>}
+                        onChange={event => setView('style', event.target.value === DEFAULT_STYLE ? undefined : event.target.value)}>
+                        {MAP_STYLES.map(name => <MenuItem key={name} value={name} sx={{ ...itemSx, gap: 1 }}><StyleSwatch name={name} />{t(`map.styles.${name}`)}</MenuItem>)}
+                    </Select>
+                </Row>
+                <Row label={t('map.projection')}>
+                    <Select size="small" value={view.projection ?? ''} displayEmpty disabled={readOnly} sx={selectSx}
+                        inputProps={{ 'aria-label': t('map.projection') }} onChange={event => setView('projection', event.target.value || undefined)}>
+                        <MenuItem value="" sx={itemSx}>{t('map.automatic')}</MenuItem>
+                        {PROJECTIONS.filter(name => name !== 'planar' || isGeoFile(view.area)).map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.projections.${name}`)}</MenuItem>)}
+                    </Select>
+                </Row>
+                <Row label={t('map.graticule')}>
+                    <Switch size="small" checked={!!view.graticule} disabled={readOnly} onChange={event => setView('graticule', event.target.checked || undefined)}
+                        slotProps={{ input: { 'aria-label': t('map.graticule') } }} />
+                </Row>
+            </>}
             <Row label={t('map.placeNames')}>
                 <Switch size="small" checked={view.labels !== false} disabled={readOnly} onChange={event => setView('labels', event.target.checked ? undefined : false)}
                     slotProps={{ input: { 'aria-label': t('map.placeNames') } }} />
             </Row>
 
             <Typography sx={{ ...sectionSx, mt: 2 }}>{t('map.look')}</Typography>
-            <Row label={t('map.mapStyle')}>
-                <Select size="small" value={viewStyleName(view)} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.mapStyle') }}
-                    renderValue={value => <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><StyleSwatch name={value as MapStyleName} />{t(`map.styles.${value}`)}</Box>}
-                    onChange={event => patch(draft => {
-                        draft.view = { ...(draft.view ?? {}) };
-                        const name = event.target.value as MapStyleName;
-                        // Street tiles follow the style's light or dark look.
-                        if (draft.view.tiles === 'light' || draft.view.tiles === 'dark') draft.view.tiles = mapStyle(name).tiles;
-                        // The style is left unset when the view would take it anyway.
-                        delete draft.view.style;
-                        if (viewStyleName(draft.view) !== name) draft.view.style = name;
-                    })}>
-                    {MAP_STYLES.map(name => <MenuItem key={name} value={name} sx={{ ...itemSx, gap: 1 }}><StyleSwatch name={name} />{t(`map.styles.${name}`)}</MenuItem>)}
-                </Select>
-            </Row>
             <Row label={t('map.theme')}>
                 <Select size="small" value={view.theme ?? ''} displayEmpty disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.theme') }}
                     renderValue={value => value ? (themeChoices.find(choice => (choice.id ?? 'none') === value)?.label ?? value) : t('map.appTheme')}

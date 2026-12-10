@@ -449,13 +449,29 @@ class SessionFiles:
         note = (self.session_view(path) or {}).get("note") if path.startswith(names.SESSION) else None
         if path.startswith(WORKFLOWS):
             origin = (self.workflows().get(path) or {}).get("origin")
-            note = ("Read-only. To revise it, including its schedule, propose the complete revised definition with propose_workflow"
-                    + (f' and replaces="{path}".' if origin == "user" else
-                       "; built-in and server workflows are not replaced, so the user saves the revision as a new workflow."))
+            note = ("Read-only. To revise it, including its schedule, write the complete revised definition to "
+                    "files/<name>.workflow.yaml" + (f' with revises: "{path}".' if origin == "user" else
+                    "; built-in and server workflows are not replaced, so the user saves the revision as a new workflow."))
+        if path.startswith("files/") and (setup := self.setup_status(path, text)) is not None:
+            result["setup_status"] = setup
         note = note or app_note
         if note:
             result["note"] = note
         return result
+
+    def setup_status(self, path: str, text: str) -> dict[str, Any] | None:
+        """A setup file's status (design-docs/82), computed now from the user's connections, MCP servers or
+        workflows; ``None`` for other files."""
+        from data_formulator.analyst.skills.configure import setup_files
+
+        if setup_files.setup_kind(path) is None:
+            return None
+        try:
+            from data_formulator.analyst.skills.configure.forms import identity_of
+            identity = identity_of(self.ctx)
+        except ValueError:
+            identity = None
+        return setup_files.status(path, text, identity)
 
     def _read_large(self, path: str, offset: int, limit: int, size: int) -> dict[str, Any]:
         chunk, cut = _fit([line + "\n" for _, line in islice(self.iter_lines(path), offset - 1, offset - 1 + limit)])

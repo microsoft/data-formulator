@@ -389,21 +389,11 @@
     "showingPreview": "La vista previa muestra las primeras {{count}} filas",
     "previewRowsNotice": "La vista previa solo muestra las primeras {{count}} filas",
     "maxRows": "Máximo de filas",
-    "addFilter": "Añadir filtro",
-    "filterColumn": "Columna",
-    "filterValue": "Valor",
-    "filterValueTo": "Hasta",
-    "filterValueSearch": "Introducir y buscar",
-    "filterOptionsTruncated": "Los resultados están truncados; escribe para acotar la búsqueda",
-    "noValueNeeded": "No se necesita ningún valor",
-    "opBetween": "ENTRE",
-    "opContains": "CONTIENE",
-    "refreshPreview": "Vista previa",
-    "noMatchingRows": "Ninguna fila coincide con los filtros actuales",
     "noPreviewAvailable": "No hay vista previa disponible",
     "loaded": "Cargado",
     "unload": "Descargar",
     "loadTable": "Cargar tabla",
+    "loadFile": "Cargar archivo",
     "sourceMetadata": "Metadatos de la fuente",
     "noSourceMetadata": "No hay metadatos de la fuente",
     "columnsCount": "columnas",
@@ -415,8 +405,7 @@
       "partial": "Parcial",
       "unavailable": "No disponible",
       "not_synced": "No sincronizado"
-    },
-    "loadInNewSession": "Cargar en una sesión nueva"
+    }
   },
   "canvas": {
     "close": "Cerrar lienzo"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}} min",
     "timeHours": "{{count}} h",
     "timeYesterday": "ayer",
-    "timeDays": "hace {{count}} d"
+    "timeDays": "hace {{count}} d",
+    "addConnectorShort": "Añadir conector",
+    "browseAll": "Explorar todo",
+    "openInFullView": "Abrir en vista completa"
   },
   "workflow": {
     "title": "Flujos de trabajo",
@@ -1473,6 +1465,29 @@
     "delete": "Eliminar",
     "scheduleMoved": "Las programaciones ahora forman parte de los flujos de trabajo: usa el botón de programación del flujo de trabajo para cambiarla."
   },
+  "setupFile": {
+    "backToForm": "Volver al formulario",
+    "mcpTitle": "Servidores MCP",
+    "connectionFailed": "Error de conexión: {{error}}",
+    "invalid": "Hay que corregir este archivo: {{error}}",
+    "unreadable": "No se puede leer este archivo de configuración ({{error}}). Corrígelo en su código fuente o pídeselo al agente.",
+    "localCommand": "Ejecuta un comando en tu equipo, fuera de cualquier sandbox.",
+    "legacyForm": "Este formulario es de una versión anterior de Data Formulator. Pide al agente que lo configure de nuevo.",
+    "state": {
+      "needsReview": "Listo para revisar",
+      "connected": "Conectado",
+      "failed": "Error de conexión",
+      "invalid": "Hay que corregirlo",
+      "applied": "Aplicado",
+      "pending": "Aún no aplicado",
+      "added": "Añadido",
+      "toAdd": "Aún no añadido",
+      "saved": "Guardado",
+      "unsaved": "Cambios sin guardar",
+      "notSaved": "Aún no guardado",
+      "unknownTarget": "{{revises}} no es uno de tus flujos de trabajo"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "Pedir al agente que lo corrija",
     "askedAgentToFix": "Enviado al agente",
@@ -1729,11 +1744,6 @@
       "animate": "Animado",
       "none": "Ninguna"
     },
-    "frame": "Encuadre",
-    "frames": {
-      "data": "Datos",
-      "basemap": "Mapa completo"
-    },
     "show": "Mostrar",
     "selectedCount": "{{count}} seleccionados",
     "clearSelection": "Borrar selección",
@@ -1766,8 +1776,34 @@
     "closeStyle": "Cerrar el panel de estilo",
     "titleLabel": "Título",
     "projection": "Proyección",
-    "basemap": "Mapa base",
-    "streetMap": "Mapa de calles",
+    "kind": "Mapa",
+    "kinds": {
+      "drawn": "Dibujado",
+      "streets": "Mapa de calles"
+    },
+    "where": "Dónde",
+    "areas": {
+      "data": "Ajustar a los datos",
+      "world": "Mundo",
+      "us": "Estados Unidos",
+      "places": "Elegir lugares…"
+    },
+    "placesHint": "Añadir países o estados de EE. UU.",
+    "usStates": "Estados de EE. UU.",
+    "countries": "Países",
+    "outside": "Exterior",
+    "outsides": {
+      "faded": "Atenuado",
+      "hidden": "Oculto",
+      "shown": "Visible"
+    },
+    "streetLook": "Calles",
+    "streetLooks": {
+      "colour": "En color",
+      "lines": "Líneas",
+      "light": "Gris claro",
+      "dark": "Gris oscuro"
+    },
     "graticule": "Retícula",
     "automatic": "Automático",
     "showLayer": "Mostrar {{name}}",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "Cónica equivalente",
       "azimuthalEqualArea": "Azimutal equivalente",
       "stereographic": "Estereográfica",
-      "transverseMercator": "Mercator transversa"
-    },
-    "basemaps": {
-      "world": "Países del mundo",
-      "world-detailed": "Países del mundo (detallado)",
-      "us-states": "Estados de EE. UU.",
-      "us-counties": "Condados de EE. UU.",
-      "none": "Ninguno"
-    },
-    "tiles": {
-      "none": "Ninguno (sin conexión)",
-      "light": "Calles claras",
-      "dark": "Calles oscuras",
-      "streets": "Calles"
+      "transverseMercator": "Mercator transversa",
+      "planar": "Plano (x/y)"
     },
     "methods": {
       "continuous": "Continuo",

@@ -228,30 +228,13 @@ export const cardRadius = (soft: string) => `var(--df-card-radius, ${soft})`;
 /** A selection ring around a focused thread card: 2px, finer and in the full colour when sharp. */
 export const selectionRing = (color: string) => `0 0 0 var(--df-ring-width, 2px) ${color}`;
 
-/** A selected picture (a chart thumbnail): only its ring, or where the look draws one, a full outline on its edge. A
- *  rule or wash would lie over the picture itself. The outline is `--df-selection-outline` wide, laid over the item's
- *  `border` (px; 0 for a borderless item, which takes it just outside). */
+/** A selected item: only its ring, or where the look draws one, a full outline on its edge (no wash, so a card keeps
+ *  its own fill). The outline is `--df-selection-outline` wide, laid over the item's `border` (px; 0 for a borderless
+ *  item, which takes it just outside). */
 export const selectionOutline = (color: string, border = 0) => ({
     boxShadow: selectionRing(color),
     outlineStyle: 'solid', outlineColor: color,
     outlineWidth: 'var(--df-selection-outline, 0px)', outlineOffset: `-${border}px`,
-});
-
-/** The selected item: its outline (`selectionOutline`), plus where the look draws them, a solid rule down its left
- *  side and a faint wash, both in `color` (overflow cannot clip them away from the box). The rule
- *  (`--df-selection-rule` wide) and wash (`--df-selection-tint` of the colour, multiplied so text keeps its contrast)
- *  are an `::after` overlay. All are 0 in the soft look. The item must be positioned. */
-export const selectionMark = (color: string, border = 0) => ({
-    ...selectionOutline(color, border),
-    '&::after': {
-        // Drawn only where the look turns it on, so the soft look composites exactly as before.
-        display: 'var(--df-selection-overlay, none)',
-        content: '""', position: 'absolute', inset: `-${border}px`, pointerEvents: 'none', zIndex: 2,
-        // Multiplied on a light page so text keeps its contrast; the dark look screens it (lightens) instead.
-        mixBlendMode: 'var(--df-selection-blend, multiply)',
-        background: `linear-gradient(${color}, ${color}) left / var(--df-selection-rule, 0px) 100% no-repeat, `
-            + `color-mix(in srgb, ${color} var(--df-selection-tint, 0%), transparent)`,
-    },
 });
 
 /** The meta voice: short system text (section labels, counts, kinds, key hints). The soft look keeps the call

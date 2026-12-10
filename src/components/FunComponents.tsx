@@ -18,13 +18,13 @@ export const InlineLoadingStatus: React.FC<{ label: string; size?: 'compact' | '
     </Box>
 );
 
-export const LoadingStatus: React.FC<{ label: string; sx?: SxProps<Theme> }> = ({ label, sx }) => (
+export const LoadingStatus: React.FC<{ label: string; size?: 'compact' | 'standard'; sx?: SxProps<Theme> }> = ({ label, size = 'standard', sx }) => (
     <Box role="status" sx={[
         { minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
             gap: 1.5, color: 'text.secondary' },
         ...(Array.isArray(sx) ? sx : sx ? [sx] : []),
     ]}>
-        <Typography sx={{ fontSize: 14, textAlign: 'center', overflowWrap: 'anywhere', maxWidth: '100%' }}>
+        <Typography sx={{ fontSize: size === 'compact' ? 12 : 14, textAlign: 'center', overflowWrap: 'anywhere', maxWidth: '100%' }}>
             {label}
         </Typography>
         <LinearProgress aria-label={label}

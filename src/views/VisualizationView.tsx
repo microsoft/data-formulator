@@ -58,10 +58,10 @@ import { buildDictTableFromWorkspace } from '../app/tableThunks';
 import embed from 'vega-embed';
 import { Chart, DictTable, EncodingItem, EncodingMap, FieldItem, FieldSemanticsInfo, FormArtifact, TextTurn, chartTitleFits } from '../components/ComponentType';
 import { WorkflowProgress } from './WorkflowPanel';
-import { ScheduleFormArtifactView, SessionsFormArtifactView, WorkflowFormArtifactView } from './SetupFormArtifacts';
+import { ScheduleFormArtifactView, SessionsFormArtifactView, WorkflowTurnView } from './SetupFormArtifacts';
 import { McpFormSummary } from '../components/McpProposal';
 import { SignInFormCard } from '../components/SignInFormCard';
-import { ConnectorFormCard } from '../components/ConnectorFormCard';
+import { ConnectedSourceOverview } from '../components/ConnectedSourceOverview';
 import { ConversationCanvas } from './ConversationCanvas';
 
 import TerminalIcon from '@mui/icons-material/Terminal';
@@ -322,7 +322,7 @@ const DataOperationCanvas: FC<{ operation: DataOperation }> = ({ operation }) =>
 };
 
 const FormArtifactCanvas: FC<{ turn: TextTurn; form: FormArtifact }> = ({ turn, form }) => {
-    const dispatch = useDispatch();
+    const { t } = useTranslation();
     const setupCanvas = (content: React.ReactNode) => (
         <Box id="vis-view-canvas" sx={{ width: '100%', height: '100%', overflow: 'auto', bgcolor: 'background.default' }}>
             <Box sx={{ width: '100%', maxWidth: 624, mx: 'auto', px: { xs: 2, sm: 3, md: 4 }, pt: { xs: 2, md: 3 }, pb: { xs: 3, md: 4 }, boxSizing: 'border-box' }}>
@@ -333,7 +333,7 @@ const FormArtifactCanvas: FC<{ turn: TextTurn; form: FormArtifact }> = ({ turn, 
 
     switch (form.kind) {
         case 'workflow':
-            return <WorkflowFormArtifactView key={turn.id} turn={turn} form={form} canvas />;
+            return <WorkflowTurnView key={turn.id} turn={turn} form={form} canvas />;
         case 'schedule':
             return setupCanvas(<ScheduleFormArtifactView key={turn.id} turn={turn} form={form} />);
         case 'sessions':
@@ -343,28 +343,15 @@ const FormArtifactCanvas: FC<{ turn: TextTurn; form: FormArtifact }> = ({ turn, 
         case 'signin':
             return setupCanvas(<SignInFormCard key={turn.id} turn={turn} form={form} />);
         case 'connector': {
-            const connected = form.connector.status === 'connected';
-            return (
-                <Box id="vis-view-canvas" sx={{ width: '100%', height: '100%', overflow: connected ? 'hidden' : 'auto', bgcolor: 'background.default' }}>
-                    <Box sx={{ width: '100%', maxWidth: connected ? 'none' : 624,
-                        height: connected ? '100%' : 'auto', mx: 'auto',
-                        px: { xs: 2, sm: 3, md: 4 }, pt: { xs: 2, md: 3 }, pb: { xs: 3, md: 4 }, boxSizing: 'border-box' }}>
-                        <ConnectorFormCard
-                            key={turn.id}
-                            messageId={turn.id}
-                            prompt={form.connector}
-                            variant="bare"
-                            onResolved={(resolution) => {
-                                dispatch(dfActions.updateTextTurn({
-                                    id: turn.id,
-                                    answered: true,
-                                    form: { ...form, connector: { sourceType: form.connector.sourceType, ...resolution } },
-                                }));
-                            }}
-                        />
-                    </Box>
+            // A connection form from before connections were setup files (design-docs/82): what it connected, or a note.
+            const { status, connectorId } = form.connector;
+            if (status === 'connected' && connectorId) return (
+                <Box id="vis-view-canvas" sx={{ width: '100%', height: '100%', overflow: 'hidden', bgcolor: 'background.default',
+                    px: { xs: 2, sm: 3, md: 4 }, pt: { xs: 2, md: 3 }, pb: { xs: 3, md: 4 }, boxSizing: 'border-box' }}>
+                    <ConnectedSourceOverview key={connectorId} connectorId={connectorId} />
                 </Box>
             );
+            return setupCanvas(<Typography sx={{ fontSize: textVar.sm, color: 'text.secondary' }}>{t('setupFile.legacyForm')}</Typography>);
         }
     }
 };

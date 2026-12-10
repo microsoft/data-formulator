@@ -13,7 +13,7 @@ import type { Theme } from '@mui/material';
 import { useSelector } from 'react-redux';
 import { DataFormulatorState } from '../app/dfSlice';
 import { getCachedChart } from '../app/chartCache';
-import { readWorkspaceTextFile } from '../app/workspaceService';
+import { downloadWorkspaceFile, readWorkspaceTextFile } from '../app/workspaceService';
 import { isMapFile } from '../icons';
 import { ink } from '../app/tokens';
 
@@ -118,27 +118,33 @@ export const MiniWindow: React.FC<{ width?: number; layout?: AppLayout }> = ({ w
 
 // ── Map outline ──
 
-/** The silhouette a map miniature draws, from its spec's basemap and projection. */
+/** The silhouette a map miniature draws, from its spec's area and projection. */
 export interface MapOutline { d: string; globe: boolean }
 
 const mapOutlines = new Map<string, Promise<MapOutline | null>>();
 
-/** A map's basemap silhouette as an SVG path in a 48×36 box (loaded lazily, cached per basemap and projection). */
+/** A map's places as a silhouette, an SVG path in a 48×36 box (loaded lazily, cached per area and projection). */
 function loadMapOutline(source: string): Promise<MapOutline | null> {
-    let spec: { view?: { basemap?: string; projection?: string; tiles?: string } };
+    let spec: { view?: Record<string, unknown> };
     try { spec = JSON.parse(source); } catch { return Promise.resolve(null); }
-    const view = spec?.view ?? {};
-    const key = JSON.stringify([view.basemap, view.projection, view.tiles]);
+    const raw = spec?.view && typeof spec.view === 'object' ? spec.view : {};
+    const key = JSON.stringify([raw.area, raw.geography ?? raw.basemap, raw.projection, raw.streets ?? raw.background ?? raw.tiles]);
     let outline = mapOutlines.get(key);
     if (!outline) {
-        outline = Promise.all([import('d3'), import('../maps/geography'), import('../maps/MapRenderer')]).then(async ([d3, geography, renderer]) => {
-            const basemap = (view.basemap ?? 'world') as never;
-            const setName = geography.basemapGeoSet(basemap) ?? 'countries';
-            const set = await geography.loadGeoSet(setName === 'countries-detailed' ? 'countries' : setName);
+        outline = Promise.all([import('d3'), import('../maps/geography'), import('../maps/MapRenderer'), import('../maps/spec')]).then(async ([d3, geography, renderer, specs]) => {
+            const view = specs.normalizeView(raw) as { area?: unknown; projection?: string; streets?: string };
+            const setName = specs.isGeoFile(view.area) ? view.area : specs.isUsArea(view.area) ? 'us-states' : 'countries';
+            const document = setName.startsWith('files/') ? JSON.parse(await (await downloadWorkspaceFile(setName.slice('files/'.length))).text()) : null;
+            const set = document
+                ? geography.customGeoSet(setName, document, undefined, view.projection === 'planar' ? geography.planarFrame(document) : undefined)
+                : await geography.loadGeoSet(setName as never);
             const projectionName = renderer.viewProjection(view as never);
             const projection = renderer.makeProjection(projectionName);
             const globe = projectionName === 'orthographic';
-            const target = set.outline ?? { type: 'FeatureCollection', features: set.features };
+            // A few places draw alone; otherwise the whole set's land.
+            const inArea = geography.areaMembership(view.area, set.name);
+            const listed = inArea ? set.features.filter(item => inArea(String(item.properties.id))) : [];
+            const target = listed.length ? { type: 'FeatureCollection', features: listed } : set.outline ?? { type: 'FeatureCollection', features: set.features };
             if (globe) projection.rotate([-10, -25, 0]).fitExtent([[2, 2], [46, 34]], { type: 'Sphere' } as never);
             else projection.fitExtent([[2, 2], [46, 34]], target as never);
             return { d: d3.geoPath(projection)(target as never) ?? '', globe };

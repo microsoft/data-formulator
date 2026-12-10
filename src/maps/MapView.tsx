@@ -32,14 +32,15 @@ import { resolvedChartTheme } from '../app/savedThemes';
 import { COUNTRY_DETAIL_SETS, countryDetail, loadGeoSet, type BoundaryNote, type GeoSet, type WorldBoundaries } from './geography';
 import { MapLegend } from './MapLegend';
 import { defaultWorldProjection, MapRenderer, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
+import { VECTOR_ATTRIBUTION } from './vectorTiles';
 import { buildLayer, controlDomain, initialParams, type LayerModel, type Mark, type Params } from './model';
 import { formatter, toNumber, type LegendModel } from './scales';
 import type { FieldAnnotation } from './semantics';
 import { frameBackground, themeInk, viewStyle } from './styles';
-import { isParamRef, type Control, type MapSpec, type Row, type TooltipField } from './spec';
+import { isParamRef, streetTiles, type Control, type MapSpec, type Row, type TooltipField } from './spec';
 import { bottomInset, chooseLayout, EDGE, panelTop, ROW_GAP, ROW_PADDING, ROW_WIDTH, rowFit, rowRoom, topRightPanelTop, TOGGLE_SPACE, WIDGET_WIDTH, ZOOM_SPACE,
     type Box as PanelBox, type MapLayout, type Size } from './layout';
-import { ambientShadow, paper, weight } from '../app/tokens';
+import { ambientShadow, weight } from '../app/tokens';
 
 const WORLD_BANK_BOUNDARIES_URL = 'https://datacatalog.worldbank.org/search/dataset/0038272/world-bank-official-boundaries';
 export interface MapViewProps {
@@ -78,7 +79,12 @@ export interface MapViewProps {
 }
 
 /** A drawn map, for taking its picture: where its fitted area falls, and drawing what waits for the next frame. */
-export interface MapDrawn { fittedBounds: () => [number, number, number, number] | null; drawNow: () => void }
+export interface MapDrawn {
+    fittedBounds: () => [number, number, number, number] | null;
+    drawNow: () => void;
+    /** Resolves once a vector street map under the map has drawn what is in view. */
+    settled: () => Promise<void>;
+}
 
 export interface MapCategoryColors {
     /** The session's solve and pins; the map solves its own values against them and records nothing. */
@@ -193,7 +199,7 @@ export const MapView: FC<MapViewProps> = (rawProps) => {
     const [override, setOverride] = useState<'flat' | 'globe' | null>(null);
     // An edit to the saved projection takes over from the viewer's choice.
     useEffect(() => setOverride(null), [saved.projection]);
-    const world = (saved.basemap ?? 'world').startsWith('world') && !(saved.tiles && saved.tiles !== 'none') && viewProjection(saved) !== 'albersUsa';
+    const world = rawProps.spec.boundaries === 'world' && !streetTiles(saved) && viewProjection(saved) !== 'albersUsa';
     const savedGlobe = viewProjection(saved) === 'orthographic';
     const globe = override ? override === 'globe' : savedGlobe;
     const spec = useMemo(() => !override || globe === savedGlobe ? rawProps.spec : {
@@ -219,7 +225,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const below = still && legendBelow;
     // The title, legends and credit: on the canvas and in a still picture.
     const panels = interactive || still;
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
     const style = framedStyle(spec.view);
     const ink = useMemo(() => themeInk(spec.view.theme ?? defaultTheme), [spec.view.theme, defaultTheme]);
     // The theme's role colours and ordinal ramp, for category values named by role or ordered by level.
@@ -227,8 +233,10 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const sessionColors = categoryColors?.session;
     const [size, setSize] = useState({ width: 0, height: 0 });
     const panelSide = panelSideFor(size.width, size.height);
+    // Over a street map, missing values are a mid grey: the drawn style's pale no-data grey is the colour of its water and roads.
+    const noDataInk = streetTiles(spec.view) ? (style.mode === 'dark' ? '#6c737a' : '#a0a5aa') : style.noData;
     const context = useMemo(() => ({
-        annotations, palette: { ...ink?.palette, noData: style.noData, surface: style.land, roles: categoryInk.roles }, panelSide,
+        annotations, palette: { ...ink?.palette, noData: noDataInk, surface: style.land, roles: categoryInk.roles }, panelSide,
         // A map knows every value it colours: it solves them against the session's colours, which go first, and records nothing.
         categoryColors: sessionColors ? (field: string, annotation: FieldAnnotation | undefined, domain: string[], palette: readonly string[], surface?: string) => {
             // Colours rank against the theme's surface, as on the canvas; the land only moves one it would hide.
@@ -237,7 +245,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             const session = use ? { ...sessionColors, assignment: solveCategoryColors([use, ...contextUses(sessionColors.assignment)], sessionColors.assignment) } : sessionColors;
             return sessionValueColors(session, field, annotation, domain, mapInk).colors;
         } : undefined,
-    }), [annotations, ink, categoryInk, style.noData, style.land, sessionColors, panelSide]);
+    }), [annotations, ink, categoryInk, noDataInk, style.land, sessionColors, panelSide]);
     // A theme's title ink and font, on light styles (dark styles keep their own light ink).
     const titleInk = style.mode === 'light' ? ink : undefined;
     // Zoomed in, world boundaries draw from finer levels (same ids), loaded as the zoom first calls for them. The
@@ -259,7 +267,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         return (set: GeoSet, worldWidth: number): GeoSet => {
             const own = COUNTRY_DETAIL_SETS.indexOf(set.name as never);
             if (own < 0) return set;
-            const wanted = countryDetail(worldWidth, basemapRef.current);
+            const wanted = countryDetail(worldWidth);
             const finest = ([2, 1] as const).find(level => level <= wanted && level > own && detailSets[level]);
             if (!finest) return set;
             const key = `${set.name}:${finest}`;
@@ -268,9 +276,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             return found;
         };
     }, [detailSets]);
-    const basemapName = spec.view.basemap ?? 'world';
-    const basemapRef = useRef(basemapName);
-    basemapRef.current = basemapName;
+    // Whether the street tiles drawn are vector ones (their credit differs from the raster tiles').
+    const [vectorDrawn, setVectorDrawn] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
     const svgRef = useRef<SVGSVGElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -363,9 +370,9 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         ? layers.map((layer, index) => layer.selectionFilter?.layer === selectionRows.layerId ? buildLayer(spec, layer, data, params, geoSets, selectionRows, context) : baseModels[index])
         : baseModels, [selectionRows, baseModels, layers, spec, data, params, geoSets, context]);
     const basemap = useMemo(() => {
-        const name = spec.view.basemap ?? 'world';
-        return name === 'none' ? null : geoSets[name === 'world' ? 'countries' : name === 'world-detailed' ? 'countries-detailed' : name] ?? null;
-    }, [spec.view.basemap, geoSets]);
+        const name = spec.boundaries;
+        return name === 'none' ? null : geoSets[name === 'world' ? 'countries' : name] ?? null;
+    }, [spec.boundaries, geoSets]);
     // A space's own world boundaries (the UN's): their notes show while the regions they are about are on the map.
     const boundarySet = basemap?.boundaries ? basemap : models.find(model => model.geoSet?.boundaries)?.geoSet ?? null;
     const boundarySetRef = useRef(boundarySet);
@@ -391,7 +398,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         const renderer = new MapRenderer(svgRef.current, canvasRef.current, {
             onHover, onClick, onDynamicLegends: setDynamicLegends,
             onLasso: selected => { setSelection(selected); setLasso(false); },
-            onScale: worldWidth => setDetail(countryDetail(worldWidth, basemapRef.current)),
+            onScale: worldWidth => setDetail(countryDetail(worldWidth)),
+            onTileSource: setVectorDrawn,
             onFrame: inView => {
                 const set = boundarySetRef.current;
                 const notes = set?.boundaries?.notes ?? [];
@@ -426,6 +434,9 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const columnControls = spec.controls.filter((control, index) => index !== timeControlIndex && control.type !== 'details' && control.type !== 'stats');
     const sideControls = spec.controls.filter(control => control.type === 'details' || control.type === 'stats');
     const headerHeight = panels && (spec.title || spec.subtitle) ? measuredHeader.height + 4 : 0;
+    // Where the title sits (top 12, left 16; see the header below), for the street map's names to keep clear of.
+    const titleBox = useMemo<[number, number, number, number] | undefined>(() => headerHeight && measuredHeader.width
+        ? [16, 12, 16 + measuredHeader.width, 12 + measuredHeader.height] : undefined, [headerHeight, measuredHeader.width, measuredHeader.height]);
     // The map reframes on new data or layers, not when a filter, frame, or selection changes its marks.
     const fitVersion = useMemo(() => ++fitCounter, [spec.layers, data, loadedGeoSets]);
 
@@ -476,9 +487,14 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         return key ? String(row[key] ?? '∅') : '';
     })).filter(Boolean))).slice(0, 12);
 
-    const tiles = spec.view.tiles && spec.view.tiles !== 'none' ? TILE_STYLES[spec.view.tiles] : null;
+    const tileStyle = streetTiles(spec.view);
+    const tiles = tileStyle ? TILE_STYLES[tileStyle] : null;
+    // The title sits on the map: over streets, a fuller halo keeps the roads and water out of its letters.
+    const titleHalo = tiles ? `0 0 2px ${style.background}, 0 0 5px ${style.background}, 0 0 10px ${style.background}, 0 0 16px ${style.background}`
+        : `0 0 4px ${style.background}, 0 0 8px ${style.background}`;
     // World boundaries carry their source and the UN-style disclaimer (World Bank Official Boundaries, CC BY 4.0).
-    const worldBoundaries = !!basemap?.name.startsWith('countries') || models.some(model => !!model.geoSet?.name.startsWith('countries'));
+    // Credited where the map draws the World Bank's countries: a drawn world map, or regions joined to them (a street map draws its own borders).
+    const worldBoundaries = (!!basemap?.name.startsWith('countries') && !streetTiles(spec.view)) || models.some(model => !!model.geoSet?.name.startsWith('countries'));
     const spaceBoundaries = boundarySet?.boundaries;
     const boundaryNotes = spaceBoundaries ? notesInView.split(',').filter(Boolean).map(index => spaceBoundaries.notes?.[Number(index)]).filter((note): note is BoundaryNote => !!note) : [];
     const hasLegendItems = legends.length > 0 || unplaced > 0 || noData || !!footer;
@@ -549,7 +565,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         element.querySelectorAll('[data-map-item]').forEach(item => observer.observe(item));
         return () => observer.disconnect();
     }, [placement, rowOrder.length, controlsExpanded, firstRow?.count, controlsMinimized]);
-    const layoutKey = JSON.stringify([size, fitVersion, headerHeight, columnControls.length, legendCount, timeControlIndex,
+    // The title's width too: it settles once its font loads, and labels and marks must keep clear of all of it.
+    const layoutKey = JSON.stringify([size, fitVersion, headerHeight, measuredHeader.width, columnControls.length, legendCount, timeControlIndex,
         sideControls.filter(control => control.type === 'stats').length, interactive, layout, legendJoins, legendCorner, compactRow, widgetsHeight, footerLine]);
     useLayoutEffect(() => {
         const container = containerRef.current;
@@ -577,8 +594,9 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         // Nothing reaches the renderer before the panel has a size: its marks (bubble sizes) depend on it, and a first
         // drawing at another size would animate into place.
         if (!size.width || !size.height) return;
-        rendererRef.current?.update({ view: spec.view, basemap, models, selection, hidden, highlight, interactive, obstacles, fitVersion, detail: detailFor }, !stepped && !still);
-    }, [spec.view, basemap, models, selection, hidden, highlight, interactive, obstacles, fitVersion, detailFor, timeValue, size.width, size.height]);
+        rendererRef.current?.update({ view: spec.view, geography: basemap, models, selection, hidden, highlight, interactive, obstacles, title: titleBox,
+            fitVersion, detail: detailFor, language: i18n.language }, !stepped && !still);
+    }, [spec.view, basemap, models, selection, hidden, highlight, interactive, obstacles, titleBox, fitVersion, detailFor, timeValue, size.width, size.height, i18n.language]);
 
     // Drop a selection whose marks are gone (filtered out).
     useEffect(() => {
@@ -626,8 +644,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
 
     // Choose the layout: when the map opens, when what it shows changes (its projection, layers, data, controls,
     // legend, title), or when the panel is resized by more than a third; never on a filter, a frame, or a zoom.
-    const decisionKey = JSON.stringify([fitVersion, viewProjection(spec.view), spec.view.basemap ?? 'world', spec.view.tiles ?? 'none',
-        spec.view.center, spec.view.zoom, spec.view.rotate, spec.view.fit, pin ?? 'auto', controlsKey, hasLegendCard, footerLine, !!(spec.title || spec.subtitle)]);
+    const decisionKey = JSON.stringify([fitVersion, viewProjection(spec.view), spec.view.area, spec.view.streets,
+        spec.view.center, spec.view.zoom, spec.view.rotate, pin ?? 'auto', controlsKey, hasLegendCard, footerLine, !!(spec.title || spec.subtitle)]);
     useLayoutEffect(() => {
         const renderer = rendererRef.current;
         const container = containerRef.current;
@@ -652,7 +670,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         const zoomBox: PanelBox = zoom && zoom.width > 0
             ? [zoom.left - origin.left, zoom.top - origin.top, zoom.right - origin.left, zoom.bottom - origin.top].map(Math.round) as PanelBox
             : [size.width - EDGE - 34, size.height - bottomRight - reserveBottomRight - 170, size.width - EDGE, size.height - bottomRight - reserveBottomRight];
-        const scene: Scene = { view: spec.view, basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion };
+        const scene: Scene = { view: spec.view, geography: basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion };
         const next = chooseLayout({
             width: size.width, height: size.height, header, items, legend, stats, fixed: interactive ? [zoomBox] : [], creditLine: creditLines, reserveTopRight, bottomRight, pin,
             timelineOnly: rowOrder.length === 1 && rowOrder[0] === 'timeline',
@@ -664,7 +682,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const pending = panels && decided?.key !== decisionKey;
     useEffect(() => {
         if (onDrawn && rendererReady && size.width > 0 && !pending) onDrawn({
-            fittedBounds: () => rendererRef.current?.fittedBounds() ?? null, drawNow: () => rendererRef.current?.drawNow() });
+            fittedBounds: () => rendererRef.current?.fittedBounds() ?? null, drawNow: () => rendererRef.current?.drawNow(),
+            settled: () => rendererRef.current?.settled() ?? Promise.resolve() });
     });
 
     const legendHover = (layerIds: string[]) => (item: { value?: string; from?: number; to?: number } | null) => {
@@ -731,7 +750,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             }) : undefined} />)}
         </Box>
         {noData && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-            <Box sx={{ width: 12, height: 12, borderRadius: '2px', bgcolor: style.noData }} />
+            <Box sx={{ width: 12, height: 12, borderRadius: '2px', bgcolor: noDataInk }} />
             <Typography sx={{ fontSize: '0.66rem', color: 'text.secondary' }}>{t('map.noData')}</Typography>
         </Box>}
         {unplaced > 0 && <Tooltip title={unplacedSample.length ? t('map.notMatched', { keys: unplacedSample.join(', ') }) : ''}>
@@ -752,10 +771,10 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             maxWidth: 'calc(100% - 32px)', pointerEvents: 'none' }}>
             {spec.title && <Typography component="h2" sx={{ fontSize: '1.05rem', fontWeight: 650, color: titleInk?.primary ?? 'text.primary', lineHeight: 1.3,
                 maxWidth: reserveTopRight && size.width ? size.width - 16 - reserveTopRight : undefined,
-                fontFamily: titleInk?.font, letterSpacing: '-0.005em', textShadow: `0 0 4px ${style.background}, 0 0 8px ${style.background}` }}>{spec.title}</Typography>}
+                fontFamily: titleInk?.font, letterSpacing: '-0.005em', textShadow: titleHalo }}>{spec.title}</Typography>}
             {spec.subtitle && <Typography sx={{ fontSize: '0.8rem', color: titleInk?.secondary ?? 'text.secondary', fontFamily: titleInk?.font,
                 ...(!spec.title && reserveTopRight && size.width ? { maxWidth: size.width - 16 - reserveTopRight } : {}),
-                textShadow: `0 0 4px ${style.background}` }}>{spec.subtitle}</Typography>}
+                textShadow: tiles ? titleHalo : `0 0 4px ${style.background}` }}>{spec.subtitle}</Typography>}
         </Box>}
 
         {/* Controls and the timeline in one box: beside the map, under the title, or along the bottom (in a row, its first row,
@@ -890,7 +909,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             {/* With no button to open, the notes are printed. */}
             {spaceBoundaries && !interactive && boundaryNotes.map(note => <Typography key={note.text} data-map-boundary-note sx={{ ...footnoteSx, whiteSpace: 'normal' }}>{note.text}</Typography>)}
         </Box>}
-        {tiles && <Typography sx={{ position: 'absolute', right: 8, bottom: 4, fontSize: '0.62rem', color: 'text.secondary', bgcolor: paper(0.7), px: 0.5 }}>{tiles.attribution}</Typography>}
+        {tiles && <Typography sx={{ position: 'absolute', right: 8, bottom: 4, maxWidth: '45%', textAlign: 'right', fontSize: '0.62rem', color: 'text.secondary', bgcolor: theme => alpha(theme.palette.background.paper, 0.7), px: 0.5 }}>{vectorDrawn ? VECTOR_ATTRIBUTION : tiles.attribution}</Typography>}
         {interactive && viewProjection(spec.view) === 'orthographic' && size.width > 0 && <Typography sx={{ position: 'absolute', right: EDGE + ZOOM_SPACE,
             // Above a legend that shares the corner.
             bottom: legendCorner === 'bottom-right' ? (tiles ? 30 : 16) + legendSize.height + 6 : 18,
@@ -907,7 +926,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             mx: 2, pt: 1, pb: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
             {legends.map(({ legend, key }) => <MapLegend key={key} legend={legend} thin />)}
             {noData && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, alignSelf: 'flex-end', pb: '2px' }}>
-                <Box sx={{ width: 10, height: 10, borderRadius: '2px', bgcolor: style.noData }} />
+                <Box sx={{ width: 10, height: 10, borderRadius: '2px', bgcolor: noDataInk }} />
                 <Typography sx={{ fontSize: '0.66rem', color: 'text.secondary' }}>{t('map.noData')}</Typography>
             </Box>}
             {notes && <Box sx={{ ml: 'auto', maxWidth: '45%', minWidth: 160, alignSelf: 'flex-end', textAlign: 'right' }}>

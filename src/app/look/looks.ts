@@ -83,9 +83,9 @@ const soft: LookSpec = {
         '--df-pill-line': null, '--df-card-radius': null,
         '--df-meta-font': null, '--df-meta-tracking': null, '--df-meta-case': null, '--df-meta-scale': null,
         '--df-quiet-style': null, '--df-canvas-pattern': null, '--df-canvas-pattern-size': null,
-        '--df-selection-outline': null, '--df-selection-rule': null, '--df-selection-tint': null, '--df-selection-overlay': null,
+        '--df-selection-outline': null,
         '--df-thread-inset': null, '--df-thread-row-pr': null, '--df-thread-entry-pr': null, '--df-thread-inner-pr': null, '--df-thread-text-inset': null,
-        '--df-ink-rgb': null, '--df-paper-rgb': null, '--df-selection-blend': null, '--df-weight-shift': null, '--df-surface-sunk': null, '--df-text-muted': null,
+        '--df-ink-rgb': null, '--df-paper-rgb': null, '--df-weight-shift': null, '--df-surface-sunk': null, '--df-text-muted': null,
         '--df-reading-text': null, '--df-reading-quiet': null, '--df-reading-wash': null,
     },
     mode: 'light',
@@ -133,14 +133,14 @@ const sharp: LookSpec = {
         '--df-quiet-style': 'normal',
         // A dot grid on the soft grid's 24px rhythm, as faint as its lines: texture, never competing with content.
         '--df-canvas-pattern': 'radial-gradient(rgba(0, 0, 0, 0.1) 0.75px, transparent 1px)', '--df-canvas-pattern-size': '24px 24px',
-        // The selected item: outlined in its colour, a rule down its left side, a faint wash (tokens.ts `selectionMark`).
-        '--df-selection-outline': '1px', '--df-selection-rule': '2px', '--df-selection-tint': '6%', '--df-selection-overlay': 'block',
+        // The selected item: outlined in its colour (tokens.ts `selectionOutline`).
+        '--df-selection-outline': '1px',
         // One left edge in the thread for card borders, thumbnails, the prompt rule and unboxed agent text.
         '--df-thread-inset': '0px', '--df-thread-text-inset': '0px',
         // Cards run to the column's right edge (2px left for a selected thumbnail's outline) instead of mirroring the
         // rail's gutter there: about 20px more width per column.
         '--df-thread-row-pr': '2px', '--df-thread-entry-pr': '2px', '--df-thread-inner-pr': '0px',
-        '--df-ink-rgb': null, '--df-paper-rgb': null, '--df-selection-blend': null, '--df-weight-shift': null, '--df-surface-sunk': null, '--df-text-muted': null,
+        '--df-ink-rgb': null, '--df-paper-rgb': null, '--df-weight-shift': null, '--df-surface-sunk': null, '--df-text-muted': null,
         '--df-reading-text': null, '--df-reading-quiet': null, '--df-reading-wash': null,
     },
     mode: 'light',
@@ -189,9 +189,6 @@ const dark: LookSpec = {
         '--df-surface-sunk': '#1f242b', '--df-text-muted': '#b4bbc6',
         // Report prose (reportThemes.ts): its warm near-black text, quieter quotes and tables, and code wash.
         '--df-reading-text': '#d9dde3', '--df-reading-quiet': '#b6bdc8', '--df-reading-wash': '#1f242b',
-        // A selection's wash lightens on a dark page (multiplying would darken it away).
-        // The selection is its outline and rule; no coloured wash, so the card keeps the slate fill.
-        '--df-selection-blend': 'screen', '--df-selection-tint': '0%',
     },
     mode: 'dark',
     palette: {

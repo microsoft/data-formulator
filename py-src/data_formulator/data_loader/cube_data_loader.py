@@ -210,6 +210,9 @@ class CubeDataLoader(ExternalDataLoader):
             "cube_type": cube.get("type", "cube"),
             "columns": self._fields(cube),
         }
+        title = (cube.get("title") or "").strip()
+        if title and title != cube["name"]:
+            metadata["display_name"] = title
         description = (cube.get("description") or "").strip() or cube.get("title")
         if description:
             metadata["description"] = description

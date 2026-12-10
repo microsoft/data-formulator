@@ -11,13 +11,14 @@ import * as d3 from 'd3';
 import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
 import { isBlank } from '../data/types';
-import { stateAbbr, type GeoSet } from './geography';
+import { areaMembership, stateAbbr, toPlanar, type GeoSet } from './geography';
 import { currentWorldBoundaries } from './worldBoundaries';
 import { featureAnchor } from './model';
 import { frameBackground, viewStyle, type MapStyle } from './styles';
 import type { LayerModel, LonLat, Mark } from './model';
 import { arrowPath, CATEGORICAL_SCHEMES, DIVERGING_SCHEMES, SEQUENTIAL_SCHEMES, formatter, rampOnSurface, type LegendModel } from './scales';
-import type { Layer, MapView, ProjectionName } from './spec';
+import { areaOutside, isGeoFile, isUsArea, streetTiles, type Layer, type MapView, type ProjectionName } from './spec';
+import { localizeLabels, paintDarkStreets, paintLineStreets, quietPlaceNames, vectorAvailable, waterNamesWhenNear, vectorCamera, vectorStyleUrl } from './vectorTiles';
 
 export interface Hit {
     layerId: string;
@@ -27,7 +28,8 @@ export interface Hit {
 
 export interface Scene {
     view: MapView;
-    basemap: GeoSet | null;
+    /** The map's geography: its regions, borders and place names (null for none). */
+    geography: GeoSet | null;
     models: LayerModel[];
     selection: { layerId: string; keys: Set<string> } | null;
     /** Categories hidden from the legend, per layer. */
@@ -39,12 +41,16 @@ export interface Scene {
     fitVersion?: number;
     /** Floating panels ([x0, y0, x1, y1] in pixels): the map may nudge aside, but stays naturally sized. */
     obstacles?: [number, number, number, number][];
+    /** The title and subtitle's box: unlike the panels it has no backing, so a street map's names must leave it clear. */
+    title?: [number, number, number, number];
     /**
      * Finer boundaries for the scale being drawn (`worldWidth`: the projected width of 360°): the same regions with
      * the same ids, in more detail. Chosen at each draw, so a zoom never draws a level meant for another scale; joins,
      * label anchors and search stay on the set itself.
      */
     detail?: (set: GeoSet, worldWidth: number) => GeoSet;
+    /** The app's language: vector street maps name places in it. */
+    language?: string;
 }
 
 export interface RendererCallbacks {
@@ -55,6 +61,8 @@ export interface RendererCallbacks {
     onInteract?: () => void;
     /** After a full draw: the projected width of 360° in pixels (picks the boundary detail). */
     onScale?: (worldWidth: number) => void;
+    /** Whether the street tiles drawn are vector (OpenFreeMap) or raster, for their credit line. */
+    onTileSource?: (vector: boolean) => void;
     /** After a full draw: whether a region shows in the frame (for notes about the regions on the map). */
     onFrame?: (inView: (feature: Feature) => boolean) => void;
     /** A lasso (shift-drag, or drag in lasso mode) selected these marks; null when it caught none. */
@@ -94,6 +102,14 @@ export const TILE_STYLES: Record<string, { url: (z: number, x: number, y: number
     dark: { url: (z, x, y) => `${ESRI}/Canvas/World_Dark_Gray_Base/MapServer/tile/${z}/${y}/${x}`, attribution: 'Tiles © Esri — Esri, HERE, Garmin, © OpenStreetMap contributors', maxZoom: 16 },
     streets: { url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`, attribution: '© OpenStreetMap contributors', maxZoom: 19 },
 };
+// The line street map has no picture tiles of its own: where it cannot draw, the light grey canvas stands in.
+TILE_STYLES.lines = TILE_STYLES.light;
+
+/** log2 of the most a street tile is stretched (1.15×) before the next level's sharper tiles are drawn. */
+const TILE_STRETCH = 0.2;
+
+/** Web Mercator's latitude limit: street tiles cover the world up to here. */
+const MERCATOR_LIMIT = 85.0511287798;
 
 const CANVAS_THRESHOLD = 2500;
 /** A path of the triangles between nearby points (edges up to two grid steps), and a dot at each point. */
@@ -132,6 +148,8 @@ interface Label {
     size?: number;
     /** Letter-spacing in em (place names in capitals are spaced out, wider the larger they are). */
     tracking?: number;
+    /** A place name's anchor, for drawing it elsewhere (a vector street map's own label layer). */
+    at?: LonLat;
     weight?: number;
     /** A basemap place name: smaller, quieter, below data labels. */
     place?: boolean;
@@ -330,6 +348,8 @@ eckert4Raw.invert = (x: number, y: number): [number, number] => {
 export function makeProjection(name: ProjectionName): d3.GeoProjection {
     switch (name) {
         case 'mercator': return d3.geoMercator();
+        // A plan sits in a degree round 0°, 0° (see PlanarFrame), where the plate carrée is its own flat drawing.
+        case 'planar':
         case 'equirectangular': return d3.geoEquirectangular();
         case 'orthographic': return d3.geoOrthographic().clipAngle(90);
         case 'albersUsa': return d3.geoAlbersUsa() as unknown as d3.GeoProjection;
@@ -345,13 +365,16 @@ export function makeProjection(name: ProjectionName): d3.GeoProjection {
 }
 
 /**
- * The projection a view uses: explicit, else Albers USA for US basemaps, Mercator under tiles, and for the world the
- * projection of the space's own boundaries (the UN's Eckert IV) or Equal Earth.
+ * The projection a view uses: Web Mercator on a street map; on a drawn map its own, else Albers USA for a US area,
+ * Mercator for a few places or a workspace file (flat, as web maps draw a country, city or region), and for the world
+ * the projection of the space's own boundaries (the UN's Eckert IV) or Equal Earth.
  */
 export function viewProjection(view: MapView): ProjectionName {
-    if (view.tiles && view.tiles !== 'none') return 'mercator';
+    if (view.projection === 'planar') return 'planar';
+    if (streetTiles(view)) return 'mercator';
     if (view.projection) return view.projection;
-    if (view.basemap === 'us-states' || view.basemap === 'us-counties') return 'albersUsa';
+    if (isUsArea(view.area)) return 'albersUsa';
+    if (isGeoFile(view.area) || Array.isArray(view.area)) return 'mercator';
     return defaultWorldProjection();
 }
 
@@ -359,6 +382,17 @@ export function viewProjection(view: MapView): ProjectionName {
 export const defaultWorldProjection = (): ProjectionName => currentWorldBoundaries()?.projection ?? 'equalEarth';
 
 const SPHERE = { type: 'Sphere' } as unknown as d3.GeoPermissibleObjects;
+/** The side (px) of the blank image that stands for a mark's room on the street map. */
+const OBSTACLE_IMAGE = 8;
+/** How far past its frame a street map pans, as a share of the frame on each side. */
+const PIN_SLACK = 1;
+/** The web-map zoom (about a metro region) a street map can always zoom out to, however closely it is framed. */
+const PIN_ZOOM = 8;
+/** Data narrower than this (degrees, about 300 m) is a point; it frames POINT_FRAME round it (about 700 m). */
+const POINT_SPAN = 0.003;
+const POINT_FRAME = 0.006;
+/** Land outside a drawn map's area, faded for context. */
+const OUTSIDE_FADE = 0.35;
 /** The rotation of a Pacific-centred world map (Datawrapper's "World (Pacific)"): centred on 160°E, edge near 20°W. */
 const PACIFIC_CENTRED = -160;
 
@@ -685,6 +719,13 @@ export class MapRenderer {
     /** The zoom the map was last fully drawn at; gestures on big maps transform that drawing until they end. */
     private drawnTransform = d3.zoomIdentity;
     private heavy = false;
+    /** The vector street map under the SVG, while one is wanted: its MapLibre map once loaded, and its tile look. */
+    private vector: { container: HTMLDivElement; style: string; map: import('maplibre-gl').Map | null; ready: boolean;
+        /** Its labels' language, and what its layer of the map's own place names (a file area's) shows. */
+        language?: string; placesKey?: string; dark?: boolean; obstaclesKey?: string } | null = null;
+    /** Tile looks whose vector map could not load here (no WebGL, offline): they stay raster. */
+    private vectorFailed = new Set<string>();
+    private tileSource: boolean | null = null;
     /** Path data per element, keyed by the projection that produced it. */
     private pathKeys = new WeakMap<Element, { key: string; geometry: unknown }>();
     private projectionKey = '';
@@ -711,7 +752,7 @@ export class MapRenderer {
             .attr('stroke-width', 1).attr('stroke-dasharray', '4 3').style('pointer-events', 'none');
         this.zoom = d3.zoom<SVGSVGElement, unknown>()
             .scaleExtent([1, 4096])
-            .constrain((transform, viewport, extent) => constrainPan(transform, viewport, extent, this.width, this.height))
+            .constrain((transform, viewport, extent) => this.pinned ? this.keepTiledWorld(transform) : constrainPan(transform, viewport, extent, this.width, this.height))
             .filter(event => (!event.ctrlKey || event.type === 'wheel') && !event.button && event.type !== 'dblclick'
                 && (event.type === 'wheel' || (!event.shiftKey && !this.lassoMode)))
             .on('start', () => { this.gesturing = true; this.stopSpin(); this.callbacks.onInteract?.(); this.callbacks.onHover(null, [0, 0]); })
@@ -773,6 +814,201 @@ export class MapRenderer {
         this.root.attr('transform', `translate(${x},${y}) scale(${ratio})`);
         this.canvas.style.transformOrigin = '0 0';
         this.canvas.style.transform = `matrix(${ratio},0,0,${ratio},${x},${y})`;
+        this.followVector();
+    }
+
+    /**
+     * The vector street map for `style` (a tile look), made on first need: MapLibre GL is loaded then, in its own
+     * layer under the SVG, never handling input (the map's own zoom drives it). Null takes it away. A style that fails
+     * to load before drawing (no WebGL, offline) is marked failed, and the map draws raster tiles instead.
+     */
+    private drawVector(style: string | null) {
+        if (!style) { this.dropVector(); return; }
+        const url = vectorStyleUrl(style)!;
+        if (this.vector) {
+            if (this.vector.style !== style) {
+                this.vector.style = style;
+                this.vector.ready = false;
+                // Styles that share a source style (Lines and Light grey are both Positron) reload whole: a diff would
+                // keep the other's repaint.
+                this.vector.map?.setStyle(url, { diff: false });
+            }
+            this.followVector();
+            return;
+        }
+        const svg = this.svg.node()!;
+        const container = document.createElement('div');
+        container.className = 'df-map-vector';
+        Object.assign(container.style, { position: 'absolute', inset: '0', pointerEvents: 'none' });
+        svg.parentElement?.insertBefore(container, svg);
+        const vector: NonNullable<MapRenderer['vector']> = { container, style, map: null, ready: false };
+        this.vector = vector;
+        const fail = () => {
+            if (this.vector !== vector || vector.ready) return;
+            this.vectorFailed.add(vector.style);
+            this.dropVector();
+            this.schedule(false);
+        };
+        Promise.all([import('maplibre-gl'), import('maplibre-gl/dist/maplibre-gl.css')]).then(([maplibre]) => {
+            if (this.vector !== vector) return;
+            const camera = this.vectorView();
+            const map = new maplibre.Map({
+                container, style: url, interactive: false, attributionControl: false,
+                // Still pictures copy the map's canvas.
+                canvasContextAttributes: { preserveDrawingBuffer: true },
+                fadeDuration: 0, minZoom: -2, maxZoom: 22, ...(camera ?? {}),
+                // The camera is the map's own view, as it is: MapLibre would otherwise keep the world's top and bottom
+                // edges out of view, moving a zoomed-out map off the place it shows (a world map slides to the equator).
+                transformConstrain: (center, zoom) => ({ center, zoom }),
+            });
+            vector.map = map;
+            map.on('style.load', () => {
+                if (this.vector !== vector) return;
+                vector.language = this.scene?.language ?? 'en';
+                localizeLabels(map, vector.language);
+                vector.dark = this.style.mode === 'dark';
+                quietPlaceNames(map, vector.dark);
+                waterNamesWhenNear(map);
+                if (vector.style === 'dark') paintDarkStreets(map);
+                if (vector.style === 'lines') paintLineStreets(map);
+                vector.placesKey = undefined;
+                vector.obstaclesKey = undefined;
+                vector.ready = true;
+                this.schedule(false);
+            });
+            map.on('error', fail);
+        }).catch(fail);
+    }
+
+    /**
+     * The map's place names (chosen as on any map: the larger places whose names fit inside them, in three sizes, within
+     * a budget) as a label layer of the vector street map, in the map's own lettering, larger places first: MapLibre
+     * places them and its city and town names together, dropping whichever would overlap, so the two never crowd each
+     * other. Also keeps the street map's own names in the app's language.
+     */
+    private nameOnVector(names: Label[]) {
+        const vector = this.vector;
+        const map = vector?.map;
+        if (!vector?.ready || !map) return;
+        const language = this.scene?.language ?? 'en';
+        if (vector.language !== language) { localizeLabels(map, language); vector.language = language; }
+        const style = this.style;
+        if (vector.dark !== (style.mode === 'dark')) { vector.dark = style.mode === 'dark'; quietPlaceNames(map, vector.dark); }
+        const key = JSON.stringify([names.map(name => [name.text, name.size]), style.placeLabel, style.halo]);
+        if (vector.placesKey === key) return;
+        vector.placesKey = key;
+        const data = { type: 'FeatureCollection', features: names.filter(name => name.at).map(name => ({ type: 'Feature',
+            properties: { name: name.text, size: name.size ?? 10, tracking: name.tracking ?? 0, priority: name.priority },
+            geometry: { type: 'Point', coordinates: name.at } })) };
+        const source = map.getSource('df-places') as import('maplibre-gl').GeoJSONSource | undefined;
+        if (source) {
+            source.setData(data as never);
+            map.setPaintProperty('df-places', 'text-color', style.placeLabel);
+            map.setPaintProperty('df-places', 'text-halo-color', style.halo);
+            return;
+        }
+        const font = ['Noto Sans Regular'];
+        map.addSource('df-places', { type: 'geojson', data: data as never });
+        map.addLayer({ id: 'df-places', type: 'symbol', source: 'df-places',
+            layout: { 'text-field': ['get', 'name'], 'text-font': font.map(item => item.replace(/Bold/, 'Regular')), 'text-size': ['get', 'size'],
+                'text-letter-spacing': ['get', 'tracking'], 'text-max-width': 8, 'symbol-sort-key': ['*', -1, ['get', 'priority']] },
+            paint: { 'text-color': style.placeLabel, 'text-halo-color': style.halo, 'text-halo-width': 1.2 } } as never);
+    }
+
+    /**
+     * The data's labels and larger marks as room the street map's own names must leave: an invisible label layer on top
+     * of the street map's (MapLibre places the top layer's symbols first, and nothing after may overlap them), so a city
+     * or road name that would run under a park's label or a bubble is dropped rather than drawn through it.
+     */
+    private obstaclesOnVector(labels: Label[], projection: d3.GeoProjection) {
+        const vector = this.vector;
+        const map = vector?.map;
+        if (!vector?.ready || !map) return;
+        const at = (x: number, y: number) => projection.invert?.([x, y]) ?? null;
+        const features: { type: 'Feature'; properties: { text: string; size: number; icon: number }; geometry: { type: 'Point'; coordinates: [number, number] } }[] = [];
+        for (const item of labels) {
+            const place = item.place ? null : at(item.x, item.y);
+            if (place) features.push({ type: 'Feature', properties: { text: item.text, size: labelSize(item), icon: 0 }, geometry: { type: 'Point', coordinates: place as [number, number] } });
+        }
+        const room = (x: number, y: number, side: number) => {
+            const place = at(x, y);
+            if (place) features.push({ type: 'Feature', properties: { text: '', size: 0, icon: side / OBSTACLE_IMAGE }, geometry: { type: 'Point', coordinates: place as [number, number] } });
+        };
+        for (const [x0, y0, x1, y1] of this.circleBoxes) room((x0 + x1) / 2, (y0 + y1) / 2, x1 - x0);
+        // The title too, as a row of squares (a symbol's room is square): no street name shows through it. (The panels have
+        // backing of their own.) Fixed on screen, its room moves on the map as it pans: kept as it was until the gesture ends.
+        const title = this.scene?.title;
+        if (title && this.gesturing && vector.obstaclesKey) return;
+        if (title) {
+            const [x0, y0, x1, y1] = title;
+            const side = Math.max(8, (y1 - y0) / 2);
+            for (let j = 0; j < 2; j++) for (let i = 0; i < Math.min(60, Math.ceil((x1 - x0) / side)); i++) {
+                room(Math.min(x1 - side / 2, x0 + side * (i + 0.5)), y0 + side * (j + 0.5), side);
+            }
+        }
+        const key = JSON.stringify(features.map(item => [item.properties.text, Math.round(item.properties.icon * 10),
+            ...item.geometry.coordinates.map(value => Math.round(value * 1e5))]));
+        if (vector.obstaclesKey === key) return;
+        vector.obstaclesKey = key;
+        const data = { type: 'FeatureCollection', features };
+        const source = map.getSource('df-obstacles') as import('maplibre-gl').GeoJSONSource | undefined;
+        if (source) { source.setData(data as never); return; }
+        if (!map.hasImage('df-blank')) map.addImage('df-blank', { width: OBSTACLE_IMAGE, height: OBSTACLE_IMAGE, data: new Uint8Array(OBSTACLE_IMAGE * OBSTACLE_IMAGE * 4) });
+        map.addSource('df-obstacles', { type: 'geojson', data: data as never });
+        map.addLayer({ id: 'df-obstacles', type: 'symbol', source: 'df-obstacles',
+            layout: { 'text-field': ['get', 'text'], 'text-size': ['get', 'size'], 'text-font': ['Noto Sans Regular'], 'text-padding': 3,
+                'text-allow-overlap': true, 'text-ignore-placement': false, 'text-optional': true,
+                'icon-image': 'df-blank', 'icon-size': ['get', 'icon'], 'icon-allow-overlap': true, 'icon-ignore-placement': false, 'icon-optional': true },
+            paint: { 'text-opacity': 0, 'icon-opacity': 0 } } as never);
+    }
+
+    private dropVector() {
+        if (!this.vector) return;
+        this.vector.map?.remove();
+        this.vector.container.remove();
+        this.vector = null;
+    }
+
+    /** The vector map's camera for the map as it stands now (mid-gesture too). */
+    private vectorView(): { center: [number, number]; zoom: number } | null {
+        if (!this.scene || !this.width || !this.height) return null;
+        const frame = this.flatFrame(this.transform);
+        return vectorCamera(frame.scale, frame.translate, frame.rotate, this.width, this.height);
+    }
+
+    /**
+     * A flat map's scale, translate and rotation under a zoom transform. A tiled map turns rather than slides as it is
+     * panned sideways: the pan becomes a turn of the projection's central meridian, so the world wraps without end, the
+     * map's own borders, data and names always drawn for what is in view, and the street map, whose world repeats,
+     * follows the same centre.
+     */
+    private flatFrame(t: d3.ZoomTransform): { scale: number; translate: [number, number]; rotate: number } {
+        const scale = this.base.scale * t.k;
+        const x = this.base.translate[0] * t.k + t.x;
+        const y = this.base.translate[1] * t.k + t.y;
+        if (!this.tiledWorld) return { scale, translate: [x, y], rotate: this.base.rotate[0] };
+        const turned = this.base.rotate[0] + ((x - this.width / 2) / scale) * (180 / Math.PI);
+        return { scale, translate: [this.width / 2, y], rotate: ((turned + 540) % 360) - 180 };
+    }
+
+    private followVector() {
+        const map = this.vector?.map;
+        const camera = map ? this.vectorView() : null;
+        if (!map || !camera) return;
+        map.jumpTo(camera);
+        // Drawn now, with the SVG over it, not on MapLibre's next frame: the two never part, even where frames are held
+        // back (a page in the background, a still picture being taken).
+        if (map.isStyleLoaded()) map.redraw();
+    }
+
+    /** Resolves once the vector street map has drawn what is in view (at once without one; at most `timeout` ms). */
+    settled(timeout = 8000): Promise<void> {
+        const map = this.vector?.map;
+        if (!map || (this.vector!.ready && map.areTilesLoaded())) return Promise.resolve();
+        return new Promise(resolve => {
+            const timer = window.setTimeout(resolve, timeout);
+            map.once('idle', () => { window.clearTimeout(timer); resolve(); });
+        });
     }
 
     /** Set `d` only when the projection or geometry changed since the element was last drawn. */
@@ -818,6 +1054,7 @@ export class MapRenderer {
         if (this.frame) cancelAnimationFrame(this.frame);
         this.svg.on('.zoom', null).on('click', null).on('mousemove', null).on('mouseleave', null).on('dblclick', null).on('.lasso', null);
         this.svg.selectAll('*').remove();
+        this.dropVector();
     }
 
     setSize(width: number, height: number) {
@@ -830,6 +1067,7 @@ export class MapRenderer {
         this.canvas.height = Math.round(height * ratio);
         this.canvas.style.width = `${width}px`;
         this.canvas.style.height = `${height}px`;
+        this.vector?.map?.resize();
         this.fitKey = '';
         this.fitFraming = '';
         if (this.scene) this.draw(false);
@@ -849,6 +1087,20 @@ export class MapRenderer {
     zoomBy(factor: number) {
         this.stopSpin();
         this.svg.transition().duration(250).call(this.zoom.scaleBy, factor);
+    }
+
+    /** A tiled map's fit, shrunk onto the whole tile level below it (so its data stays framed) about the fit's middle. */
+    private snapFitToTileLevel(projection: d3.GeoProjection, fitted: d3.GeoPermissibleObjects) {
+        const scale = 256 * 2 ** Math.floor(Math.log2(2 * Math.PI * projection.scale() / 256) + 1e-6) / (2 * Math.PI);
+        if (!(scale > 0) || Math.abs(scale - projection.scale()) / scale < 1e-6) return;
+        const [[x0, y0], [x1, y1]] = d3.geoPath(projection).bounds(fitted);
+        const middle: [number, number] = [x0, y0, x1, y1].every(Number.isFinite) ? [(x0 + x1) / 2, (y0 + y1) / 2] : [this.width / 2, this.height / 2];
+        const center = projection.invert?.(middle);
+        if (!center) return;
+        projection.scale(scale);
+        const [x, y] = projection(center) ?? middle;
+        const [tx, ty] = projection.translate();
+        projection.translate([tx + middle[0] - x, ty + middle[1] - y]);
     }
 
     reset() {
@@ -933,8 +1185,8 @@ export class MapRenderer {
         const view = scene.view;
         const name = viewProjection(view);
         const obstacles = scene.obstacles ?? [];
-        const framing = JSON.stringify([name, view.center, view.zoom, view.rotate, view.fit, view.basemap, view.tiles, this.width, this.height,
-            scene.basemap?.name, scene.fitVersion ?? 0]);
+        const framing = JSON.stringify([name, view.center, view.zoom, view.rotate, view.area, view.streets, this.width, this.height,
+            scene.geography?.name, scene.fitVersion ?? 0]);
         const key = JSON.stringify([framing, obstacles]);
         // Panels that resize (a legend gaining a line as a slider steps) move a map the viewer has not touched; once
         // they have zoomed or panned, their view stays, and the panels' new places count at the next refit.
@@ -952,6 +1204,7 @@ export class MapRenderer {
             const placed = shape && this.placeAround(shape, obstacles);
             if (placed) projection.scale(placed.scale).translate([placed.tx, placed.ty]);
         }
+        if (fitted && name === 'mercator' && streetTiles(view)) this.snapFitToTileLevel(projection, fitted);
         this.base = {
             scale: projection.scale(), translate: projection.translate() as [number, number],
             rotate: name === 'albersUsa' ? [0, 0, 0] : projection.rotate() as [number, number, number],
@@ -961,6 +1214,12 @@ export class MapRenderer {
         this.transform = d3.zoomIdentity;
         this.svg.property('__zoom', d3.zoomIdentity);
         this.limitZoom(projection, name);
+        // A tiled map opens within the world, like its zoom and pans: zoomed in until the world fills the panel's height.
+        const [lowest] = this.zoom.scaleExtent();
+        const opening = this.tiledWorld && lowest > 1
+            ? d3.zoomIdentity.translate(this.width / 2, this.height / 2).scale(lowest).translate(-this.width / 2, -this.height / 2) : d3.zoomIdentity;
+        const held = this.keepTiledWorld(opening);
+        if (held !== d3.zoomIdentity) { this.transform = held; this.svg.property('__zoom', held); }
         if (name === 'orthographic' && view.spin && this.scene?.interactive) this.startSpin();
         return projection;
     }
@@ -1038,27 +1297,35 @@ export class MapRenderer {
         const extent: [[number, number], [number, number]] = [[pad, pad], [Math.max(pad + 1, this.width - pad), Math.max(pad + 1, this.height - pad)]];
         const middle: [number, number] = [this.width / 2, this.height / 2];
         let fitted: d3.GeoPermissibleObjects | null = null;
-        if (name !== 'albersUsa' && view.rotate) projection.rotate(view.rotate as [number, number, number]);
+        // A plan's centre is in its own x/y.
+        const planar = name === 'planar' ? scene.geography?.planar : undefined;
+        const center = view.center && planar ? toPlanar(planar, view.center[0], view.center[1]) : view.center;
+        if (name !== 'albersUsa' && view.rotate && name !== 'planar') projection.rotate(view.rotate as [number, number, number]);
         if (name === 'orthographic') {
-            const center = view.center ?? this.dataCenter() ?? [0, 20];
-            projection.rotate(view.rotate as [number, number, number] ?? [-center[0], -center[1], 0]);
+            const listed = this.area();
+            const middleOfData = center ?? (listed?.features.length ? d3.geoCentroid(listed.collection) as [number, number] : null) ?? this.dataCenter() ?? [0, 20];
+            projection.rotate(view.rotate as [number, number, number] ?? [-middleOfData[0], -middleOfData[1], 0]);
             projection.fitExtent(extent, SPHERE);
             fitted = SPHERE;
-        } else if (view.center && name !== 'albersUsa') {
+        } else if (center && name !== 'albersUsa') {
             projection.fitExtent(extent, SPHERE);
             const scale = projection.scale() * (view.zoom ?? 1);
-            if (name === 'mercator' || name === 'equirectangular' || name === 'transverseMercator') {
+            if (name === 'mercator' || name === 'equirectangular' || name === 'transverseMercator' || name === 'planar') {
                 // Placed by translate alone (not d3's center), so the cached base projection keeps it.
                 projection.scale(scale).translate(middle);
-                const [x, y] = projection(view.center as [number, number]) ?? middle;
+                const [x, y] = projection(center as [number, number]) ?? middle;
                 projection.translate([2 * middle[0] - x, 2 * middle[1] - y]);
             } else {
-                projection.rotate([-view.center[0], -view.center[1], 0]).scale(scale).translate(middle);
+                projection.rotate([-center[0], -center[1], 0]).scale(scale).translate(middle);
             }
         } else {
             // A flat world turns so its edge falls where the data leaves the most room (routes across the
             // Pacific stay whole instead of being cut at the date line), unless the spec sets a rotation.
-            if (!view.rotate && name !== 'albersUsa' && scene.basemap?.name.startsWith('countries')) projection.rotate([this.edgeRotation(), 0, 0]);
+            // A few countries turn to the middle of the map instead, so none is cut at the edge.
+            const listed = this.area();
+            if (!view.rotate && name !== 'albersUsa' && scene.geography?.name.startsWith('countries')) {
+                projection.rotate([listed?.features.length ? -d3.geoCentroid(listed.collection)[0] : this.edgeRotation(), 0, 0]);
+            }
             let target = this.fitTarget(name);
             projection.fitExtent(extent, target);
             // Flow arcs bow out on screen past their ends: frame the arcs as drawn, not just their ends.
@@ -1180,11 +1447,26 @@ export class MapRenderer {
      */
     private limitZoom(projection: d3.GeoProjection, name: ProjectionName) {
         const viewport: [[number, number], [number, number]] = [[0, 0], [this.width, this.height]];
+        // Street tiles end where Web Mercator does (±85.05°): a tiled map stops at the world's top and bottom, as web maps
+        // do, and zooms out no further than one turn of the world spans the panel; sideways it wraps (see flatFrame).
+        const tiled = name === 'mercator' && !!streetTiles(this.scene?.view ?? {});
+        const top = tiled ? projection([0, MERCATOR_LIMIT])?.[1] : undefined;
+        const bottom = tiled ? projection([0, -MERCATOR_LIMIT])?.[1] : undefined;
+        const [cx] = projection.translate();
+        const half = Math.PI * projection.scale();
+        this.tiledWorld = top !== undefined && bottom !== undefined && bottom > top ? [cx - half, top, cx + half, bottom] : null;
+        // A street map is a local map, pinned round the place it frames: it pans no more than PIN_SLACK of a frame beyond
+        // it (never past the world's top and bottom), and so zooms out only a few steps — though always as far as a
+        // region round it (PIN_ZOOM), so a map framed on a few streets can still show the city they are in.
+        const regional = (2 * Math.PI * projection.scale()) / (512 * 2 ** PIN_ZOOM);
+        const slack = Math.max(PIN_SLACK, (regional - 1) / 2);
+        this.pinned = this.tiledWorld ? [-slack * this.width, Math.max(this.tiledWorld[1], -slack * this.height),
+            (1 + slack) * this.width, Math.min(this.tiledWorld[3], (1 + slack) * this.height)] : null;
         if (name === 'orthographic') {
             this.zoom.scaleExtent([GLOBE_MIN_ZOOM, 64]).translateExtent([[-Infinity, -Infinity], [Infinity, Infinity]]);
             return;
         }
-        const basemap = this.scene?.basemap;
+        const basemap = this.scene?.geography;
         // A flat world stops zooming out at its land, as it is framed.
         const whole = name === 'albersUsa' || (basemap && !basemap.name.startsWith('countries') && basemap.outline)
             ? (basemap?.outline as d3.GeoPermissibleObjects | undefined)
@@ -1201,7 +1483,26 @@ export class MapRenderer {
         ];
         // A map framed on its data can zoom out until the whole basemap shows, no further.
         const minK = Math.min(1, this.width / Math.max(this.width, content[1][0] - content[0][0]), this.height / Math.max(this.height, content[1][1] - content[0][1]));
-        this.zoom.scaleExtent([Math.max(0.05, minK), 4096]).translateExtent(extent);
+        // A street map zooms out no further than its pinned surroundings fill the panel.
+        const pinnedK = this.pinned ? Math.max(this.width / (this.pinned[2] - this.pinned[0]), this.height / (this.pinned[3] - this.pinned[1])) : 0;
+        this.zoom.scaleExtent([Math.max(0.05, pinnedK || minK), 4096]).translateExtent(extent);
+    }
+
+    /** The tiled world's edges (one turn of longitude, Web Mercator's ±85.05°) in the fitted projection's pixels: [x0, y0, x1, y1]. */
+    private tiledWorld: [number, number, number, number] | null = null;
+    /** Where a street map may be panned, in the fitted projection's pixels: [x0, y0, x1, y1]. */
+    private pinned: [number, number, number, number] | null = null;
+
+    /** A view of a street map held within its pinned surroundings (centred on an axis where they are smaller than the panel). */
+    private keepTiledWorld(transform: d3.ZoomTransform): d3.ZoomTransform {
+        if (!this.pinned) return transform;
+        const [x0, y0, x1, y1] = this.pinned;
+        const k = transform.k;
+        const hold = (at: number, low: number, high: number, size: number) => (high - low) * k <= size ? (size - (low + high) * k) / 2
+            : Math.min(-low * k, Math.max(size - high * k, at));
+        const x = hold(transform.x, x0, x1, this.width);
+        const y = hold(transform.y, y0, y1, this.height);
+        return x === transform.x && y === transform.y ? transform : d3.zoomIdentity.translate(x, y).scale(k);
     }
 
     private startSpin() {
@@ -1224,7 +1525,7 @@ export class MapRenderer {
      * familiar map elsewhere (the UN's on 11°E).
      */
     private edgeRotation(): number {
-        const home = -(this.scene?.basemap?.boundaries?.central_meridian ?? 0);
+        const home = -(this.scene?.geography?.boundaries?.central_meridian ?? 0);
         const routes: number[][] = [];
         for (const model of this.scene!.models) {
             if (model.layer.visible === false) continue;
@@ -1258,9 +1559,32 @@ export class MapRenderer {
             mark.regionId === 'ATA' || south(mark.at) || south(mark.to) || !!mark.line?.some(south)));
     }
 
+    private areaCache: { key: string; test: ((id: string) => boolean) | null; collection: FeatureCollection; features: Feature[] } | null = null;
+
+    /** The map's list-of-places area in its boundaries (a test of region ids, and its regions); null without one. */
+    private area(): { test: (id: string) => boolean; features: Feature[]; collection: d3.GeoPermissibleObjects } | null {
+        const scene = this.scene;
+        const set = scene?.geography;
+        if (!scene || !set || !Array.isArray(scene.view.area)) return null;
+        const key = JSON.stringify([scene.view.area, set.name]);
+        if (this.areaCache?.key !== key) {
+            const test = areaMembership(scene.view.area, set.name);
+            const features: Feature[] = test ? set.features.filter(item => test(String(item.properties.id))) : [];
+            this.areaCache = { key, test, features, collection: { type: 'FeatureCollection', features } };
+        }
+        const { test, features, collection } = this.areaCache;
+        return test ? { test, features, collection: collection as d3.GeoPermissibleObjects } : null;
+    }
+
+    /** Whether a region of the map's boundaries is in its area (all are without a list of places). */
+    private inArea(id: unknown): boolean {
+        const area = this.area();
+        return !area || area.test(String(id));
+    }
+
     /** Antarctica as a land feature when the data reaches it and the boundaries leave it out (the World Bank set does). */
     private antarctica(): Feature[] {
-        const basemap = this.scene?.basemap;
+        const basemap = this.scene?.geography;
         if (!basemap?.antarctica || !this.showsAntarctica() || basemap.byId.has('ATA')) return [];
         return [basemap.antarctica];
     }
@@ -1270,9 +1594,9 @@ export class MapRenderer {
     private worldLand(): d3.GeoPermissibleObjects {
         const scene = this.scene!;
         const withAntarctica = this.showsAntarctica();
-        const key = `${scene.basemap!.name}:${withAntarctica}`;
+        const key = `${scene.geography!.name}:${withAntarctica}`;
         if (this.worldLandCache?.key !== key) {
-            const features = [...this.antarctica(), ...scene.basemap!.features.filter(item => withAntarctica || item.properties.id !== 'ATA')];
+            const features = [...this.antarctica(), ...scene.geography!.features.filter(item => withAntarctica || item.properties.id !== 'ATA')];
             this.worldLandCache = { key, target: { type: 'FeatureCollection', features } as d3.GeoPermissibleObjects };
         }
         return this.worldLandCache.target;
@@ -1325,18 +1649,21 @@ export class MapRenderer {
         this.dataTarget = null;
         const scene = this.scene!;
         const basemapTarget = (): d3.GeoPermissibleObjects => {
-            if (scene.basemap?.outline) {
-                if (scene.basemap.name.startsWith('countries')) {
+            if (scene.geography?.outline) {
+                if (scene.geography.name.startsWith('countries')) {
                     if (name === 'mercator') return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [[[-179.9, -58], [179.9, -58], [179.9, 78], [-179.9, 78], [-179.9, -58]]] } } as d3.GeoPermissibleObjects;
                     // A flat world frames its land, not the whole sphere: without Antarctica it is wider
                     // (about 2.3:1) and wastes no band of empty Southern Ocean (as Our World in Data does).
                     return name === 'orthographic' ? SPHERE : this.worldLand();
                 }
-                return scene.basemap.outline as d3.GeoPermissibleObjects;
+                return scene.geography.outline as d3.GeoPermissibleObjects;
             }
             return name === 'albersUsa' ? { type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: [[-124.7, 49.4], [-66.9, 24.5], [-160, 19], [-150, 61]] } } as d3.GeoPermissibleObjects : SPHERE;
         };
-        if (scene.view.fit === 'basemap') return basemapTarget();
+        // The map's area frames it: the world, a file of its own, or a few places; without one, the data does.
+        if (scene.view.area === 'world' || isGeoFile(scene.view.area)) return basemapTarget();
+        const listed = this.area();
+        if (listed?.features.length) return listed.collection;
         const features: Feature[] = [];
         const points: LonLat[] = [];
         for (const model of scene.models) {
@@ -1354,7 +1681,7 @@ export class MapRenderer {
         }
         if (!features.length && !points.length) return basemapTarget();
         // Regions covering most of the basemap frame the whole basemap (bounds across the antimeridian mislead).
-        if (scene.basemap && features.length >= 0.4 * scene.basemap.features.length) return basemapTarget();
+        if (scene.geography && features.length >= 0.4 * scene.geography.features.length) return basemapTarget();
         const collection = {
             type: 'FeatureCollection',
             features: [...features, ...(points.length ? [{ type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: points } } as Feature] : [])],
@@ -1363,10 +1690,12 @@ export class MapRenderer {
         const lonSpan = east >= west ? east - west : 360 + east - west;
         // Data spread over most of the world frames the whole basemap.
         if (lonSpan > 250 && north - south > 90) return basemapTarget();
-        // A single point (or a tiny cluster) frames a small area around it.
-        if (lonSpan < 0.02 && north - south < 0.02) {
-            const [lon, lat] = points[0] ?? d3.geoCentroid(collection);
-            return { type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: [[lon - 0.05, lat - 0.05], [lon + 0.05, lat + 0.05]] } } as d3.GeoPermissibleObjects;
+        // A single point (or places a few steps apart) frames a small area round it, a few streets across; anything larger,
+        // however small (a walk round a campus), frames itself.
+        if (lonSpan < POINT_SPAN && north - south < POINT_SPAN) {
+            const [lon, lat] = d3.geoCentroid(collection);
+            const half = POINT_FRAME / 2;
+            return { type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: [[lon - half, lat - half], [lon + half, lat + half]] } } as d3.GeoPermissibleObjects;
         }
         this.dataTarget = collection as d3.GeoPermissibleObjects;
         return this.dataTarget;
@@ -1383,7 +1712,9 @@ export class MapRenderer {
             const phi = Math.max(-90, Math.min(90, this.base.rotate[1] - (t.y / scale) * radians));
             projection.scale(scale).rotate([lambda, phi, this.base.rotate[2]]).translate(this.base.translate);
         } else {
-            projection.scale(this.base.scale * t.k).translate([this.base.translate[0] * t.k + t.x, this.base.translate[1] * t.k + t.y]);
+            const frame = this.flatFrame(t);
+            projection.scale(frame.scale).translate(frame.translate);
+            if (this.tiledWorld) projection.rotate([frame.rotate, this.base.rotate[1], this.base.rotate[2]]);
             // Zoomed in, clip far off-screen geometry so detailed boundaries stay cheap (with room for a pan).
             if (viewProjection(this.scene!.view) !== 'albersUsa' && this.zoomedIn(projection)) {
                 projection.clipExtent([[-this.width, -this.height], [2 * this.width, 2 * this.height]]);
@@ -1459,10 +1790,10 @@ export class MapRenderer {
             if (!found) { found = scene.detail?.(set, worldWidth) ?? set; details.set(set, found); }
             return found;
         };
-        const drawnBasemap = scene.basemap ? this.detailOf(scene.basemap) : null;
+        const drawnBasemap = scene.geography ? this.detailOf(scene.geography) : null;
         this.states.clear();
-        this.heavy = (scene.basemap?.features.length ?? 0) + scene.models.reduce((count, model) => count + model.marks.length, 0) > 1500
-            || !!scene.basemap?.name.startsWith('countries') && this.zoomedIn(projection);
+        this.heavy = (scene.geography?.features.length ?? 0) + scene.models.reduce((count, model) => count + model.marks.length, 0) > 1500
+            || !!scene.geography?.name.startsWith('countries') && this.zoomedIn(projection);
         this.callbacks.onScale?.(worldWidth);
         if (this.callbacks.onFrame) {
             const [width, height] = [this.width, this.height];
@@ -1473,24 +1804,29 @@ export class MapRenderer {
             });
         }
         const name = viewProjection(scene.view);
-        const tiles = scene.view.tiles && scene.view.tiles !== 'none' ? scene.view.tiles : null;
+        const tiles = streetTiles(scene.view);
         // Transitions only on small maps; thousands of animated paths stutter.
         const duration = animate && scene.models.reduce((count, model) => count + model.marks.length, 0) <= 800 ? 300 : 0;
 
         const style = this.style;
-        this.svg.style('background', frameBackground(style, name));
+        // A vector street map draws under the SVG once loaded; until then (and where it cannot) raster tiles show.
+        const vectorStyle = tiles && vectorAvailable() && !this.vectorFailed.has(tiles) && vectorStyleUrl(tiles) ? tiles : null;
+        this.drawVector(vectorStyle);
+        const vectorShown = !!vectorStyle && !!this.vector?.ready;
+        if (vectorShown !== this.tileSource && tiles) { this.tileSource = vectorShown; this.callbacks.onTileSource?.(vectorShown); }
+        this.svg.style('background', vectorShown ? 'transparent' : frameBackground(style, name));
         // Ocean / sphere outline.
         const ocean = this.root.select<SVGGElement>('.df-map-ocean');
         // Quiet styles leave flat oceans unpainted: the land floats, and panels never cut an outline.
-        const showSphere = !tiles && name !== 'albersUsa' && !!scene.basemap?.name.startsWith('countries')
+        const showSphere = !tiles && name !== 'albersUsa' && !!scene.geography?.name.startsWith('countries')
             && (name === 'orthographic' || style.sphere);
         ocean.selectAll<SVGPathElement, unknown>('path').data(showSphere ? [SPHERE] : [])
             .join('path').attr('d', path as never).attr('fill', style.ocean).attr('stroke', style.coast).attr('stroke-width', 0.6);
 
-        this.drawTiles(tiles, projection);
+        this.drawTiles(vectorShown ? null : tiles, projection);
 
         const graticule = this.root.select<SVGGElement>('.df-map-graticule');
-        graticule.selectAll<SVGPathElement, unknown>('path').data(scene.view.graticule && !tiles ? [d3.geoGraticule10()] : [])
+        graticule.selectAll<SVGPathElement, unknown>('path').data(scene.view.graticule && !tiles && name !== 'planar' ? [d3.geoGraticule10()] : [])
             .join('path').attr('d', path as never).attr('fill', 'none').attr('stroke', style.graticule).attr('stroke-width', 0.5);
 
         // Over a vector field (wind, currents) the field is the background, as on Windy: the basemap is only
@@ -1499,14 +1835,20 @@ export class MapRenderer {
         const fieldLine = (alpha: number) => style.mode === 'dark' ? `rgba(255,255,255,${alpha})` : `rgba(30,30,30,${alpha})`;
         // Basemap regions (no data), then their borders on top of the data layers.
         const land = this.root.select<SVGGElement>('.df-map-land');
-        const regionsLayerIds = new Set(scene.models.filter(model => model.layer.type === 'regions' && model.layer.visible !== false && model.geoSet === scene.basemap).map(model => model.layer.id));
+        const regionsLayerIds = new Set(scene.models.filter(model => model.layer.type === 'regions' && model.layer.visible !== false && model.geoSet === scene.geography).map(model => model.layer.id));
         // Antarctica only takes room on world maps, unless the data includes it.
         const showsAntarctica = this.showsAntarctica();
         const withoutAntarctica = (set: GeoSet | null) => (set?.features ?? []).filter(item => showsAntarctica || item.properties.id !== 'ATA');
-        const landFeatures = [...this.antarctica(), ...withoutAntarctica(drawnBasemap)];
+        // Outside a drawn map's list-of-places area the land is faded for context, or left out. A street map shows its own.
+        const outside = this.area() && !tiles ? areaOutside(scene.view) : 'shown';
+        const landFeatures = [...this.antarctica(), ...withoutAntarctica(drawnBasemap)].filter(item => outside !== 'hidden' || this.inArea(item.properties?.id));
+        // A workspace file's lines (streets, rivers, transit) are drawn as lines, not filled.
+        const isLine = (item: Feature) => /LineString$/.test(item.geometry?.type ?? '');
         const landPaths = land.selectAll<SVGPathElement, Feature>('path').data(tiles ? [] : landFeatures, item => String(item.id))
-            .join('path').attr('fill', overField ? 'none' : regionsLayerIds.size ? style.noData : style.land)
-            .attr('stroke', 'none');
+            .join('path').attr('fill', item => overField || isLine(item) ? 'none' : regionsLayerIds.size ? style.noData : style.land)
+            .attr('stroke', item => isLine(item) ? (overField ? fieldLine(0.4) : style.coast) : 'none').attr('stroke-width', 0.8)
+            .attr('fill-opacity', item => outside === 'faded' && !this.inArea(item.properties?.id) ? OUTSIDE_FADE : null)
+            .attr('vector-effect', 'non-scaling-stroke');
         this.setPath(landPaths, item => item, path);
         const borders = this.root.select<SVGGElement>('.df-map-borders');
         // Interior borders, then the coastline (the land's outline) a shade darker. A space's own boundaries bring
@@ -1515,7 +1857,11 @@ export class MapRenderer {
         const coastLines = drawnBasemap?.coastline
             ? (antarcticaArea ? { type: 'GeometryCollection', geometries: [drawnBasemap.coastline, antarcticaArea.geometry] } : drawnBasemap.coastline)
             : null;
-        const outlines = [
+        // A street map draws its own borders and names; over it the map draws only a workspace file's outlines (its own places).
+        const fileOutlines = isGeoFile(scene.view.area);
+        // An area alone (its outside hidden) is drawn by its own outlines: the world's borders would run on through empty space.
+        const alone = outside === 'hidden' ? { type: 'FeatureCollection', features: (drawnBasemap?.features ?? []).filter(item => this.inArea(item.properties.id)) } : null;
+        const outlines = alone ? [{ kind: 'coast', shape: alone as unknown }] : tiles && !fileOutlines ? [] : [
             ...(drawnBasemap?.borders ? [{ kind: 'border', shape: drawnBasemap.borders as unknown }] : []),
             ...(drawnBasemap?.undeterminedBorders ? [{ kind: 'undetermined', shape: drawnBasemap.undeterminedBorders as unknown }] : []),
             ...(drawnBasemap?.disputedBorders ? [{ kind: 'disputed', shape: drawnBasemap.disputedBorders as unknown }] : []),
@@ -1524,15 +1870,20 @@ export class MapRenderer {
                 ? { type: 'FeatureCollection', features: [...(drawnBasemap.outline.type === 'FeatureCollection' ? drawnBasemap.outline.features : [drawnBasemap.outline]), ...this.antarctica()] }
                 : drawnBasemap.outlineWithoutAntarctica ?? drawnBasemap.outline) as unknown }] : []),
         ];
-        // Disputed borders are dotted and undetermined ones dashed, grey as on Datawrapper's world maps: visible on any fill.
-        const marked = (kind: string) => kind === 'disputed' || kind === 'undetermined';
+        // Over a street map, a file's outlines read clearly but quietly (light on dark streets).
+        const ink = (alpha: number) => style.mode === 'dark' ? `rgba(235,235,235,${alpha})` : `rgba(50,50,50,${alpha})`;
+        const clearLine = ink(0.45);
+        // Disputed borders are dotted, undetermined ones dashed (tightly dashed where the World Bank says so), grey as on
+        // Datawrapper's world maps: visible on any fill.
+        const marked = (kind: string) => kind === 'disputed' || kind === 'undetermined' || kind === 'tight';
         const borderPaths = borders.selectAll<SVGPathElement, { kind: string; shape: unknown }>('path').data(outlines, item => item.kind)
             .join('path').attr('fill', 'none').attr('vector-effect', 'non-scaling-stroke')
             .attr('stroke', item => marked(item.kind) ? (style.mode === 'dark' ? '#8a939b' : '#888888')
-                : tiles ? 'rgba(80,80,80,0.35)' : overField ? fieldLine(item.kind === 'coast' ? 0.55 : 0.25) : item.kind === 'coast' ? style.coast : style.border)
-            .attr('stroke-width', item => item.kind === 'disputed' ? 1.2 : item.kind === 'undetermined' ? 0.9 : item.kind === 'coast' ? 0.6 : tiles ? 0.6 : 0.7).attr('stroke-linejoin', 'round')
+                : tiles ? clearLine : overField ? fieldLine(item.kind === 'coast' ? 0.55 : 0.25) : item.kind === 'coast' ? style.coast : style.border)
+            .attr('stroke-width', item => item.kind === 'disputed' ? 1.2 : item.kind === 'undetermined' || item.kind === 'tight' ? 0.9 : item.kind === 'coast' ? 0.6
+                : tiles ? 1 : 0.7).attr('stroke-linejoin', 'round')
             .attr('stroke-linecap', item => item.kind === 'disputed' ? 'round' : null)
-            .attr('stroke-dasharray', item => item.kind === 'disputed' ? '0.5,3' : item.kind === 'undetermined' ? '3,2' : null)
+            .attr('stroke-dasharray', item => item.kind === 'disputed' ? '0.5,3' : item.kind === 'undetermined' ? '3,2' : item.kind === 'tight' ? '1.5,1.5' : null)
             .style('pointer-events', 'none');
         this.setPath(borderPaths, item => item.shape, path);
 
@@ -1543,7 +1894,8 @@ export class MapRenderer {
             ? (antarcticaArea ? { type: 'FeatureCollection', features: [...(drawnBasemap.outline as FeatureCollection).features, antarcticaArea] } : drawnBasemap.outline)
             : outlines.find(item => item.kind === 'coast')?.shape) as Feature | FeatureCollection | undefined;
         const shore = this.root.select<SVGGElement>('.df-map-shore');
-        const shoreShape = style.shore && coastShape && !overField ? this.shoreShape(coastShape, SHORE_MIN_PX / projection.scale()) : null;
+        // A plan has rooms, not coasts: no shallow water round them.
+        const shoreShape = style.shore && coastShape && !overField && name !== 'planar' && !alone ? this.shoreShape(coastShape, SHORE_MIN_PX / projection.scale()) : null;
         const shorePaths = shore.selectAll<SVGPathElement, typeof SHORE_RINGS[number]>('path').data(shoreShape ? SHORE_RINGS : [])
             .join('path').attr('fill', 'none').attr('vector-effect', 'non-scaling-stroke').attr('stroke-linejoin', 'round')
             .attr('stroke', style.shore ?? 'none').attr('stroke-width', ring => ring.width).attr('stroke-opacity', ring => ring.opacity)
@@ -1585,8 +1937,18 @@ export class MapRenderer {
             });
         }
         this.drawCanvas();
-        if (scene.view.labels !== false && !tiles && scene.interactive) this.placeLabels([...this.antarctica(), ...withoutAntarctica(scene.basemap)], path, labelCandidates);
-        this.drawLabels(labelCandidates);
+        // A street map names its own places. A workspace file's places (neighbourhoods, a plan's rooms) are the map's own: their
+        // names go into the street map as a label layer, so MapLibre spaces them against its city names.
+        if (vectorShown) {
+            const names: Label[] = [];
+            if (scene.view.labels !== false && fileOutlines) this.placeLabels(scene.geography?.features ?? [], path, names);
+            this.nameOnVector(names);
+        }
+        if (scene.view.labels !== false && !tiles && scene.interactive) {
+            this.placeLabels([...this.antarctica(), ...withoutAntarctica(scene.geography)].filter(item => this.inArea(item.properties?.id)), path, labelCandidates);
+        }
+        const drawn = this.drawLabels(labelCandidates);
+        if (vectorShown) this.obstaclesOnVector(drawn, projection);
         const legendKey = JSON.stringify(Object.entries(dynamicLegends).map(([id, legend]) => [id, legend && 'items' in legend ? legend.items.map(item => item.label) : legend && 'domain' in legend ? legend.domain : null]));
         if (legendKey !== this.dynamicLegendKey) {
             this.dynamicLegendKey = legendKey;
@@ -1612,7 +1974,9 @@ export class MapRenderer {
         const origin = projection([-180, 85.05112878]);
         if (!origin) return;
         const size = 2 * Math.PI * projection.scale();
-        const target = Math.max(0, Math.min(definition.maxZoom, Math.round(Math.log2(size / 256))));
+        // The level whose tiles are stretched least: at most 1.15× (rounding would stretch them up to 1.41×, which blurs,
+        // twice over on a high-density screen), shrunk at most to 0.57×, where their names stay legible.
+        const target = Math.max(0, Math.min(definition.maxZoom, Math.ceil(Math.log2(size / 256) - TILE_STRETCH)));
         const level = this.gesturing && this.tileLevel !== null ? this.tileLevel : target;
         this.tileLevel = level;
         const levels = () => group.selectAll<SVGGElement, number>(':scope > g');
@@ -1773,7 +2137,9 @@ export class MapRenderer {
         group.attr('data-type', type);
 
         if (type === 'regions' || type === 'shapes') {
-            const regions = group.selectAll<SVGPathElement, Mark>('path.df-map-region').data(model.marks, mark => mark.key)
+            // Regions of the map's own boundaries outside its area are not drawn: the area is what the map is about.
+            const shown = model.geoSet === this.scene?.geography && this.area() ? model.marks.filter(mark => this.inArea(mark.regionId)) : model.marks;
+            const regions = group.selectAll<SVGPathElement, Mark>('path.df-map-region').data(shown, mark => mark.key)
                 .join('path').attr('class', 'df-map-region').attr('stroke-linejoin', 'round').attr('vector-effect', 'non-scaling-stroke');
             // Regions draw in the detail their set is drawn in at this scale; the mark keeps its own feature for anchors.
             const detail = model.geoSet ? this.detailOf(model.geoSet) : undefined;
@@ -1784,7 +2150,7 @@ export class MapRenderer {
                 .attr('fill-opacity', mark => this.markState(model, mark).dim ? 0.3 : 1)
                 // Regions on other boundaries than the basemap's draw their own hairline borders.
                 .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection
-                    : stroke ?? (type === 'shapes' || model.geoSet !== this.scene?.basemap ? this.style.border : 'none'))
+                    : stroke ?? (type === 'shapes' || model.geoSet !== this.scene?.geography ? this.style.border : 'none'))
                 .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : 0.6);
             regions.filter(mark => this.markState(model, mark).selected).raise();
             this.bindMarkEvents(regions, model);
@@ -2127,6 +2493,11 @@ export class MapRenderer {
         const sorted = placed.sort((a, b) => model.size.size(b.mark.sizeValue) - model.size.size(a.mark.sizeValue));
         // A bubble's edge is a darker shade of its own fill: overlaps read as overlaps, without a web of white rings.
         const outline = (mark: Mark) => d3.color(model.color.color(mark.colorValue))?.darker(0.9).formatHex() ?? this.style.border;
+        // Over a street map, marks stand firmer off the roads and names under them: nearly opaque, points ringed in the
+        // map's own light (or dark), bubbles edged a little more strongly.
+        const streets = !!streetTiles(this.scene?.view ?? {});
+        const markOpacity = streets ? { bubbles: 0.88, points: 0.95 } : { bubbles: 0.78, points: 0.85 };
+        const ring = this.style.mode === 'dark' ? 'rgba(10,12,14,0.85)' : '#ffffff';
         // On a globe, marks lie on the surface: circles drawn on the sphere foreshorten toward the edge and
         // are clipped at the horizon, instead of flat discs hanging off it. (Dorling spreads screen discs.)
         const onSphere = this.isGlobe && layer.layout !== 'dorling';
@@ -2140,9 +2511,9 @@ export class MapRenderer {
             const circle = d3.geoCircle().precision(4);
             discs.attr('d', mark => path(circle.center(mark.at!).radius(Math.max(0.01, model.size.size(mark.sizeValue) * degreesPerPixel))()) ?? '')
                 .attr('fill', mark => model.color.color(mark.colorValue))
-                .attr('fill-opacity', mark => this.markState(model, mark).dim ? 0.25 : bubbles ? 0.78 : 0.85)
-                .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : stroke ?? (bubbles ? outline(mark) : 'none'))
-                .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : bubbles ? 0.75 : 0);
+                .attr('fill-opacity', mark => this.markState(model, mark).dim ? 0.25 : bubbles ? markOpacity.bubbles : markOpacity.points)
+                .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : stroke ?? (bubbles ? outline(mark) : streets ? ring : 'none'))
+                .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : bubbles ? (streets ? 1 : 0.75) : streets ? 1 : 0);
             discs.order();
             this.bindMarkEvents(discs, model);
         }
@@ -2157,9 +2528,9 @@ export class MapRenderer {
             .attr('r', mark => model.size.size(mark.sizeValue))
             .attr('fill', mark => model.color.color(mark.colorValue));
         circles
-            .attr('fill-opacity', mark => this.markState(model, mark).dim ? 0.25 : bubbles ? 0.78 : 0.85)
-            .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : stroke ?? (bubbles ? outline(mark) : 'none'))
-            .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : bubbles ? 0.75 : 0);
+            .attr('fill-opacity', mark => this.markState(model, mark).dim ? 0.25 : bubbles ? markOpacity.bubbles : markOpacity.points)
+            .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : stroke ?? (bubbles ? outline(mark) : streets ? ring : 'none'))
+            .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : bubbles ? (streets ? 1 : 0.75) : streets ? 1 : 0);
         circles.order();
         this.bindMarkEvents(circles, model);
         if (layer.text) {
@@ -2326,8 +2697,8 @@ export class MapRenderer {
      * postal codes), below data labels. Over a data fill the label takes the contrasting ink.
      */
     private placeLabels(features: Feature[], path: d3.GeoPath, labels: Label[]) {
-        const basemap = this.scene?.basemap;
-        if (!basemap || !(basemap.name.startsWith('countries') || basemap.name === 'us-states')) return;
+        const basemap = this.scene?.geography;
+        if (!basemap || !(basemap.name.startsWith('countries') || basemap.name === 'us-states' || basemap.named)) return;
         const fills = new Map<string, string>();
         const labelled = new Set<string>();
         for (const model of this.scene!.models) {
@@ -2342,7 +2713,7 @@ export class MapRenderer {
         const candidates: Label[] = [];
         for (const feature of features) {
             const properties = feature.properties as { id: string; name: string };
-            if (labelled.has(properties.id)) continue;
+            if (labelled.has(properties.id) || !/Polygon$/.test(feature.geometry?.type ?? '')) continue;
             if (this.cullBox && !cullShape(feature, this.cullBox)) continue;
             const [[x0, y0], [x1, y1]] = path.bounds(feature as never);
             const width = x1 - x0;
@@ -2361,17 +2732,27 @@ export class MapRenderer {
             if (!this.visible(anchor)) continue;
             const point = this.projection(anchor);
             if (!point) continue;
+            // The whole name lies on the place, in the frame and clear of the panels: a name is shown whole or not at all.
+            const half = labelWidth({ text, size: tier.size, tracking: tier.tracking } as Label) / 2 + 2;
+            const [bx0, by0, bx1, by1] = [point[0] - half, point[1] - tier.size * 0.7, point[0] + half, point[1] + tier.size * 0.7];
+            if (bx0 < PLACE_MARGIN || by0 < PLACE_MARGIN || bx1 > this.width - PLACE_MARGIN || by1 > this.height - PLACE_MARGIN) continue;
+            if ((this.scene?.obstacles ?? []).some(([ox0, oy0, ox1, oy1]) => bx0 < ox1 + 4 && bx1 > ox0 - 4 && by0 < oy1 + 4 && by1 > oy0 - 4)) continue;
+            const land = mainPart(feature);
+            const corners: [number, number][] = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1], [point[0], by0], [point[0], by1], [bx0, point[1]], [bx1, point[1]]];
+            if (!corners.every(corner => { const place = this.projection.invert?.(corner); return !!place && d3.geoContains(land as never, place); })) continue;
             candidates.push({ x: point[0], y: point[1], text, place: true, priority: -1e9 + width * height, fill: fills.get(properties.id),
-                size: tier.size, tracking: tier.tracking, weight: tier.weight });
+                size: tier.size, tracking: tier.tracking, weight: tier.weight, at: anchor });
         }
         // A budget by map area keeps the basemap quiet: the largest places, more as the map zooms in.
         const budget = Math.max(6, Math.min(60, Math.round(this.width * this.height / 26000)));
         labels.push(...candidates.sort((a, b) => b.priority - a.priority).slice(0, budget));
     }
 
-    private drawLabels(candidates: Label[]) {
+    /** Places and draws the labels; returns those drawn, at the spots they took. */
+    private drawLabels(candidates: Label[]): Label[] {
         const group = this.root.select<SVGGElement>('.df-map-labels');
         const style = this.style;
+        const streets = !!streetTiles(this.scene?.view ?? {});
         const placed: [number, number, number, number][] = [];
         // Marks close together that share a name (turbines of one wind farm) are named once.
         const named = new Map<string, [number, number][]>();
@@ -2424,15 +2805,17 @@ export class MapRenderer {
             .join('text').attr('x', item => item.x).attr('y', item => item.y).text(item => item.text)
             .attr('text-anchor', 'middle').attr('dominant-baseline', 'middle')
             .attr('font-size', labelSize).attr('font-family', 'var(--df-font, system-ui, sans-serif)')
-            .attr('font-weight', item => item.weight ?? (item.strong ? 650 : item.place ? 400 : 500))
+            .attr('font-weight', item => item.weight ?? (item.strong ? 650 : item.place ? 400 : streets ? 600 : 500))
             .attr('letter-spacing', item => item.tracking ? `${item.tracking}em` : item.place ? '0.01em' : null)
             // On a filled region, labels take the contrasting ink and no halo; on the basemap, a halo.
             // Place names on a fill stay soft (they name, the colour speaks); data labels are firm.
             .attr('fill', item => item.fill ? (isDark(item.fill) ? `rgba(255,255,255,${item.place ? 0.72 : 0.92})` : `rgba(30,30,30,${item.place ? 0.5 : 0.78})`)
                 : item.ink ?? (item.place ? style.placeLabel : style.text))
-            .attr('stroke', item => item.fill ? 'none' : style.halo)
-            .attr('stroke-width', item => item.fill ? 0 : 3).attr('paint-order', 'stroke').attr('stroke-linejoin', 'round')
+            // Over a street map, data labels stand on a solid halo, a little wider, clear of the roads and names under them.
+            .attr('stroke', item => item.fill ? 'none' : streets && !item.place ? (style.mode === 'dark' ? style.page : '#ffffff') : style.halo)
+            .attr('stroke-width', item => item.fill ? 0 : streets && !item.place ? 3.5 : 3).attr('paint-order', 'stroke').attr('stroke-linejoin', 'round')
             .style('pointer-events', 'none');
+        return kept;
     }
 
     private onDoubleClick(event: MouseEvent) {

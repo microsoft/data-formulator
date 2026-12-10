@@ -389,21 +389,11 @@
     "showingPreview": "Preview shows first {{count}} rows",
     "previewRowsNotice": "Preview shows first {{count}} rows only",
     "maxRows": "Max rows",
-    "addFilter": "Add filter",
-    "filterColumn": "Column",
-    "filterValue": "Value",
-    "filterValueTo": "To",
-    "filterValueSearch": "Enter & search",
-    "filterOptionsTruncated": "Results truncated, type to narrow",
-    "noValueNeeded": "No value needed",
-    "opBetween": "BETWEEN",
-    "opContains": "CONTAINS",
-    "refreshPreview": "Preview",
-    "noMatchingRows": "No rows match the current filters",
     "noPreviewAvailable": "No preview available",
     "loaded": "Loaded",
     "unload": "Unload",
     "loadTable": "Load Table",
+    "loadFile": "Load File",
     "sourceMetadata": "Source metadata",
     "noSourceMetadata": "No source metadata",
     "columnsCount": "columns",
@@ -415,8 +405,7 @@
       "partial": "Partial",
       "unavailable": "Unavailable",
       "not_synced": "Not synced"
-    },
-    "loadInNewSession": "Load in new session"
+    }
   },
   "canvas": {
     "close": "Close canvas"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}}m",
     "timeHours": "{{count}}h",
     "timeYesterday": "yesterday",
-    "timeDays": "{{count}}d"
+    "timeDays": "{{count}}d",
+    "addConnectorShort": "Add Connector",
+    "browseAll": "Browse All",
+    "openInFullView": "Open in full view"
   },
   "workflow": {
     "title": "Workflows",
@@ -1473,6 +1465,29 @@
     "delete": "Delete",
     "scheduleMoved": "Schedules are part of workflows now: use the workflow's schedule button to change it."
   },
+  "setupFile": {
+    "backToForm": "Back to form",
+    "mcpTitle": "MCP servers",
+    "connectionFailed": "Connection failed: {{error}}",
+    "invalid": "This file needs fixing: {{error}}",
+    "unreadable": "This setup file can't be read ({{error}}). View its source to fix it, or ask the agent.",
+    "localCommand": "Runs a command on your computer, outside any sandbox.",
+    "legacyForm": "This form is from an earlier version of Data Formulator. Ask the agent to set it up again.",
+    "state": {
+      "needsReview": "Ready for your review",
+      "connected": "Connected",
+      "failed": "Connection failed",
+      "invalid": "Needs fixing",
+      "applied": "Applied",
+      "pending": "Not applied yet",
+      "added": "Added",
+      "toAdd": "Not added yet",
+      "saved": "Saved",
+      "unsaved": "Changes not saved",
+      "notSaved": "Not saved yet",
+      "unknownTarget": "{{revises}} is not one of your workflows"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "Ask agent to fix",
     "askedAgentToFix": "Sent to the agent",
@@ -1729,11 +1744,6 @@
       "animate": "Animated",
       "none": "None"
     },
-    "frame": "Frame",
-    "frames": {
-      "data": "Data",
-      "basemap": "Whole map"
-    },
     "show": "Show",
     "selectedCount": "{{count}} selected",
     "clearSelection": "Clear selection",
@@ -1766,8 +1776,34 @@
     "closeStyle": "Close style panel",
     "titleLabel": "Title",
     "projection": "Projection",
-    "basemap": "Basemap",
-    "streetMap": "Street map",
+    "kind": "Map",
+    "kinds": {
+      "drawn": "Drawn",
+      "streets": "Street map"
+    },
+    "where": "Where",
+    "areas": {
+      "data": "Fit the data",
+      "world": "World",
+      "us": "United States",
+      "places": "Choose places…"
+    },
+    "placesHint": "Add countries or US states",
+    "usStates": "US states",
+    "countries": "Countries",
+    "outside": "Outside",
+    "outsides": {
+      "faded": "Faded",
+      "hidden": "Hidden",
+      "shown": "Shown"
+    },
+    "streetLook": "Streets",
+    "streetLooks": {
+      "colour": "Colourful",
+      "lines": "Lines",
+      "light": "Light grey",
+      "dark": "Dark grey"
+    },
     "graticule": "Graticule",
     "automatic": "Automatic",
     "showLayer": "Show {{name}}",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "Conic equal-area",
       "azimuthalEqualArea": "Azimuthal equal-area",
       "stereographic": "Stereographic",
-      "transverseMercator": "Transverse Mercator"
-    },
-    "basemaps": {
-      "world": "World countries",
-      "world-detailed": "World countries (detailed)",
-      "us-states": "US states",
-      "us-counties": "US counties",
-      "none": "None"
-    },
-    "tiles": {
-      "none": "None (offline)",
-      "light": "Light streets",
-      "dark": "Dark streets",
-      "streets": "Streets"
+      "transverseMercator": "Transverse Mercator",
+      "planar": "Flat plan (x/y)"
     },
     "methods": {
       "continuous": "Continuous",

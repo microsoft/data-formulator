@@ -7,11 +7,13 @@ import { Box, type SxProps, type Theme } from '@mui/material';
 import { isAppFile } from '../../icons';
 
 /** What a step or item is, for its sharp glyph. */
-export type GlyphKind = 'user' | 'agent' | 'table' | 'chart' | 'report' | 'app' | 'map' | 'file';
+export type GlyphKind = 'user' | 'agent' | 'table' | 'chart' | 'report' | 'app' | 'map' | 'file' | 'connection' | 'mcp' | 'workflow';
 
-/** A workspace file's glyph kind: a map, an app, or another file. */
+/** A workspace file's glyph kind: a map, an app, a setup file (design-docs/82), or another file. */
 export const fileGlyphKind = (path: string): GlyphKind =>
-    /\.map\.json$/i.test(path) ? 'map' : isAppFile(path) ? 'app' : 'file';
+    /\.map\.json$/i.test(path) ? 'map' : isAppFile(path) ? 'app'
+        : /\.connection\.json$/i.test(path) ? 'connection' : /\.mcp\.json$/i.test(path) ? 'mcp'
+        : /\.workflow\.ya?ml$/i.test(path) ? 'workflow' : 'file';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.25 } as const;
 
@@ -49,6 +51,12 @@ const GLYPHS: Record<Exclude<GlyphKind, 'chart'>, React.ReactNode> = {
     app: <g {...stroke}><rect x="1.125" y="2.125" width="9.75" height="7.75" /><path d="M1.125 4.625h9.75" /></g>,
     map: globe,
     file: <g {...stroke}><path d="M2.625 1.125h4.5l2.25 2.25v7.5h-6.75z" /><path d="M7.125 1.125v2.25h2.25" /></g>,
+    // Setup files: a plug with its cord, a puzzle piece, two linked steps.
+    connection: <g {...stroke}><path d="M4.375 0.75v3M7.625 0.75v3" /><path d="M2.625 3.75h6.75v2.5L7.5 8.375h-3L2.625 6.25z" />
+        <path d="M6 8.375v2.875" /></g>,
+    mcp: <g {...stroke}><path d="M1.625 3.375h2.75v-1.75h2.25v1.75h2.75v2.5h1.5v2.25h-1.5v2.75h-8.25z" /></g>,
+    workflow: <g {...stroke}><rect x="1.625" y="1.625" width="3.75" height="3" /><rect x="6.625" y="7.375" width="3.75" height="3" />
+        <path d="M3.5 4.625v4.25h3.125" /></g>,
 };
 
 /**

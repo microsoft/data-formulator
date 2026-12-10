@@ -3,8 +3,8 @@
 
 /**
  * A `.map.json` file as a still picture, for reports (`![caption](files/<name>.map.json)`): drawn
- * offscreen as on the canvas (title, legends, credit; no controls), then captured as a PNG. Street and
- * satellite tiles are left out: they come from another site, which a captured image cannot include.
+ * offscreen as on the canvas (title, legends, credit; no controls), then captured as a PNG. Street tiles are
+ * copied in as data (their sites allow it), so the picture shows the map the user sees.
  */
 
 import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
@@ -16,7 +16,6 @@ import { readWorkspaceTextFile } from '../app/workspaceService';
 import { useMapInputs, useMapLook } from './MapPreview';
 import { MapView, type MapDrawn } from './MapView';
 import { parseMapSpec } from './spec';
-import { viewStyleName } from './styles';
 
 /** An embedded map's size in a report, in CSS pixels (captured at twice that). */
 export const MAP_EMBED_WIDTH = 640;
@@ -27,6 +26,40 @@ const SETTLE_MS = 300;
 const TIMEOUT_MS = 30_000;
 
 export interface MapImage { url: string; width: number; height: number }
+
+const TILE_FETCH_MS = 8000;
+
+/**
+ * Street tiles as data URLs: html2canvas draws the map's SVG as an image, which cannot load pictures from other
+ * sites. The tile sites send CORS headers, so each tile is fetched and copied in; one that cannot be fetched (offline)
+ * is dropped, leaving the style's own background there.
+ */
+async function inlineTiles(element: HTMLElement) {
+    const images = Array.from(element.querySelectorAll<SVGImageElement>('.df-map-tiles image'));
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), TILE_FETCH_MS);
+    try {
+        await Promise.all(images.map(async image => {
+            const href = image.getAttribute('href');
+            if (!href || href.startsWith('data:')) return;
+            try {
+                const response = await fetch(href, { mode: 'cors', signal: controller.signal });
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const blob = await response.blob();
+                image.setAttribute('href', await new Promise<string>((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result as string);
+                    reader.onerror = () => reject(reader.error);
+                    reader.readAsDataURL(blob);
+                }));
+            } catch {
+                image.remove();
+            }
+        }));
+    } finally {
+        window.clearTimeout(timer);
+    }
+}
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -60,10 +93,7 @@ export const MapSnapshot: FC<{
     }, [path]);
 
     const parsed = useMemo(() => source === null ? null : parseMapSpec(source), [source]);
-    const spec = useMemo(() => {
-        const base = parsed?.spec;
-        return base && base.view.tiles && base.view.tiles !== 'none' ? { ...base, view: { ...base.view, style: viewStyleName(base.view), tiles: 'none' as const } } : base ?? null;
-    }, [parsed]);
+    const spec = parsed?.spec ?? null;
     const inputs = useMapInputs(spec);
     const look = useMapLook(spec);
     useEffect(() => { if (parsed && !parsed.spec) fail(parsed.errors[0] ?? 'Not a map.'); }, [parsed]);
@@ -123,6 +153,8 @@ export const MapSnapshot: FC<{
         done.current = true;
         drawn.current?.drawNow();
         try {
+            await drawn.current?.settled();
+            await inlineTiles(element);
             const rows = fitHeight ? keptRows(element) : null;
             const drawnCanvas = await html2canvas(element, {
                 scale, backgroundColor: null, logging: false,

@@ -11,11 +11,11 @@ import * as d3 from 'd3';
 import type { Feature, MultiPolygon, Polygon } from 'geojson';
 
 import { isBlank } from '../data/types';
-import { countryId, layerGeoSet, regionId, type GeoSet, type RegionFeature } from './geography';
+import { countryId, geographySet, layerGeoSet, regionId, toPlanar, type GeoSet, type PlanarFrame, type RegionFeature } from './geography';
 import { aggregate, CATEGORICAL_SCHEMES, colorScale, DIVERGING_SCHEMES, formatter, SEQUENTIAL_SCHEMES, sizeScale, toNumber, validSizeDomain, validSizeRange,
     type ColorScale, type Palette, type SizeScale } from './scales';
 import { colorDefaults, keptPattern, resolveField as resolveSemantics, schemeFromFlint, sizeDefaults, type FieldAnnotation, type ResolvedField } from './semantics';
-import { isParamRef, type Control, type Filter, type Layer, type Location, type MapSpec, type Row, type SizeEncoding } from './spec';
+import { isGeoFile, isParamRef, type Control, type Filter, type GeographyName, type Layer, type Location, type MapSpec, type Row, type SizeEncoding } from './spec';
 
 export type Params = Record<string, unknown>;
 export type LonLat = [number, number];
@@ -198,17 +198,24 @@ function vectorHeading(layer: Layer, row: Row): { angle: number; length?: number
     return { angle: ((Math.atan2(u, v) * 180 / Math.PI) + 360) % 360, length: Math.hypot(u, v) };
 }
 
-const coordinate = (row: Row, lon?: string, lat?: string): LonLat | null => {
+/** A row's place from its lon/lat columns; on a plan (`frame`), its x/y in the plan's units. */
+const coordinate = (row: Row, lon?: string, lat?: string, frame?: PlanarFrame): LonLat | null => {
     if (!lon || !lat) return null;
     const x = toNumber(row[lon]);
     const y = toNumber(row[lat]);
-    return x === null || y === null || Math.abs(y) > 90 || Math.abs(x) > 540 ? null : [x, y];
+    if (x === null || y === null) return null;
+    if (frame) return toPlanar(frame, x, y);
+    return Math.abs(y) > 90 || Math.abs(x) > 540 ? null : [x, y];
 };
 
 type GeoSets = Record<string, GeoSet | undefined>;
 
+/** The frame a planar map's x/y are placed in: its plan's (the map's area). */
+const planarFrameOf = (spec: MapSpec, geoSets: GeoSets): PlanarFrame | undefined =>
+    spec.view.projection === 'planar' && isGeoFile(spec.view.area) ? geoSets[spec.view.area]?.planar : undefined;
+
 /** Where a row sits; `'undrawn'` for a real region the boundary set does not include. */
-const locate = (row: Row, location: Location, set: GeoSet | undefined): { at: LonLat; regionId?: string; feature?: RegionFeature } | 'undrawn' | null => {
+const locate = (row: Row, location: Location, set: GeoSet | undefined, frame?: PlanarFrame): { at: LonLat; regionId?: string; feature?: RegionFeature } | 'undrawn' | null => {
     if (location.key) {
         if (!set) return null;
         const id = regionId(row[location.key], set, location.keyType);
@@ -216,7 +223,7 @@ const locate = (row: Row, location: Location, set: GeoSet | undefined): { at: Lo
         if (feature) return { at: featureAnchor(feature), regionId: id!, feature };
         return set.name.startsWith('countries') && countryId(row[location.key], location.keyType) ? 'undrawn' : null;
     }
-    const at = coordinate(row, location.lon, location.lat);
+    const at = coordinate(row, location.lon, location.lat, frame);
     return at ? { at } : null;
 };
 
@@ -236,8 +243,8 @@ const tooltipName = (layer: Layer, rows: Row[], fallback: string) => {
 /**
  * The geo set name a location joins against (`files/…` names are loaded by the caller).
  */
-export const locationGeoSet = (location: Location | undefined, basemap: MapSpec['view']['basemap']) =>
-    location?.key ? geoSetName(layerGeoSet(location.geo, location.keyType, basemap ?? 'world'), location.featureKey) : undefined;
+export const locationGeoSet = (location: Location | undefined, geography: GeographyName) =>
+    location?.key ? geoSetName(layerGeoSet(location.geo, location.keyType, geography), location.featureKey) : undefined;
 
 /** Custom files are keyed by file and feature property, since layers may join one file on different properties. */
 export const geoSetName = (geo: string, featureKey?: string) => geo.startsWith('files/') && featureKey ? `${geo}#${featureKey}` : geo;
@@ -265,7 +272,7 @@ const filterRows = (spec: MapSpec, layer: Layer, allRows: Row[], params: Params,
 };
 
 function buildMarks(spec: MapSpec, layer: Layer, rows: Row[], params: Params, geoSets: GeoSets) {
-    const basemap = spec.view.basemap ?? 'world';
+    const geography = spec.boundaries;
     const colorField = resolveField(layer.color?.field, params) ?? '';
     const colorField2 = layer.color?.type === 'bivariate' ? resolveField(layer.color.field2, params) ?? '' : '';
     const sizeField = resolveField(layer.size?.field, params) ?? '';
@@ -278,7 +285,8 @@ function buildMarks(spec: MapSpec, layer: Layer, rows: Row[], params: Params, ge
     const colorOf = (groupRows: Row[]) => colorField2
         ? [aggregate(groupRows.map(row => row[colorField]), colorAggregate), aggregate(groupRows.map(row => row[colorField2]), colorAggregate)]
         : aggregate(groupRows.map(row => row[colorField]), colorAggregate);
-    const set = layer.type === 'shapes' ? geoSets[geoSetName(layer.geo ?? '', layer.featureKey)] : geoSets[locationGeoSet(layer, basemap) ?? ''];
+    const set = layer.type === 'shapes' ? geoSets[geoSetName(layer.geo ?? '', layer.featureKey)] : geoSets[locationGeoSet(layer, geography) ?? ''];
+    const frame = planarFrameOf(spec, geoSets);
 
     const grouped = (placed: { row: Row; at: LonLat; regionId?: string; feature?: RegionFeature }[]) => {
         const groups = d3.group(placed, item => item.regionId ?? `${item.at[0]},${item.at[1]}`);
@@ -301,11 +309,11 @@ function buildMarks(spec: MapSpec, layer: Layer, rows: Row[], params: Params, ge
             colorValue: colorField ? feature.properties[colorField] : undefined,
         }));
     } else if (layer.type === 'flows') {
-        const fromSet = geoSets[locationGeoSet(layer.from, basemap) ?? ''];
-        const toSet = geoSets[locationGeoSet(layer.to, basemap) ?? ''];
+        const fromSet = geoSets[locationGeoSet(layer.from, geography) ?? ''];
+        const toSet = geoSets[locationGeoSet(layer.to, geography) ?? ''];
         rows.forEach((row, index) => {
-            const from = layer.from && locate(row, layer.from, fromSet);
-            const to = layer.to && locate(row, layer.to, toSet);
+            const from = layer.from && locate(row, layer.from, fromSet, frame);
+            const to = layer.to && locate(row, layer.to, toSet, frame);
             if (from === 'undrawn' || to === 'undrawn') { undrawn.push(row); return; }
             if (!from || !to) { unplaced.push(row); return; }
             const field = (location?: Location) => location?.label ?? location?.key;
@@ -327,11 +335,11 @@ function buildMarks(spec: MapSpec, layer: Layer, rows: Row[], params: Params, ge
                 const right = comparable(b[layer.order!]);
                 return left === null ? 1 : right === null ? -1 : left < right ? -1 : left > right ? 1 : 0;
             }) : groupRows;
-            const line = ordered.map(row => coordinate(row, layer.lon, layer.lat)).filter((point): point is LonLat => !!point);
+            const line = ordered.map(row => coordinate(row, layer.lon, layer.lat, frame)).filter((point): point is LonLat => !!point);
             if (line.length < 2) { unplaced.push(...groupRows); continue; }
             if (layer.legs) {
                 // A route of stops: each leg its own flow, carrying the row it leaves (its colour, width and tooltip).
-                const stops = ordered.flatMap(row => { const at = coordinate(row, layer.lon, layer.lat); return at ? [{ row, at }] : []; });
+                const stops = ordered.flatMap(row => { const at = coordinate(row, layer.lon, layer.lat, frame); return at ? [{ row, at }] : []; });
                 const stopName = (row: Row) => layer.text ? String(row[layer.text] ?? '') : '';
                 stops.slice(1).forEach((stop, index) => {
                     const from = stops[index];
@@ -351,7 +359,7 @@ function buildMarks(spec: MapSpec, layer: Layer, rows: Row[], params: Params, ge
     } else {
         const placed: { row: Row; at: LonLat; regionId?: string; feature?: RegionFeature }[] = [];
         for (const row of rows) {
-            const where = locate(row, layer, set);
+            const where = locate(row, layer, set, frame);
             if (where === 'undrawn') undrawn.push(row);
             else if (where) placed.push({ row, ...where });
             else unplaced.push(row);
@@ -361,7 +369,7 @@ function buildMarks(spec: MapSpec, layer: Layer, rows: Row[], params: Params, ge
             marks = placed.map((item, index) => ({
                 key: String(index), rows: [item.row], at: item.at,
                 // Grid points (wind, currents) have no names: their place names them.
-                label: tooltipName(layer, [item.row], layer.type === 'vectors' && item.at ? coordinateName(item.at) : `#${index + 1}`),
+                label: tooltipName(layer, [item.row], layer.type === 'vectors' && item.at ? (frame ? `${item.row[layer.lon!]}, ${item.row[layer.lat!]}` : coordinateName(item.at)) : `#${index + 1}`),
                 colorValue: colorField ? colorOf([item.row]) : undefined,
                 sizeValue: sizeField ? item.row[sizeField] : undefined,
                 text: layer.text ? String(item.row[layer.text] ?? '') : undefined,
@@ -387,7 +395,7 @@ const frameCache = new WeakMap<Row[], Map<string, { colorValues: unknown[]; size
 function frameDomains(spec: MapSpec, layer: Layer, allRows: Row[], data: Record<string, Row[]>, params: Params, geoSets: GeoSets, selection?: SelectionRows | null) {
     const stepped = frameSlider(spec, layer, allRows)?.param;
     const otherParams = Object.entries(params).filter(([name]) => name !== stepped);
-    const key = JSON.stringify([layer, spec.controls, spec.view.basemap, otherParams, Object.keys(geoSets),
+    const key = JSON.stringify([layer, spec.controls, spec.boundaries, spec.view.projection === 'planar', otherParams, Object.keys(geoSets),
         selection ? [selection.layerId, selection.rows.length, selection.rows.slice(0, 20)] : null]);
     let cache = frameCache.get(allRows);
     if (!cache) { cache = new Map(); frameCache.set(allRows, cache); }
@@ -405,7 +413,7 @@ function frameFitMarks(spec: MapSpec, layer: Layer, allRows: Row[], params: Para
     const slider = frameSlider(spec, layer, allRows);
     if (!slider) return null;
     const otherParams = Object.entries(params).filter(([name]) => name !== slider.param);
-    const key = JSON.stringify([layer, spec.controls, spec.view.basemap, otherParams, Object.keys(geoSets),
+    const key = JSON.stringify([layer, spec.controls, spec.boundaries, spec.view.projection === 'planar', otherParams, Object.keys(geoSets),
         selection ? [selection.layerId, selection.rows.length, selection.rows.slice(0, 20)] : null]);
     let cache = fitCache.get(allRows);
     if (!cache) { cache = new Map(); fitCache.set(allRows, cache); }
@@ -614,16 +622,16 @@ export function sizeRangeFor(size: SizeEncoding | undefined, defaults: { min: nu
     return { min, max: Math.max(min, CIRCLE_FLOOR * ceiling, Math.min(ceiling, fitted)) };
 }
 
-/** Every geo set the spec needs: the basemap's and each layer's (built-in names and `files/…`). */
+/** Every geo set the spec needs: its boundaries' and each layer's (built-in names and `files/…`). */
 export function requiredGeoSets(spec: MapSpec): string[] {
-    const basemap = spec.view.basemap ?? 'world';
+    const geography = spec.boundaries;
     const names = new Set<string>();
-    const base = basemap === 'world' ? 'countries' : basemap === 'world-detailed' ? 'countries-detailed' : basemap === 'none' ? null : basemap;
+    const base = geographySet(geography);
     if (base) names.add(base);
     for (const layer of spec.layers) {
         if (layer.type === 'shapes' && layer.geo) names.add(geoSetName(layer.geo, layer.featureKey));
         for (const location of [layer, layer.from, layer.to]) {
-            const name = locationGeoSet(location, basemap);
+            const name = locationGeoSet(location, geography);
             if (name) names.add(name);
         }
     }

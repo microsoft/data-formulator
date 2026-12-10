@@ -809,12 +809,9 @@ describe('Workflow session publication', () => {
         store.dispatch(dfActions.setFocused(focus));
         let finish!: () => void;
         const pending = new Promise<void>(resolve => { finish = resolve; });
-        const proposal = { content: 'name: Follow-up review', definition: { name: 'Follow-up review' } };
         vi.mocked(streamRequest).mockImplementation(async function* () {
             await pending;
-            yield { type: 'completion', status: 'success', content: {
-                summary: 'A separate workflow proposal.', form: { kind: 'workflow', title: 'Follow-up review', workflow: proposal },
-            } } as any;
+            yield { type: 'completion', status: 'success', content: { summary: 'A separate workflow draft.' } } as any;
         });
         const { container } = renderThread();
         expect(screen.queryByRole('button', { name: 'New request' })).toBeNull();
@@ -837,9 +834,9 @@ describe('Workflow session publication', () => {
         };
         expectPromptAfterArtifact();
         await act(async () => { finish(); });
-        await waitFor(() => expect(store.getState().textTurns.find(turn => turn.form?.kind === 'workflow')).toBeDefined());
-        const proposalTurn = store.getState().textTurns.find(turn => turn.form?.kind === 'workflow')!;
-        expect(proposalTurn).toMatchObject({ parentNodeId: request.id, form: { kind: 'workflow', workflow: proposal } });
+        await waitFor(() => expect(store.getState().textTurns.find(turn => turn.content === 'A separate workflow draft.')).toBeDefined());
+        const reply = store.getState().textTurns.find(turn => turn.content === 'A separate workflow draft.')!;
+        expect(reply).toMatchObject({ parentNodeId: request.id });
         expectPromptAfterArtifact();
         expect(store.getState().textTurns.find(turn => turn.id === workflowTurn.id)?.workflow).toEqual(workflowTurn.workflow);
         expect(vi.mocked(apiRequest).mock.calls.some(([url]) => String(url).includes('/workflows/message'))).toBe(false);

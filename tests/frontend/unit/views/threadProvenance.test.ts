@@ -1495,6 +1495,21 @@ it('draws apps in the report purple, with their own icons', () => {
   expect(container.querySelector('[data-thread-item="file-app"] [data-file-glyph="react"]')).toBeTruthy();
 });
 
+it('draws setup files with their own icons (design-docs/82)', () => {
+  const store = configureStore({ reducer: dataFormulatorReducer });
+  for (const [index, path] of ['nyc.connection.json', 'tools.mcp.json', 'daily.workflow.yaml'].entries()) {
+    store.dispatch(dfActions.upsertFileNode({ kind: 'file', id: `file-${index}`, path, displayName: path,
+      contentHash: `h${index}`, parentNodeId: index ? `file-${index - 1}` : CONVERSATION_ROOT_ID, createdAt: index + 1 }));
+  }
+  const { container } = renderDataThread(store);
+  const glyph = (id: string) => container.querySelector(`[data-thread-item="${id}"] [data-file-glyph]`)?.getAttribute('data-file-glyph');
+  expect(['file-0', 'file-1', 'file-2'].map(glyph)).toEqual(['connection', 'mcp', 'workflow']);
+
+  const sharp = render(threadElement(store, {}, createTheme({ look: 'sharp' } as any)));
+  const mark = (id: string) => sharp.container.querySelector(`[data-thread-item="${id}"] [data-sharp-glyph]`)?.getAttribute('data-sharp-glyph');
+  expect(['file-0', 'file-1', 'file-2'].map(mark)).toEqual(['connection', 'mcp', 'workflow']);
+});
+
 it('leaves a settled step\'s thinking out of the thread', () => {
   const store = configureStore({ reducer: dataFormulatorReducer });
   store.dispatch(userMessage('ask', 'Extend the trend', CONVERSATION_ROOT_ID, 1));

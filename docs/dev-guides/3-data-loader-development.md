@@ -155,6 +155,7 @@ class MyReportDataLoader(ExternalDataLoader):
 - 返回表名、稳定源标识符、列名、列类型，以及源端低成本可得的表/列描述。
 - 不要为了 catalog 列表执行 per-table `SELECT * LIMIT ...`、`COUNT(*)` 或读取大文件样本。
 - `row_count` 和 `sample_rows` 只有在源系统已经低成本提供时才可返回；否则省略。
+- 若 `name` 是不透明 ID（如 Socrata 数据集 ID、Dataverse 逻辑名），可在 metadata 中附带 `display_name`（可读标题）；catalog 列表与搜索显示该标题，`name` 仍作为导入标识。
 - SQL 类 Loader 应优先批量读取 `information_schema` / 系统 catalog / SDK metadata。
 
 推荐的轻量返回形状：

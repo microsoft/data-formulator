@@ -1,10 +1,8 @@
 """Configure skill — set up and manage Data Formulator on the user's behalf.
 
-Every capability follows one pattern: read-only inspection tools gather the
-current setup, and each committing action publishes a prefilled setup form
-artifact (see ``forms.py``) that the user reviews and submits, or that the
-frontend submits automatically when the agent is certain and the change is
-safe to apply directly.
+Read-only inspection tools gather the current setup. Connections, MCP servers and
+workflows are setup files the agent writes with the file tools (``setup_files.py``,
+design-docs/82); the session panel is the one form action (``forms.py``).
 """
 
 from __future__ import annotations
@@ -14,21 +12,16 @@ from typing import Any, Callable, Generator
 
 from data_formulator.analyst.skills.base import Event, SkillContext, ToolResult
 
-from . import automation, connections, mcp, sessions
+from . import connections, mcp, sessions
 
 _TOOLS: dict[str, Callable[[dict[str, Any], SkillContext], dict[str, Any]]] = {
     "list_connectors": lambda args, ctx: connections.list_connectors(args),
-    "read_connector_form": lambda args, ctx: connections.read_connector_form(ctx),
     "list_sessions": sessions.list_sessions,
     "list_mcp_servers": mcp.list_mcp_servers,
 }
 
 _ACTIONS: dict[str, Callable[[dict[str, Any], SkillContext], Generator[Event, None, str | None]]] = {
-    "propose_connection": connections.propose_connection,
-    "update_connector_form": connections.update_connector_form,
-    "propose_workflow": automation.propose_workflow,
     "propose_session_changes": sessions.propose_session_changes,
-    "propose_mcp_changes": mcp.propose_mcp_changes,
 }
 
 

@@ -47,7 +47,7 @@ import { FileTypeIcon } from '../icons';
 import { textVar, iconVar } from '../app/layout';
 import { ListDetailDialog } from '../components/ListDetailDialog';
 import { ExecutionCodeBlock, formatTerminalCommand, TerminalApprovalDialog, TerminalProposal } from '../components/TerminalApprovalDialog';
-import { ConnectorFormCard } from '../components/ConnectorFormCard';
+import { SetupFileOnDisk } from './SetupFileView';
 import { parseDataOperation } from '../dataOperations/models';
 import { ClarificationPanel, FailedDraftPanel } from './AgentPausePanel';
 import { formatClarificationResponses, normalizeClarifyEvent } from '../app/clarification';
@@ -81,9 +81,7 @@ export interface Run {
     transitions?: { from: string; to: string; reason: string; plan_revision?: number }[];
     artifacts?: string[];
     terminal_request?: TerminalProposal;
-    interaction?: { call_id: string; questions?: unknown[]; data_operation?: unknown; form?: {
-        kind: string; title: string; connector?: { source_type: string; prefilled?: Record<string, string> };
-    } };
+    interaction?: { call_id: string; questions?: unknown[]; data_operation?: unknown; setup_file?: { path: string; title: string } };
     visited?: string[];
     outputs?: { id: string; version?: string; type: string; step_id?: string; plan_revision?: number; tool?: string; stdout?: string; content?: any; input_sources?: { id: string; kind: 'data' | 'file'; display_name?: string }[] }[];
 }
@@ -257,11 +255,6 @@ export function workflowTextTurn(run: Run, existing?: TextTurn): TextTurn {
         outputIds: [...outputIds],
         content: run.message || (run.status === 'completed' ? i18n.t('workflow.completedMessage')
             : `${run.instance?.name || i18n.t('workflow.fallbackName')}: ${i18n.t(`workflow.status.${run.status}`, { defaultValue: run.status })}`),
-        form: run.interaction?.form?.connector ? existing?.workflow?.interactionId === run.interaction.call_id && existing.form
-            ? existing.form : { kind: 'connector', title: run.interaction.form.title,
-                draft: { revision: 0, fields: [], changedByAgent: [], conflict: false },
-                connector: { sourceType: run.interaction.form.connector.source_type,
-                    prefilled: run.interaction.form.connector.prefilled, status: 'pending' } } : undefined,
         workflow: { runId: run.id, status: run.status, stepId: run.step_id, calls: run.calls || 0, outputVersions: { ...outputVersions },
             toolCalls: run.tool_calls,
             overview: run.instance?.overview ?? existing?.workflow?.overview ?? '',
@@ -286,6 +279,7 @@ export function workflowTextTurn(run: Run, existing?: TextTurn): TextTurn {
             terminalRequest: run.terminal_request,
             dataOperation: run.interaction?.data_operation ? parseDataOperation(run.interaction.data_operation) : undefined,
             interactionId: run.interaction?.call_id,
+            setupFile: run.status === 'paused' ? run.interaction?.setup_file : undefined,
             questions: run.status === 'paused' && run.interaction?.questions
                 ? normalizeClarifyEvent({ questions: run.interaction.questions }).questions : undefined,
             checks: Object.entries(run.checks || {}).map(([id, check]) => ({ id, status: check.status, explanation: check.explanation })),
@@ -516,7 +510,7 @@ export function selectChatWorkflow(state: DataFormulatorState): TextTurn | undef
 function canAnswerWorkflowQuestion(turn: TextTurn) {
     const workflow = turn.workflow;
     return workflow?.status === 'paused' && !!workflow.interactionId && !!workflow.questions?.length
-        && !workflow.terminalRequest && !workflow.dataOperation && !turn.form;
+        && !workflow.terminalRequest && !workflow.dataOperation && !workflow.setupFile && !turn.form;
 }
 
 async function replyWorkflowQuestion(turn: TextTurn, text: string, onAccepted?: () => void, messageId?: string) {
@@ -1052,7 +1046,7 @@ export const WorkflowProgress: React.FC<{ turn: TextTurn; canvas?: boolean; sele
     };
     const currentStepIndex = workflow.steps.findIndex(step => step.id === workflow.stepId);
     const currentStep = workflow.steps[currentStepIndex];
-    const needsReview = !!(workflow.terminalRequest || workflow.dataOperation || turn.form || questions.length);
+    const needsReview = !!(workflow.terminalRequest || workflow.dataOperation || workflow.setupFile || turn.form || questions.length);
     const summary = (
         <Box component="span" sx={{ flex: 1, minWidth: 0, ...(canvas ? { display: 'block' } : {}) }}>
             <Typography component="span" sx={{ display: 'block', fontSize: textVar.xs, color: 'text.secondary', overflowWrap: 'anywhere', mb: 0.75, pr: canvas ? 0 : 3.5 }}>
@@ -1228,11 +1222,12 @@ export const WorkflowProgress: React.FC<{ turn: TextTurn; canvas?: boolean; sele
                     }
                 }} />
         </Box> : statusAction(t('workflow.reviewImport'), <PlayArrowIcon sx={{ fontSize: 18 }} />, () => store.dispatch(dfActions.setFocused({ type: 'text', textId: turn.id }))))}
-        {workflow.status === 'paused' && workflow.interactionId && turn.form?.kind === 'connector' && interactionOnly && <ConnectorFormCard
-            key={workflow.interactionId} messageId={turn.id} prompt={turn.form.connector} variant="bare" onResolved={resolution => {
-                void resume({ reply: `Connection created: ${resolution.connectionName} (connector ID: ${resolution.connectorId || ''}). Inspect this connector and continue the workflow.` });
+        {workflow.status === 'paused' && workflow.interactionId && workflow.setupFile && interactionOnly && <SetupFileOnDisk
+            key={workflow.interactionId} fileName={workflow.setupFile.path.replace(/^files\//, '')} onConnected={status => {
+                void resume({ reply: `Connected: ${status.name || workflow.setupFile!.title} (connector ID: ${status.connector_id || ''}). `
+                    + 'Inspect this connector and continue the workflow.' });
             }} />}
-        {!canvas && workflow.status === 'paused' && !workflow.terminalRequest && !workflow.dataOperation && !turn.form && (
+        {!canvas && workflow.status === 'paused' && !workflow.terminalRequest && !workflow.dataOperation && !workflow.setupFile && !turn.form && (
             interactionOnly ? questions.length > 0 ? <Box sx={submitting ? { pointerEvents: 'none', filter: 'grayscale(1)' } : undefined}>
                     <ClarificationPanel key={questionKey} questions={questions}
                         selectedAnswers={questionAnswers}

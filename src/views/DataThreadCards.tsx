@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 import React, { memo } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import {
     Box,
@@ -25,6 +26,8 @@ import AddchartIcon from '@mui/icons-material/Addchart';
 import { ComponentBorderStyle, cardRadius, shadow, sidebarRowActionSx, sidebarRowDangerActionSx, weight } from '../app/tokens';
 import { chartHoverRing, focusColor, toneFill, toneHoverLine, toneLine } from '../app/look';
 import { iconVar, textVar } from '../app/layout';
+import { setupDone, useSetupStatus } from '../app/setupFiles';
+import CheckIcon from '@mui/icons-material/Check';
 
 
 // ─── Chart Card ──────────────────────────────────────────────────────────────
@@ -132,6 +135,23 @@ const ClampedTitle: React.FC<{ title: string }> = ({ title }) => {
                 display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
                 overflowWrap: 'anywhere', lineHeight: 1.35 }}>{title}</Typography>
     </Tooltip>;
+};
+
+/** A setup file's title with its live status (design-docs/82): connected, applied, saved, or waiting for the user. */
+export const SetupFileTitle: React.FC<{ title: string; fileName: string; contentHash?: string }> = ({ title, fileName, contentHash }) => {
+    const { t } = useTranslation();
+    const status = useSetupStatus(fileName, contentHash);
+    const done = setupDone(status);
+    const failed = status?.state === 'failed' || status?.state === 'invalid';
+    const label = !status ? '' : done ? t(`setupFile.state.${status.state}`, { path: '', revises: '' })
+        : failed ? t(`setupFile.state.${status.state}`, { path: '', revises: '' }) : t('setupFile.state.needsReview');
+    return <>
+        <ClampedTitle title={title} />
+        {label && <Typography component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, fontSize: textVar.xs,
+            color: done ? 'success.main' : failed ? 'error.main' : 'text.secondary' }}>
+            {done && <CheckIcon sx={{ fontSize: 12 }} />}{label}
+        </Typography>}
+    </>;
 };
 
 export const ThreadArtifactCard = ({ title, selected, onClick, notes, actions, artifactType, warning = false, preview, children }: {

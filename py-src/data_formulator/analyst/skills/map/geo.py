@@ -139,9 +139,9 @@ def region_id(value: Any, geo_set: str, key_type: str = "auto") -> str | None:
     return normalize_key(value)
 
 
-def layer_geo_set(geo: str | None, key_type: str | None, basemap: str) -> str:
-    """The set a layer joins: its ``geo``, else implied by its key type or the basemap."""
-    if geo == "countries" and basemap == "world-detailed":
+def layer_geo_set(geo: str | None, key_type: str | None, geography: str) -> str:
+    """The set a layer joins: its ``geo``, else implied by its key type or the map's geography."""
+    if geo == "countries" and geography == "world-detailed":
         return "countries-detailed"
     if geo:
         return geo
@@ -150,7 +150,7 @@ def layer_geo_set(geo: str | None, key_type: str | None, basemap: str) -> str:
     if key_type == "fips":
         return "us-counties"
     if key_type in ("iso2", "iso3", "iso-numeric", "country-name"):
-        return "countries-detailed" if basemap == "world-detailed" else "countries"
-    if basemap in ("us-states", "us-counties"):
-        return basemap
-    return "countries-detailed" if basemap == "world-detailed" else "countries"
+        return "countries-detailed" if geography == "world-detailed" else "countries"
+    if geography in ("us-states", "us-counties") or geography.startswith("files/"):
+        return geography
+    return "countries-detailed" if geography == "world-detailed" else "countries"

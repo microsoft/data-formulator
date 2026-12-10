@@ -86,6 +86,14 @@ def loader(monkeypatch):
     return instance
 
 
+def test_catalog_titles_tables_by_display_name(loader):
+    loader.pages.append({"EntityRecordCountCollection": {"Keys": ["account"], "Values": [12]}})
+    tables = {table["name"]: table["metadata"] for table in loader.list_tables()}
+
+    assert tables["opportunity"]["display_name"] == "Opportunity"
+    assert tables["account"]["display_name"] == "Account" and tables["account"]["row_count"] == 12
+
+
 def test_metadata_adds_label_columns_and_lookup_joins(loader):
     metadata = loader.get_metadata(["opportunity"])
     columns = {column["name"]: column for column in metadata["columns"]}

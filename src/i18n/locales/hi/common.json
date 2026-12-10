@@ -389,21 +389,11 @@
     "showingPreview": "पूर्वावलोकन पहली {{count}} पंक्तियां दिखाता है",
     "previewRowsNotice": "पूर्वावलोकन केवल पहली {{count}} पंक्तियां दिखाता है",
     "maxRows": "अधिकतम पंक्तियां",
-    "addFilter": "फ़िल्टर जोड़ें",
-    "filterColumn": "कॉलम",
-    "filterValue": "मान",
-    "filterValueTo": "तक",
-    "filterValueSearch": "दर्ज करें और खोजें",
-    "filterOptionsTruncated": "परिणाम छोटे किए गए, संकीर्ण करने के लिए टाइप करें",
-    "noValueNeeded": "किसी मान की आवश्यकता नहीं",
-    "opBetween": "के बीच",
-    "opContains": "में शामिल है",
-    "refreshPreview": "पूर्वावलोकन",
-    "noMatchingRows": "वर्तमान फ़िल्टर से कोई पंक्ति मेल नहीं खाती",
     "noPreviewAvailable": "कोई पूर्वावलोकन उपलब्ध नहीं है",
     "loaded": "लोड हुआ",
     "unload": "अनलोड करें",
     "loadTable": "तालिका लोड करें",
+    "loadFile": "फ़ाइल लोड करें",
     "sourceMetadata": "स्रोत मेटाडेटा",
     "noSourceMetadata": "कोई स्रोत मेटाडेटा नहीं",
     "columnsCount": "कॉलम",
@@ -415,8 +405,7 @@
       "partial": "आंशिक",
       "unavailable": "अनुपलब्ध",
       "not_synced": "सिंक नहीं हुआ"
-    },
-    "loadInNewSession": "नए सत्र में लोड करें"
+    }
   },
   "canvas": {
     "close": "कैनवास बंद करें"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}}मि",
     "timeHours": "{{count}}घं",
     "timeYesterday": "कल",
-    "timeDays": "{{count}}दि"
+    "timeDays": "{{count}}दि",
+    "addConnectorShort": "कनेक्टर जोड़ें",
+    "browseAll": "सभी ब्राउज़ करें",
+    "openInFullView": "पूर्ण दृश्य में खोलें"
   },
   "workflow": {
     "title": "वर्कफ़्लो",
@@ -1473,6 +1465,29 @@
     "delete": "हटाएं",
     "scheduleMoved": "शेड्यूल अब वर्कफ़्लो का हिस्सा हैं: इसे बदलने के लिए वर्कफ़्लो का शेड्यूल बटन इस्तेमाल करें।"
   },
+  "setupFile": {
+    "backToForm": "फ़ॉर्म पर वापस जाएँ",
+    "mcpTitle": "MCP सर्वर",
+    "connectionFailed": "कनेक्शन विफल: {{error}}",
+    "invalid": "इस फ़ाइल को ठीक करना होगा: {{error}}",
+    "unreadable": "यह सेटअप फ़ाइल पढ़ी नहीं जा सकती ({{error}})। इसे सोर्स में ठीक करें, या एजेंट से कहें।",
+    "localCommand": "आपके कंप्यूटर पर, किसी भी सैंडबॉक्स से बाहर, एक कमांड चलाता है।",
+    "legacyForm": "यह फ़ॉर्म Data Formulator के पुराने संस्करण का है। एजेंट से इसे फिर से सेट अप करने को कहें।",
+    "state": {
+      "needsReview": "आपकी समीक्षा के लिए तैयार",
+      "connected": "कनेक्ट है",
+      "failed": "कनेक्शन विफल",
+      "invalid": "ठीक करना होगा",
+      "applied": "लागू हुआ",
+      "pending": "अभी लागू नहीं हुआ",
+      "added": "जोड़ा गया",
+      "toAdd": "अभी जोड़ा नहीं गया",
+      "saved": "सहेजा गया",
+      "unsaved": "बदलाव सहेजे नहीं गए",
+      "notSaved": "अभी सहेजा नहीं गया",
+      "unknownTarget": "{{revises}} आपके वर्कफ़्लो में से नहीं है"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "एजेंट से ठीक करवाएँ",
     "askedAgentToFix": "एजेंट को भेजा गया",
@@ -1729,11 +1744,6 @@
       "animate": "एनिमेटेड",
       "none": "कोई नहीं"
     },
-    "frame": "फ़्रेम",
-    "frames": {
-      "data": "डेटा",
-      "basemap": "पूरा नक्शा"
-    },
     "show": "दिखाएँ",
     "selectedCount": "{{count}} चयनित",
     "clearSelection": "चयन साफ़ करें",
@@ -1766,8 +1776,34 @@
     "closeStyle": "शैली पैनल बंद करें",
     "titleLabel": "शीर्षक",
     "projection": "प्रक्षेपण",
-    "basemap": "आधार मानचित्र",
-    "streetMap": "सड़क मानचित्र",
+    "kind": "मानचित्र",
+    "kinds": {
+      "drawn": "रेखांकित",
+      "streets": "सड़क मानचित्र"
+    },
+    "where": "कहाँ",
+    "areas": {
+      "data": "डेटा पर फ़िट करें",
+      "world": "विश्व",
+      "us": "संयुक्त राज्य अमेरिका",
+      "places": "स्थान चुनें…"
+    },
+    "placesHint": "देश या अमेरिकी राज्य जोड़ें",
+    "usStates": "अमेरिकी राज्य",
+    "countries": "देश",
+    "outside": "बाहर",
+    "outsides": {
+      "faded": "धुंधला",
+      "hidden": "छिपा",
+      "shown": "दिखाया"
+    },
+    "streetLook": "सड़कें",
+    "streetLooks": {
+      "colour": "रंगीन",
+      "lines": "रेखाएँ",
+      "light": "हल्का स्लेटी",
+      "dark": "गहरा स्लेटी"
+    },
     "graticule": "अक्षांश-देशांतर रेखाएँ",
     "automatic": "स्वचालित",
     "showLayer": "{{name}} दिखाएँ",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "समक्षेत्र शंक्वाकार",
       "azimuthalEqualArea": "समक्षेत्र दिगंशीय",
       "stereographic": "त्रिविम",
-      "transverseMercator": "अनुप्रस्थ मर्केटर"
-    },
-    "basemaps": {
-      "world": "विश्व के देश",
-      "world-detailed": "विश्व के देश (विस्तृत)",
-      "us-states": "अमेरिकी राज्य",
-      "us-counties": "अमेरिकी काउंटी",
-      "none": "कोई नहीं"
-    },
-    "tiles": {
-      "none": "कोई नहीं (ऑफ़लाइन)",
-      "light": "हल्की सड़कें",
-      "dark": "गहरी सड़कें",
-      "streets": "सड़कें"
+      "transverseMercator": "अनुप्रस्थ मर्केटर",
+      "planar": "समतल योजना (x/y)"
     },
     "methods": {
       "continuous": "सतत",

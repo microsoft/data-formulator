@@ -34,7 +34,7 @@ def workspace(tmp_path):
 
 def _map(**overrides):
     body = {
-        "view": {"basemap": "world"},
+        "view": {},
         "data": {"ind": {"table": "indicators"}},
         "layers": [{"id": "ind", "type": "regions", "data": "ind", "key": "country", "color": {"field": "value"}}],
         "controls": [{"type": "slider", "field": "year", "data": "ind", "play": True}],
@@ -117,6 +117,13 @@ def test_write_map_saves_validated_spec_and_reports_unmatched_keys(workspace) ->
     assert len(result["warnings"]) == 1 and "1 of 5" in result["warnings"][0] and "'World'" in result["warnings"][0]
 
 
+def test_write_map_saves_an_earlier_basemap_and_tiles_view_as_area_and_streets(workspace) -> None:
+    legacy = _map(view={"basemap": "world", "tiles": "light", "fit": "basemap"})
+    _run(workspace, {"filename": "legacy.map.json", "title": "Legacy", "map": legacy})
+    _, content = workspace.read_workspace_file("legacy.map.json")
+    assert json.loads(content)["view"] == {"area": "world", "streets": "light"}
+
+
 @pytest.mark.parametrize("change, message", [
     ({"layers": [{"type": "regions", "data": "ind", "key": "nation", "color": {"field": "value"}}]}, '"nation" is not a column'),
     ({"data": {"ind": {"table": "missing"}}}, "Unknown workspace tables: missing"),
@@ -139,6 +146,66 @@ def test_validation_warns_about_swapped_coordinates_and_constant_controls(worksp
     assert any("out-of-range" in warning and "swapped" in warning for warning in warnings)
     spec["layers"][0].update(lon="lon", lat="lat")
     assert validate_map(spec, workspace)["warnings"] == []
+
+
+def _square(name, west, south, size=1.0):
+    ring = [[west, south], [west + size, south], [west + size, south + size], [west, south + size], [west, south]]
+    return {"type": "Feature", "properties": {"name": name}, "geometry": {"type": "Polygon", "coordinates": [ring]}}
+
+
+def test_a_workspace_geojson_file_is_a_geography_that_regions_join(workspace) -> None:
+    hoods = {"type": "FeatureCollection", "features": [_square("Seattle", -123, 47), _square("Austin", -98, 30)]}
+    workspace.save_workspace_text_file("hoods.geojson", json.dumps(hoods))
+    points = {"view": {"area": "files/hoods.geojson"}, "data": {"c": {"table": "cities"}},
+              "layers": [{"type": "points", "data": "c", "lon": "lon", "lat": "lat"}]}
+    assert validate_map(points, workspace)["warnings"] == []
+    # Regions without geo join the geography file by feature name.
+    regions = {**points, "layers": [{"type": "regions", "data": "c", "key": "city", "color": {"field": "pop"}}]}
+    assert validate_map(regions, workspace)["warnings"] == []
+    # A template's file geography is the map's geography.
+    template = {"template": "choropleth", "data": {"table": "cities"}, "encoding": {"region": "city", "color": "pop"},
+                "properties": {"geography": "files/hoods.geojson", "featureKey": "name"}}
+    assert validate_map(template, workspace)["warnings"] == []
+
+    workspace.save_workspace_text_file("far.geojson", json.dumps({"type": "FeatureCollection", "features": [_square("Paris", 2, 48)]}))
+    far = validate_map({**points, "view": {"area": "files/far.geojson"}}, workspace)["warnings"]
+    assert any("lie outside files/far.geojson" in warning for warning in far)
+
+
+@pytest.mark.parametrize("document, message", [
+    (None, "does not exist"),
+    ({"type": "FeatureCollection", "features": [_square("Block", 1_270_000, 220_000, 500)]}, "not longitude/latitude"),
+    ({"type": "Polygon", "coordinates": []}, "is not GeoJSON or TopoJSON"),
+])
+def test_a_geography_file_must_be_lon_lat_geojson(workspace, document, message) -> None:
+    if document is not None:
+        workspace.save_workspace_text_file("base.geojson", json.dumps(document))
+    spec = {"view": {"area": "files/base.geojson"}, "data": {"c": {"table": "cities"}},
+            "layers": [{"type": "points", "data": "c", "lon": "lon", "lat": "lat"}]}
+    with pytest.raises(ValueError, match=message):
+        validate_map(spec, workspace)
+
+
+def test_a_floor_plan_draws_its_own_xy_with_the_planar_projection(workspace) -> None:
+    plan = {"type": "FeatureCollection", "features": [_square("Lobby", 0, 0, 400), _square("Lab", 400, 0, 400)]}
+    workspace.save_workspace_text_file("plan.geojson", json.dumps(plan))
+    workspace.write_parquet(pd.DataFrame({"room": ["Lobby", "Lab"], "x": [120.0, 610.0], "y": [80.0, 300.0], "people": [4, 9]}), "sensors")
+    spec = {"view": {"area": "files/plan.geojson", "projection": "planar"}, "data": {"s": {"table": "sensors"}},
+            "layers": [{"type": "regions", "data": "s", "key": "room", "color": {"field": "people"}},
+                       {"type": "bubbles", "data": "s", "lon": "x", "lat": "y", "size": {"field": "people"}}]}
+    assert validate_map(spec, workspace)["warnings"] == []
+    # Without planar, x/y in feet are not longitude/latitude, and the error points to planar.
+    with pytest.raises(ValueError, match="set view.projection to planar"):
+        validate_map({**spec, "view": {"area": "files/plan.geojson"}}, workspace)
+    errors, _ = check_structure({**spec, "view": {"projection": "planar"}})
+    assert any("set view.area to the plan" in error for error in errors)
+
+
+def test_an_area_names_real_places_and_a_street_map_is_local() -> None:
+    errors, _ = check_structure({"view": {"area": ["Kenya", "US-WA", "Narnia"]}, "data": {}, "layers": []})
+    assert errors == ["view.area: Narnia is not a country (ISO code or name) or a US state (US-XX, such as US-WA)."]
+    _, warnings = check_structure({"view": {"area": "world", "streets": "light"}, "data": {}, "layers": []})
+    assert any("local map" in warning for warning in warnings)
 
 
 def test_validation_warns_when_a_checkbox_filter_has_too_many_values(workspace) -> None:

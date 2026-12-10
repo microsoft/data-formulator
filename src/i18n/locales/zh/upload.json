@@ -232,6 +232,10 @@
       "requirements": "需要 Python 3.11 以上版本及 ",
       "requirementsTail": "。偏好 pip、conda 或 Docker？请查看",
       "otherInstallMethods": "其他安装方式"
-    }
+    },
+    "dataSources": "数据源",
+    "switchDataSource": "切换数据源",
+    "askAgentTip": "让智能体查找并加载数据",
+    "askAgentPrompt": "我需要帮助查找和加载数据。"
   }
 }

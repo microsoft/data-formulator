@@ -148,7 +148,10 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                     color: 'text.secondary',
                     fontSize: headerFontSize,
                     position: 'sticky',
-                    top: 0,
+                    // Stuck at 0, Chromium leaves the cells' top edge
+                    // unpainted and the row beneath shows through; tuck that
+                    // edge (within the cell padding) above the scroll box.
+                    top: -3,
                     // Matches .table-header-container / .data-view-header-cell
                     // so a scrolled row passes cleanly beneath the header.
                     bgcolor: simple

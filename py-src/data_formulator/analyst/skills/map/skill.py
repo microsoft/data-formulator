@@ -3,7 +3,7 @@
 
 """map skill — writes a map artifact (``files/<name>.map.json``).
 
-A map is a declarative spec (basemap, layers, controls) that the built-in D3 renderer
+A map is a declarative spec (area, style or street map, layers, controls) that the built-in D3 renderer
 draws on the canvas, reading workspace tables live through read-only SQL. ``write_map``
 validates the spec against the data (fields, region-key joins, coordinates) and saves an
 agent-managed file; ``edit_file`` revisions are checked by ``check_map_revision``.
@@ -19,6 +19,7 @@ from typing import Any, Generator
 from data_formulator.analyst.replacement import record_run_artifact
 from data_formulator.analyst.skills.base import Event, SkillContext, ToolResult
 from data_formulator.analyst.skills.html_app.skill import _app_target, _invalid_title, _save_app, replace_file_in_place, rewriting
+from data_formulator.analyst.skills.map.templates import normalize_map
 from data_formulator.analyst.skills.map.validate import validate_map
 
 MAP_SUFFIX = ".map.json"
@@ -97,6 +98,7 @@ class MapSkill:
         if not isinstance(body, dict):
             raise ValueError("map must be the map spec object (view, data, layers, controls)")
         body = {"version": 1, "title": title.strip(), **{key: value for key, value in body.items() if key not in ("version", "title")}}
+        body = normalize_map(body)
         result = validate_map(body, ctx.workspace)
         encoded = encode_map(body)
         if len(encoded) > MAX_MAP_BYTES:

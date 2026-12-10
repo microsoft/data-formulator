@@ -3,7 +3,7 @@
 
 import * as React from 'react';
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { borderColor, transition, radius, ink, weight } from '../app/tokens';
+import { borderColor, transition, radius, ink, weight, sidebarRowSx, sidebarRowTitleSx } from '../app/tokens';
 import { dialogHeight, dialogWidth, iconVar, textVar } from '../app/layout';
 import { InlineLoadingStatus } from '../components/FunComponents';
 import {
@@ -22,6 +22,9 @@ import {
     Tooltip,
     Link,
     Input,
+    Menu,
+    MenuItem,
+    Divider,
     alpha,
     useTheme,
 } from '@mui/material';
@@ -37,6 +40,8 @@ import FolderZipOutlinedIcon from '@mui/icons-material/FolderZipOutlined';
 import { StreamIcon, getConnectorIcon, connectorSortOrder, connectorCategory, FileTypeIcon } from '../icons';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import AddIcon from '@mui/icons-material/Add';
 import CircularProgress from '@mui/material/CircularProgress';
 
@@ -44,10 +49,12 @@ import { useDispatch, useSelector } from 'react-redux';
 import { DataFormulatorState, dfActions, dfSelectors } from '../app/dfSlice';
 import { AppDispatch } from '../app/store';
 import { loadTable } from '../app/tableThunks';
+import { ensureActiveWorkspace } from '../app/sessionThunks';
 import { DataSourceConfig, DictTable, ConnectorAuthPath, ConnectorInstance } from '../components/ComponentType';
 import { createTableFromFromObjectArray, createTableFromText, loadTextDataWrapper, readFileText } from '../data/utils';
 import { ScrollFadeContainer } from '../components/ScrollFade';
-import { ListDetailList, ListDetailNav } from '../components/ListDetailDialog';
+import { ListDetailList } from '../components/ListDetailDialog';
+import { cardSectionTitleSx } from '../components/ItemCard';
 import type { Theme } from '@mui/material';
 import { CONNECTOR_URLS, CONNECTOR_ACTION_URLS } from '../app/utils';
 import { apiRequest } from '../app/apiClient';
@@ -473,6 +480,8 @@ export interface DataLoadMenuProps {
     mode?: 'menu' | 'browse';
     serverConfig?: { WORKSPACE_BACKEND?: string; IS_LOCAL_MODE?: boolean; DISABLE_DATA_CONNECTORS?: boolean };
     connectors?: ConnectorInstance[];
+    /** Hand data finding to the agent: start (or continue) the session's chat with a request for help. */
+    onAskAgent?: (prompt: string) => void;
 }
 
 export const DataLoadMenu: React.FC<DataLoadMenuProps> = ({ 
@@ -481,6 +490,7 @@ export const DataLoadMenu: React.FC<DataLoadMenuProps> = ({
     mode = 'menu',
     serverConfig = { WORKSPACE_BACKEND: 'local' },
     connectors = [],
+    onAskAgent,
 }) => {
     const theme = useTheme();
     const { t } = useTranslation();
@@ -594,23 +604,48 @@ export const DataLoadMenu: React.FC<DataLoadMenuProps> = ({
     };
 
     if (mode === 'menu') {
+        // One level: add data, or open a source straight to its tables (sources switch from the open source's title).
+        const sourcesLabel = t('upload.dataSources', { defaultValue: 'Data sources' });
         return (
-            <Box sx={{ width: '100%', maxWidth: 640, mx: 'auto' }}>
-            <Box sx={{ width: '100%', maxWidth: 640, mx: 'auto', display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
-                <Button variant="outlined" onClick={() => onSelectTab('upload')}
-                    sx={{ minHeight: 140, p: 3, gap: 1.5, flexDirection: 'column', textTransform: 'none', color: 'text.primary', borderColor: 'divider', borderRadius: 2 }}>
-                    <UploadFileIcon sx={{ fontSize: 32, color: 'text.secondary' }} />
-                    {t('upload.uploadFiles', { defaultValue: 'Upload files' })}
-                </Button>
-                <Button variant="outlined" onClick={() => onSelectTab('database')}
-                    sx={{ minHeight: 140, p: 3, gap: 1.5, flexDirection: 'column', textTransform: 'none', color: 'text.primary', borderColor: 'divider', borderRadius: 2 }}>
-                    <GridOnIcon sx={{ fontSize: 32, color: 'text.secondary' }} />
-                    {t('upload.browseDataSources', { defaultValue: 'Browse data sources' })}
-                </Button>
-            </Box>
-            <Typography sx={{ mt: 2, textAlign: 'center', fontSize: textVar.sm, color: 'text.secondary' }}>
-                {t('upload.askAgentTip', { defaultValue: 'You can also ask the agent to find and load data.' })}
-            </Typography>
+            <Box sx={{ width: '100%', maxWidth: 760, mx: 'auto', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 1.5 }}>
+                    <Button variant="contained" disableElevation startIcon={<UploadFileIcon />} onClick={() => onSelectTab('upload')}
+                        sx={{ textTransform: 'none' }}>
+                        {t('upload.uploadFiles', { defaultValue: 'Upload files' })}
+                    </Button>
+                    {!serverConfig?.DISABLE_DATA_CONNECTORS && <Button variant="outlined" startIcon={<AddIcon />}
+                        onClick={() => onSelectTab('add-connection')} sx={{ textTransform: 'none' }}>
+                        {t('upload.addConnection', { defaultValue: 'Connect databases' })}
+                    </Button>}
+                </Box>
+                {connectors.length > 0 && <Divider />}
+                {connectors.length > 0 && <Box component="section" aria-label={sourcesLabel}>
+                    <Typography component="h2" sx={cardSectionTitleSx}>{sourcesLabel}</Typography>
+                    {/* Plain entries in the sidebar's row style, as many columns as fit. */}
+                    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))', columnGap: 1, rowGap: 0.25 }}>
+                        {connectors.map(conn => {
+                            const connected = !!conn.connected || !!conn.sso_auto_connect;
+                            const status = connected ? t('upload.connectorConnected', { defaultValue: 'Connected' })
+                                : t('upload.connectorNotConnected', { defaultValue: 'Not connected' });
+                            return <ButtonBase key={conn.id} aria-label={conn.display_name} title={conn.type_name || undefined}
+                                onClick={() => handleConnectionClick(`connector:${conn.id}` as UploadTabType)}
+                                sx={{ ...sidebarRowSx, borderRadius: 1, textAlign: 'left', justifyContent: 'flex-start',
+                                    '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
+                                    '& .MuiSvgIcon-root': { fontSize: iconVar.md, color: 'text.secondary', flexShrink: 0 } }}>
+                                {getConnectorIcon(conn.icon)}
+                                <Typography component="span" noWrap sx={{ ...sidebarRowTitleSx, fontSize: textVar.md, fontWeight: weight(400) }}>
+                                    {conn.display_name}
+                                </Typography>
+                                <Box component="span" role="img" aria-label={status}
+                                    sx={{ width: 6, height: 6, borderRadius: '50%', flexShrink: 0, bgcolor: connected ? 'success.main' : 'error.main' }} />
+                            </ButtonBase>;
+                        })}
+                    </Box>
+                </Box>}
+                {onAskAgent && <Button variant="text" endIcon={<ArrowForwardIcon />} sx={{ alignSelf: 'center', textTransform: 'none' }}
+                    onClick={() => onAskAgent(t('upload.askAgentPrompt', { defaultValue: "I'd like help finding and loading data." }))}>
+                    {t('upload.askAgentTip', { defaultValue: 'Ask the agent to find and load data' })}
+                </Button>}
             </Box>
         );
     }
@@ -1158,6 +1193,8 @@ export const UnifiedDataUploadDialog: React.FC<UnifiedDataUploadDialogProps> = (
         if (onStartChat) {
             onStartChat(text, images, attachments);
         } else {
+            // Queuing the task is what turns a provisional workspace into a session; open one first if there is none.
+            dispatch(ensureActiveWorkspace());
             dispatch(dfActions.queueAnalystTask({ text, images, attachments }));
         }
         handleClose();
@@ -1689,6 +1726,12 @@ export const UnifiedDataUploadDialog: React.FC<UnifiedDataUploadDialogProps> = (
         const connector = connectorInstances.find(conn => conn.id === connectorId);
         setActiveTab(connector && !connector.connected ? `connector:${connectorId}` : 'database');
     };
+    // Browsing always shows one source: with none chosen yet, the first connected one (sources switch from the title).
+    useEffect(() => {
+        if (activeTab !== 'database' || browseConnector || connectorInstances.length === 0) return;
+        setBrowseConnectorId((connectorInstances.find(conn => conn.connected) ?? connectorInstances[0]).id);
+    }, [activeTab, browseConnector, connectorInstances]);
+    const [sourceMenuAnchor, setSourceMenuAnchor] = useState<HTMLElement | null>(null);
 
     const activeConnector = activeTab.startsWith('connector:')
         ? connectorInstances.find(c => c.id === activeTab.slice('connector:'.length))
@@ -1790,22 +1833,55 @@ export const UnifiedDataUploadDialog: React.FC<UnifiedDataUploadDialogProps> = (
                     <IconButton
                         size="small"
                         aria-label={t('common.back', { defaultValue: 'Back' })}
-                        onClick={() => setActiveTab(activeTab !== 'database' && activeConnector?.id === browseConnectorId ? 'database' : 'menu')}
+                        onClick={() => setActiveTab('menu')}
                         sx={{ mr: 0.5 }}
                     >
                         <ArrowBackIcon fontSize="small" />
                     </IconButton>
                 )}
                 {activeConnector ? (
-                    <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'baseline', gap: 1 }}>
-                        <Typography component="span" noWrap title={activeConnector.display_name}
-                            sx={{ minWidth: 0, fontSize: 18, lineHeight: 1.35, fontWeight: weight(500) }}>
-                            {activeConnector.display_name}
-                        </Typography>
-                        {activeConnector.type_name && activeConnector.type_name.toLowerCase() !== activeConnector.display_name.trim().toLowerCase() &&
-                            <Typography component="span" sx={{ flexShrink: 0, fontSize: textVar.sm, color: 'text.secondary' }}>
-                                {activeConnector.type_name}
-                            </Typography>}
+                    <Box sx={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center' }}>
+                        {/* The open source is the title; it switches to any other source (no source column beside the tables). */}
+                        <ButtonBase aria-haspopup="menu" aria-expanded={Boolean(sourceMenuAnchor)}
+                            aria-label={t('upload.switchDataSource', { defaultValue: 'Switch data source' })}
+                            onClick={event => setSourceMenuAnchor(event.currentTarget)}
+                            sx={{ minWidth: 0, maxWidth: '100%', display: 'flex', alignItems: 'baseline', gap: 1, px: 0.75, py: 0.25, ml: -0.75,
+                                borderRadius: 1.5, textAlign: 'left', '&:hover': { bgcolor: 'action.hover' } }}>
+                            <Typography component="span" noWrap title={activeConnector.display_name}
+                                sx={{ minWidth: 0, fontSize: 18, lineHeight: 1.35, fontWeight: weight(500) }}>
+                                {activeConnector.display_name}
+                            </Typography>
+                            {activeConnector.type_name && activeConnector.type_name.toLowerCase() !== activeConnector.display_name.trim().toLowerCase() &&
+                                <Typography component="span" sx={{ flexShrink: 0, fontSize: textVar.sm, color: 'text.secondary' }}>
+                                    {activeConnector.type_name}
+                                </Typography>}
+                            <ExpandMoreIcon sx={{ alignSelf: 'center', flexShrink: 0, fontSize: iconVar.md, color: 'text.secondary' }} />
+                        </ButtonBase>
+                        <Menu anchorEl={sourceMenuAnchor} open={Boolean(sourceMenuAnchor)} onClose={() => setSourceMenuAnchor(null)}
+                            slotProps={{ paper: { sx: { maxHeight: 440, minWidth: 260, maxWidth: 'calc(100vw - 32px)' } } }}>
+                            {connectorInstances.map(conn => {
+                                const status = conn.connected
+                                    ? t('upload.connectorConnected', { defaultValue: 'Connected' })
+                                    : t('upload.connectorDisconnected', { defaultValue: 'Disconnected' });
+                                return <MenuItem key={conn.id} selected={conn.id === activeConnector.id}
+                                    onClick={() => { setSourceMenuAnchor(null); selectBrowseConnector(conn.id); }}
+                                    sx={{ gap: 1, fontSize: textVar.md, '& .MuiSvgIcon-root': { fontSize: iconVar.md, color: 'text.secondary' } }}>
+                                    {getConnectorIcon(conn.icon)}
+                                    <Box component="span" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                        {conn.display_name}
+                                    </Box>
+                                    <Box component="span" role="img" aria-label={status} title={status}
+                                        sx={{ width: 6, height: 6, ml: 1, borderRadius: '50%', flexShrink: 0, bgcolor: conn.connected ? 'success.main' : 'error.main' }} />
+                                </MenuItem>;
+                            })}
+                            {!serverConfig.DISABLE_DATA_CONNECTORS && <Divider />}
+                            {!serverConfig.DISABLE_DATA_CONNECTORS && <MenuItem
+                                onClick={() => { setSourceMenuAnchor(null); setActiveTab('add-connection'); }}
+                                sx={{ gap: 1, fontSize: textVar.md, color: 'primary.main' }}>
+                                <AddIcon sx={{ fontSize: iconVar.md }} />
+                                {t('upload.addConnection', { defaultValue: 'Connect databases' })}
+                            </MenuItem>}
+                        </Menu>
                     </Box>
                 ) : (
                     <Typography variant="h6" component="span" noWrap sx={{ minWidth: 0 }}>
@@ -1867,40 +1943,21 @@ export const UnifiedDataUploadDialog: React.FC<UnifiedDataUploadDialogProps> = (
             <DialogContent sx={{ flex: 1, overflow: 'hidden', p: 0 }}>
                 {/* Main Menu */}
                 <TabPanel value={activeTab} index="menu">
-                    <Box sx={{ p: 2, boxSizing: 'border-box', width: '100%', height: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-                        <DataLoadMenu onSelectTab={setActiveTab} />
+                    {/* Centred in the dialog; auto margins (not centring) keep a tall list scrollable from its top. */}
+                    <Box sx={{ height: '100%', overflow: 'auto', p: 3, boxSizing: 'border-box', display: 'flex' }}>
+                        <Box sx={{ m: 'auto', width: '100%' }}>
+                            {connectorListLoading && connectorInstances.length === 0
+                                ? <InlineLoadingStatus label={t('common.loading', { defaultValue: 'Loading...' })} sx={{ justifyContent: 'center' }} />
+                                : <DataLoadMenu onSelectTab={setActiveTab} serverConfig={serverConfig} connectors={connectorInstances}
+                                    onSelectConnector={conn => selectBrowseConnector(conn.id)}
+                                    onAskAgent={activeWorkspace?.readOnly ? undefined : handleAskAgent} />}
+                        </Box>
                     </Box>
                 </TabPanel>
 
                 <TabPanel value={activeTab} index={activeTab.startsWith('connector:') ? activeTab : 'database'}>
                     <Box sx={{ height: '100%', minHeight: 0, display: 'flex', flexDirection: { xs: 'column', sm: 'row' } }}>
-                    <ListDetailNav listLabel={t('upload.browseDataSources', { defaultValue: 'Browse data sources' })}
-                        selectedKey={browseConnector?.id ?? ''} onSelect={key => key === null ? setActiveTab('add-connection') : selectBrowseConnector(key)}
-                        createLabel={serverConfig.DISABLE_DATA_CONNECTORS ? undefined : t('upload.addConnection', { defaultValue: 'Connect databases' })}
-                        items={connectorInstances.map(conn => {
-                            const status = conn.connected
-                                ? t('upload.connectorConnected', { defaultValue: 'Connected' })
-                                : t('upload.connectorDisconnected', { defaultValue: 'Disconnected' });
-                            const typeName = conn.type_name?.trim() ?? '';
-                            const name = typeName && conn.display_name.toLowerCase().startsWith(typeName.toLowerCase())
-                                ? conn.display_name.slice(typeName.length).replace(/^\s*[-·:|]\s*/, '').trim() || conn.display_name
-                                : conn.display_name;
-                            return { key: conn.id, primary: name, icon: getConnectorIcon(conn.icon),
-                                secondary: typeName && typeName.toLowerCase() !== name.toLowerCase() ? typeName : undefined,
-                                trailing: <Tooltip title={status}><Box component="span" role="img" aria-label={status}
-                                    sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: conn.connected ? 'success.main' : 'error.main' }} /></Tooltip> };
-                        })}>
-                        {connectorListLoading && <InlineLoadingStatus label={t('common.loading', { defaultValue: 'Loading...' })} sx={{ px: 0.5, py: 0.75 }} />}
-                        {connectorListError && <Alert severity="error" sx={{ overflowWrap: 'anywhere' }}
-                            action={<Button size="small" onClick={refreshConnectors}>{t('common.retry', { defaultValue: 'Retry' })}</Button>}>
-                            {connectorListError}
-                        </Alert>}
-                        {!connectorListLoading && !connectorListError && connectorInstances.length === 0 &&
-                            <Typography sx={{ px: 0.5, fontSize: textVar.sm, color: 'text.secondary' }}>
-                                {t('upload.noDataSources', { defaultValue: 'No data sources connected.' })}
-                            </Typography>}
-                    </ListDetailNav>
-                    <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, px: 2, pb: 2, display: 'flex', flexDirection: 'column' }}>
+                    <Box sx={{ flex: 1, minWidth: 0, minHeight: 0, px: 2.5, pb: 2, display: 'flex', flexDirection: 'column' }}>
                         {browseConnector?.connected
                             ? <ConnectedSourceOverview
                                 key={browseConnector.id}
@@ -1944,9 +2001,20 @@ export const UnifiedDataUploadDialog: React.FC<UnifiedDataUploadDialogProps> = (
                                     }}
                                 />
                             </ScrollFadeContainer>
-                            : <Typography sx={{ m: 'auto', p: 2, color: 'text.secondary', fontSize: textVar.md }}>
-                                {t('upload.selectDataSource', { defaultValue: 'Select a data source' })}
-                            </Typography>}
+                            : connectorListError ? <Alert severity="error" sx={{ m: 'auto', overflowWrap: 'anywhere' }}
+                                action={<Button size="small" onClick={refreshConnectors}>{t('common.retry', { defaultValue: 'Retry' })}</Button>}>
+                                {connectorListError}
+                            </Alert>
+                            : connectorListLoading ? <InlineLoadingStatus label={t('common.loading', { defaultValue: 'Loading...' })} sx={{ m: 'auto' }} />
+                            : <Box sx={{ m: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.5 }}>
+                                <Typography sx={{ color: 'text.secondary', fontSize: textVar.sm }}>
+                                    {t('upload.noDataSources', { defaultValue: 'No data sources connected.' })}
+                                </Typography>
+                                {!serverConfig.DISABLE_DATA_CONNECTORS && <Button size="small" variant="outlined" startIcon={<AddIcon />}
+                                    onClick={() => setActiveTab('add-connection')} sx={{ textTransform: 'none', fontSize: textVar.sm }}>
+                                    {t('upload.addConnection', { defaultValue: 'Connect databases' })}
+                                </Button>}
+                            </Box>}
                     </Box>
                     </Box>
                 </TabPanel>

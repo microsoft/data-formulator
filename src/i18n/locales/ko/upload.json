@@ -233,6 +233,10 @@
       "requirementsTail": "이 필요합니다. pip, conda 또는 Docker를 선호하시나요? ",
       "otherInstallMethods": "다른 설치 방법"
     },
-    "connectorDesc.sample_datasets": "샘플 데이터로 체험해 보세요"
+    "connectorDesc.sample_datasets": "샘플 데이터로 체험해 보세요",
+    "dataSources": "데이터 원본",
+    "switchDataSource": "데이터 원본 전환",
+    "askAgentTip": "에이전트에게 데이터 찾기 및 불러오기 요청",
+    "askAgentPrompt": "데이터를 찾고 불러오는 데 도움을 받고 싶어요."
   }
 }

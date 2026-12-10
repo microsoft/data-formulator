@@ -2,10 +2,10 @@
 // Licensed under the MIT License.
 
 /**
- * How a map looks: a basemap style (water, land, borders, place labels, panels) and a Flint chart
+ * How a map looks: a map style (water, land, borders, place labels, panels) and a Flint chart
  * theme (text ink, single and categorical colours, sequential and diverging ramps), the same
  * themes charts use. A map follows the app's default chart theme unless its spec names one, and is
- * drawn dark (DEFAULT_MAP_STYLE) unless its spec names a style or sets light street tiles.
+ * drawn dark (DEFAULT_MAP_STYLE) unless its spec names a style or is drawn on a light or colourful street map.
  */
 
 import * as d3 from 'd3';
@@ -71,7 +71,7 @@ export const MAP_STYLE_PRESETS: Record<MapStyleName, MapStyle> = {
     // Dark water fills the frame; dark land; bright marks read as light.
     dark: {
         id: 'dark', page: '#15181b', background: '#1d2227', ocean: '#1d2227', land: '#2e343a', border: '#424a52', coast: '#4b545d',
-        graticule: '#262c32', shore: '#3a4650', noData: '#383f46', placeLabel: '#78818a', halo: 'rgba(29,34,39,0.85)', text: '#e8eaec',
+        graticule: '#262c32', shore: '#3a4650', noData: '#383f46', placeLabel: '#8f989f', halo: 'rgba(29,34,39,0.85)', text: '#e8eaec',
         selection: '#ffffff', mode: 'dark', tiles: 'dark', sphere: false,
     },
     // Outlines only, for print and reports.
@@ -87,11 +87,15 @@ export const frameBackground = (style: MapStyle, projection: string) => projecti
 
 export const mapStyle = (name: MapStyleName | undefined): MapStyle => MAP_STYLE_PRESETS[name ?? DEFAULT_MAP_STYLE] ?? MAP_STYLE_PRESETS[DEFAULT_MAP_STYLE];
 
-/** The style a view names; without one, the look that matches its street tiles (light tiles take the light style). */
-export const viewStyleName = (view: { style?: MapStyleName; tiles?: string }): MapStyleName =>
-    view.style ?? (view.tiles === 'light' || view.tiles === 'streets' ? 'light' : DEFAULT_MAP_STYLE);
+/** Whether a view's street map is light (colourful or light grey) or dark; null on a drawn map. */
+export const streetTone = (view: { streets?: string }): 'light' | 'dark' | null =>
+    view.streets === 'dark' ? 'dark' : view.streets === 'colour' || view.streets === 'light' || view.streets === 'lines' ? 'light' : null;
 
-export const viewStyle = (view: { style?: MapStyleName; tiles?: string }): MapStyle => mapStyle(viewStyleName(view));
+/** The look a view draws in: its style on a drawn map; on a street map, the look of the street map's tone (panels, labels, borders). */
+export const viewStyleName = (view: { style?: MapStyleName; streets?: string }): MapStyleName =>
+    streetTone(view) ?? view.style ?? DEFAULT_MAP_STYLE;
+
+export const viewStyle = (view: { style?: MapStyleName; streets?: string }): MapStyle => mapStyle(viewStyleName(view));
 
 export interface ThemeInk {
     /** Title and legend text. */

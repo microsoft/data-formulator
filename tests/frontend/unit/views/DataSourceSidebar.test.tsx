@@ -231,6 +231,8 @@ describe('DataSourceSidebar', () => {
         expect(row).toHaveAttribute('aria-pressed', 'false');
         expect(screen.queryByRole('button', { name: 'Open in data view' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'Browse in data view' }));
+        expect(onOpenUploadDialog).toHaveBeenLastCalledWith('menu');
+        fireEvent.click(screen.getByRole('button', { name: 'Open in full view' }));
         expect(onOpenUploadDialog).toHaveBeenLastCalledWith('connector:test-source');
     });
 
@@ -342,7 +344,7 @@ describe('DataSourceSidebar', () => {
         expect(onOpenUploadDialog).toHaveBeenCalledWith('connector:mysql-main');
         expect(screen.queryByLabelText('Delete connector', { selector: 'button' })).toBeNull();
         onOpenUploadDialog.mockClear();
-        fireEvent.click(screen.getByLabelText('Browse in data view', { selector: 'button' }));
+        fireEvent.click(screen.getByLabelText('Open in full view', { selector: 'button' }));
         expect(onOpenUploadDialog).toHaveBeenCalledWith('connector:mysql-main');
     });
 
@@ -384,7 +386,7 @@ describe('DataSourceSidebar', () => {
 
         render(<DataSourceSidebar onOpenUploadDialog={onOpenUploadDialog} />);
 
-        fireEvent.click(await screen.findByLabelText('Browse in data view', { selector: 'button' }));
+        fireEvent.click(await screen.findByLabelText('Open in full view', { selector: 'button' }));
         expect(onOpenUploadDialog).toHaveBeenCalledWith('connector:mysql-main');
         expect(apiRequest).not.toHaveBeenCalledWith('/api/connectors/disconnect', expect.anything());
         fireEvent.click(screen.getByLabelText('Disconnect', { selector: 'button' }));

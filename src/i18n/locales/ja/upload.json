@@ -232,6 +232,10 @@
       "requirements": "Python 3.11以降と ",
       "requirementsTail": "が必要です。pip、conda、Dockerのどれをお使いですか？ ",
       "otherInstallMethods": "他のインストール方法をご覧ください"
-    }
+    },
+    "dataSources": "データソース",
+    "switchDataSource": "データソースを切り替え",
+    "askAgentTip": "エージェントにデータの検索と読み込みを依頼",
+    "askAgentPrompt": "データの検索と読み込みを手伝ってほしいです。"
   }
 }

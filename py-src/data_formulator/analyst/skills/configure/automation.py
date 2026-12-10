@@ -1,13 +1,13 @@
-"""Workflow and schedule setup for the configure skill."""
+"""Workflow and schedule helpers for the configure skill; workflow drafts are setup files (design-docs/82)."""
 
 from __future__ import annotations
 
-from typing import Any, Generator
+from typing import Any
 
 from data_formulator.analyst import names
-from data_formulator.analyst.skills.base import Event, SkillContext
+from data_formulator.analyst.skills.base import SkillContext
 
-from .forms import form_payload, identity_of
+from .forms import identity_of
 
 WEEKDAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -35,42 +35,6 @@ def store_path(path: Any) -> Any:
         return path
     path = names.canonical(path)
     return path[len(names.WORKFLOWS):] if path.startswith(names.WORKFLOWS) else path
-
-
-def propose_workflow(spec: dict[str, Any], ctx: SkillContext) -> Generator[Event, None, str | None]:
-    import yaml
-    from data_formulator.workflows.instances import validate_workflow_definition
-
-    if workflows_unavailable():
-        return "Workflow authoring requires local or managed mode."
-    try:
-        definition = validate_workflow_definition(spec.get("definition"), authored=True)
-        content = yaml.safe_dump(definition, sort_keys=False, allow_unicode=True)
-        if len(content) > 48000:
-            raise ValueError("Workflow exceeds 48,000 characters.")
-    except ValueError as exc:
-        return f"Invalid workflow definition: {exc}. Revise the complete proposal."
-    body: dict[str, Any] = {"content": content, "definition": definition}
-    if spec.get("replaces"):
-        replaces = store_path(spec["replaces"])
-        saved = next((item for item in workflow_store(ctx).list_all()
-                      if item["path"] == replaces and item.get("origin") == "user"), None)
-        if saved is None:
-            return (f"Workflow {spec['replaces']!r} is not one of the user's saved workflows. "
-                    "List workflows:// with list_files, or omit replaces to propose a new workflow.")
-        body["target"] = {"id": saved["path"], "name": saved.get("name") or saved["path"],
-                          **({"schedule": saved["schedule"]} if saved.get("schedule") else {})}
-    if "schedule" in definition:
-        issues, error = _schedule_issues(definition)
-        if error:
-            return error
-        body["schedule_issues"] = issues
-    yield {"type": "completion", "status": "success", "content": {
-        "summary": spec.get("summary") or f"Proposed workflow: {definition['name']}",
-        "form": form_payload("workflow", title=definition["name"], body=body),
-        "total_steps": ctx.payload.get("completed_step_count", 0),
-    }}
-    return None
 
 
 def _schedule_issues(definition: dict[str, Any]) -> tuple[list[str], str | None]:

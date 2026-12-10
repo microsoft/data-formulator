@@ -215,6 +215,85 @@ def _geo(properties: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+STYLES = ("light", "muted", "atlas", "dark", "minimal")
+_LEGACY_STREETS = {"streets": "colour", "light": "light", "dark": "dark", "light-streets": "light", "dark-streets": "dark"}
+_LEGACY_KEYS = ("basemap", "geography", "tiles", "background", "base", "fit")
+_US_NAMES = {"usa", "us", "840", "united states", "united states of america"}
+
+
+def is_us_place(place: Any) -> bool:
+    """The United States, or one of its states (``US-CA``)."""
+    return isinstance(place, str) and (bool(re.fullmatch(r"US-[A-Za-z]{2}", place.strip())) or place.strip().lower() in _US_NAMES)
+
+
+def is_us_area(area: Any) -> bool:
+    """An area within the US: a US map (states drawn, Albers USA on a drawn map)."""
+    return isinstance(area, list) and bool(area) and all(is_us_place(place) for place in area)
+
+
+def normalize_view(view: dict[str, Any]) -> dict[str, Any]:
+    """A view in today's terms: area, style, streets (mirrors ``normalizeView`` in src/maps/spec.ts).
+
+    Earlier maps named their places ``basemap`` or ``geography`` (world, US states or counties, a file, none), their
+    street map ``tiles`` or ``background``, and framed the whole geography with ``fit``.
+    """
+    if not any(key in view for key in _LEGACY_KEYS):
+        return view
+    rest = {key: value for key, value in view.items() if key not in _LEGACY_KEYS}
+    places = view.get("geography", view.get("basemap"))
+    if "area" not in rest:
+        if places in ("us-states", "us-counties"):
+            rest["area"] = ["USA"]
+        elif isinstance(places, str) and places.startswith("files/"):
+            rest["area"] = places
+        elif view.get("fit") in ("geography", "basemap"):
+            rest["area"] = "world"
+    if places == "none" and "borders" not in rest:
+        rest["borders"] = False
+    street = next((value for value in (view.get("background"), view.get("tiles"), view.get("base"))
+                   if isinstance(value, str) and value in _LEGACY_STREETS), None)
+    if "streets" not in rest and street:
+        rest["streets"] = _LEGACY_STREETS[street]
+    if "style" not in rest and view.get("base") in STYLES:
+        rest["style"] = view["base"]
+    return rest
+
+
+def normalize_map(spec: dict[str, Any]) -> dict[str, Any]:
+    """A map in today's terms (mirrors ``normalizeMap``): its view, and on an earlier US-counties map, region layers
+    that joined the counties by default keep joining them."""
+    view = spec.get("view")
+    if not isinstance(view, dict) or not any(key in view for key in _LEGACY_KEYS):
+        return spec
+
+    def pin(location: Any) -> Any:
+        if isinstance(location, dict) and location.get("key") and not location.get("geo") and not location.get("keyType"):
+            return {**location, "geo": "us-counties"}
+        return location
+
+    layers = spec.get("layers")
+    if view.get("geography", view.get("basemap")) == "us-counties" and isinstance(layers, list):
+        layers = [{**pin(layer), **({"from": pin(layer["from"])} if layer.get("from") else {}), **({"to": pin(layer["to"])} if layer.get("to") else {})}
+                  if isinstance(layer, dict) else layer for layer in layers]
+    return {**spec, "view": normalize_view(view), **({"layers": layers} if layers is not None else {})}
+
+
+def map_boundaries(view: dict[str, Any], layers: list[Any]) -> str:
+    """The boundaries a map draws (mirrors ``mapBoundaries``): a file area's shapes, a US area's states (counties when
+    a layer joins them), else the world's countries; ``none`` with ``borders: false``."""
+    if view.get("borders") is False:
+        return "none"
+    area = view.get("area")
+    if isinstance(area, str) and area.startswith("files/"):
+        return area
+    if is_us_area(area):
+        joins_counties = any(isinstance(location, dict) and location.get("key")
+                             and (location.get("geo") == "us-counties" or (not location.get("geo") and location.get("keyType") == "fips"))
+                             for layer in layers if isinstance(layer, dict) for location in (layer, layer.get("from"), layer.get("to")))
+        return "us-counties" if joins_counties else "us-states"
+    return "world"
+
+
 def compile_template(spec: dict[str, Any]) -> dict[str, Any]:
     """The layer spec a template map stands for (what the renderer draws)."""
     name = spec["template"]
@@ -299,10 +378,9 @@ def compile_template(spec: dict[str, Any]) -> dict[str, Any]:
                        "size": {"field": size} if size else {"value": 4}})
         controls.append({"type": "layers"})
     geography = properties.get("geography")
-    basemap = {"world": "world", "us-states": "us-states", "us-counties": "us-counties"}.get(geography or "")
-    if isinstance(geography, str) and geography.startswith("files/"):
-        basemap = "none"
-    view = {**({"basemap": basemap} if basemap else {}), **(spec.get("view") or {})}
+    area: Any = ["USA"] if geography in ("us-states", "us-counties") else geography if isinstance(geography, str) and geography.startswith("files/") else None
+    extra_view = spec.get("view")
+    view = {**({"area": area} if area else {}), **(normalize_view(extra_view) if isinstance(extra_view, dict) else {})}
     compiled = {key: value for key, value in spec.items() if key not in ("template", "encoding", "properties")}
     compiled.update({"view": view, "data": {"main": spec.get("data")}, "layers": layers,
                      "controls": _merge_controls(controls, list(spec.get("controls") or []))})

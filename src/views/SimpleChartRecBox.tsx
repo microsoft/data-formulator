@@ -79,7 +79,6 @@ import { iconVar, textVar } from '../app/layout';
 import { formatAnalystToolProgress } from './analystToolProgress';
 import { TerminalApprovalDialog, TerminalProposal } from '../components/TerminalApprovalDialog';
 import { ToolsAccessButton } from '../components/ToolsAccess';
-import { requestToolsDialog } from '../app/toolsSettings';
 import { onTurnResumeRequest } from '../app/accounts';
 import { SignInFormCard } from '../components/SignInFormCard';
 import { MCP_CALL_TOOL, McpApprovalDialog, McpDecision, McpProposal, mcpCallArgs, mcpCallRecord } from '../components/McpServers';
@@ -87,6 +86,7 @@ import { VIEW_TOOL, viewCallRecord, viewItemName, type ViewRequest, type ViewRes
 const AgentViewHost = React.lazy(() => import('./AgentViewHost'));
 import { selectChatWorkflow, WorkflowProgress, WORKFLOW_AUTHORING_PROMPT } from './WorkflowPanel';
 import { formArtifactFromEvent, requestAutoSubmit } from '../app/setupForms';
+import { requestAutoConnect } from '../app/setupFiles';
 import { threadChatNodeIds, threadOfNode } from '../app/threadGraph';
 import { handleApiError } from '../app/errorHandler';
 
@@ -285,7 +285,6 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     const chatWorkflow = useSelector(selectChatWorkflow);
     const exampleFollowUps = useSelector((state: DataFormulatorState) => state.exampleFollowUps);
     const currentStore = useStore();
-    const connectorParams = useSelector((state: DataFormulatorState) => state.dataLoaderConnectParams);
 
     const theme = useTheme();
     const { t } = useTranslation();
@@ -1027,21 +1026,6 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             });
         requestBody.charts = availableCharts;
         if (clarificationContext?.references?.length) requestBody.references = clarificationContext.references;
-        const formOwner = canvasTarget?.type === 'text'
-            ? textTurns.find(turn => turn.id === canvasTarget.textId && turn.form)
-            : undefined;
-        if (formOwner?.form?.kind === 'connector' && formOwner.form.draft) {
-            const form = formOwner.form;
-            const values = connectorParams[`connector-form:${formOwner.id}`] || {};
-            requestBody.connector_form = {
-                form_id: formOwner.id,
-                source_type: form.connector.sourceType,
-                status: form.connector.status || 'pending',
-                revision: form.draft!.revision,
-                values: Object.fromEntries(form.draft!.fields
-                    .filter(name => typeof values[name] === 'string').map(name => [name, values[name]])),
-            };
-        }
 
         if (isResume) {
             // Resume: just send the assembled prompt as user_question. The
@@ -1759,34 +1743,17 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 }
                 return;
             }
+            // Interactive forms: the session panel and sign-in cards. Connections, MCP servers and workflows are
+            // setup files instead (design-docs/82).
             if (result.type === "interact" && result.form) {
-                const existingFormId = result.form.kind === 'connector' ? result.form.form_id : undefined;
-                if (existingFormId && existingFormId !== requestBody.connector_form?.form_id) {
-                    throw new Error('Connector update targets a form outside this request');
-                }
-                const sourceType = String(result.form.connector?.source_type ?? (existingFormId ? requestBody.connector_form.source_type : '')).trim();
-                if (existingFormId) {
-                    if (result.form.connector) {
-                        dispatch(dfActions.selectConnectorFormSource({
-                            id: existingFormId, sourceType,
-                            title: String(result.form.title || 'Connect a data source'),
-                            fields: [], revision: result.form.revision,
-                            prefilled: result.form.connector.prefilled || {},
-                        }));
-                    } else dispatch(dfActions.patchConnectorDraft({
-                        id: existingFormId,
-                        revision: result.form.revision,
-                        values: result.form.patch || {},
-                    }));
-                }
                 const turnId = addClosingMessage({
                     kind: 'text',
                     id: `textTurn_${runKey}_${String(Date.now())}`,
                     externalReferenceId,
                     displayId: `textTurn_${runKey}_form`,
                     textKind: 'explain',
-                    content: String(result.form.response || result.form.title || `Connect to ${sourceType}`),
-                    ...(existingFormId ? {} : { form: formArtifactFromEvent(result.form) }),
+                    content: String(result.form.response || result.form.title || ''),
+                    form: formArtifactFromEvent(result.form),
                     // A sign-in resumes the paused run once the user answers on the card (design-docs/72).
                     ...(result.form.kind === 'signin' && Array.isArray(result.trajectory) && result.trajectory.length ? {
                         resume: { trajectory: result.trajectory, completedStepCount: result.completed_step_count || 0 },
@@ -1794,11 +1761,9 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     ...(runSourceChartIdRef.current ? { sourceChartId: runSourceChartIdRef.current } : {}),
                     progressSteps: snapshotProgress(true),
                 });
-                if (!existingFormId && result.form.auto_submit === true) requestAutoSubmit(turnId);
-                // MCP setup is reviewed in the Tools dialog; the canvas keeps what it showed.
-                if (result.form.kind === 'mcp') requestToolsDialog(turnId);
-                // An open form stays in view until it is resolved, including when the agent updates it.
-                else dispatch(dfActions.setFocused({ type: 'text', textId: existingFormId || turnId }));
+                if (result.form.auto_submit === true) requestAutoSubmit(turnId);
+                // An open form stays in view until it is resolved.
+                dispatch(dfActions.setFocused({ type: 'text', textId: turnId }));
                 setIsChatFormulating(false);
                 agentAbortRef.current = null;
                 clearTimeout(timeoutId);
@@ -2141,6 +2106,10 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                             followFocus({ type: 'file', fileName });
                             addProgressStep(t('htmlApp.updated', { title: file.display_name || fileName }), 'info');
                         }
+                        // A setup file the agent wrote or revised opens as its form (design-docs/82); a connection it
+                        // proposes connects on its own when the server says so (nothing needed, tools approval auto).
+                        if (file.setup) followFocus({ type: 'file', fileName });
+                        if (file.setup?.kind === 'connection' && file.setup.auto_connect === true) requestAutoConnect(fileName);
                     }
                 }
                 if (result.tool === 'delete_items' && !isError) {
@@ -2631,7 +2600,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 notifyWorkspaceFilesChanged();
             }
         })();
-    }, [focusedId, focusNodeId, focusedTableId, focusedExternalReferenceId, tables, inputTables, currentTable, primaryTableIds, draftNodes, activeModel, config, conceptShelfItems, charts, generatedReports, focusedReference, loadedTableNodes, fileNodes, dispatch, t, attachedImages, attachedFiles, attachmentUploads, canvasTarget, textTurns, connectorParams, threadGraph]);
+    }, [focusedId, focusNodeId, focusedTableId, focusedExternalReferenceId, tables, inputTables, currentTable, primaryTableIds, draftNodes, activeModel, config, conceptShelfItems, charts, generatedReports, focusedReference, loadedTableNodes, fileNodes, dispatch, t, attachedImages, attachedFiles, attachmentUploads, canvasTarget, textTurns, threadGraph]);
 
     // Honor cross-component handoff requests targeting the Report Gen
     // agent (e.g. Data Agent's `delegate` card with target='report_gen').

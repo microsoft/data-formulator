@@ -22,7 +22,7 @@ import type { GeometryCollection, Topology } from 'topojson-specification';
 import { isBlank } from '../data/types';
 import antarcticaShape from './data/antarctica.json';
 import countryTable from './data/countries.json';
-import type { BasemapName, GeoSetName, KeyType } from './spec';
+import { isGeoFile, type GeographyName, type GeoSetName, type KeyType } from './spec';
 import { currentWorldBoundaries, type BoundaryNote, type WorldBoundaries } from './worldBoundaries';
 
 export type RegionFeature = Feature<Geometry, { name: string; id: string; [key: string]: unknown }>;
@@ -33,7 +33,7 @@ export interface GeoSet {
     byId: Map<string, RegionFeature>;
     /** Interior borders, drawn once. */
     borders: MultiLineString | null;
-    /** The outer outline (land, nation) for the basemap fill. */
+    /** The outer outline (land, nation): the land a plain background fills. */
     outline: Feature | FeatureCollection | null;
     /** World sets: borders of areas whose legal status is not determined, drawn dotted (and left out of `borders`). */
     disputedBorders?: MultiLineString;
@@ -47,6 +47,10 @@ export interface GeoSet {
     antarctica?: Feature;
     /** A space's world boundaries: their source, statement and notes, shown under the map instead of the World Bank's. */
     boundaries?: WorldBoundaries;
+    /** A workspace file whose features carry names: as the map's geography, they are written on the map where they fit. */
+    named?: boolean;
+    /** A plan's file (`projection: planar`): the frame its x/y were placed in, which the map's data x/y share. */
+    planar?: PlanarFrame;
 }
 
 export type { BoundaryNote, WorldBoundaries };
@@ -94,6 +98,12 @@ const abbrByState = new Map(US_STATES.map(([abbr, fips]) => [fips, abbr]));
 /** A state's postal code by FIPS ("06" → "CA"). */
 export const stateAbbr = (fips: string): string | undefined => abbrByState.get(fips);
 const stateByName = new Map(US_STATES.map(([, fips, name]) => [normalizeName(name), fips]));
+
+/** Places a map's area can name, for pickers: countries by ISO alpha-3, then US states as `US-XX`, with their names. */
+export const AREA_PLACES: { id: string; name: string; state: boolean }[] = [
+    ...COUNTRIES.map(row => ({ id: row.a3, name: row.name, state: false })).sort((a, b) => a.name.localeCompare(b.name)),
+    ...US_STATES.map(([abbr, , name]) => ({ id: `US-${abbr}`, name, state: true })),
+];
 stateByName.set(normalizeName('Washington DC'), '11');
 stateByName.set(normalizeName('Washington D.C.'), '11');
 stateByName.set(normalizeName('Commonwealth of the Northern Mariana Islands'), '69');
@@ -270,50 +280,95 @@ export function loadGeoSet(name: GeoSetName | 'countries-detailed' | 'countries-
     return set;
 }
 
-/** The boundary set a basemap draws. */
-export const basemapGeoSet = (basemap: BasemapName): GeoSetName | 'countries-detailed' | null =>
-    basemap === 'world' ? 'countries' : basemap === 'world-detailed' ? 'countries-detailed'
-        : basemap === 'us-states' ? 'us-states' : basemap === 'us-counties' ? 'us-counties' : null;
+/** The boundary set a map's boundaries draw (a workspace file draws itself); null for none. */
+export const geographySet = (geography: GeographyName): string | null =>
+    geography === 'world' ? 'countries' : geography === 'us-states' ? 'us-states' : geography === 'us-counties' ? 'us-counties'
+        : isGeoFile(geography) ? geography : null;
 
 /**
  * World boundaries fine enough for the zoom: the coarse level for the whole world, medium from about a
  * continent, fine from about a country. `worldWidth` is the projected width of 360° in pixels.
  */
-export const countryDetail = (worldWidth: number, basemap: BasemapName): 0 | 1 | 2 =>
-    worldWidth > 16000 ? 2 : worldWidth > 3200 || basemap === 'world-detailed' ? 1 : 0;
+export const countryDetail = (worldWidth: number): 0 | 1 | 2 =>
+    worldWidth > 16000 ? 2 : worldWidth > 3200 ? 1 : 0;
 
 export const COUNTRY_DETAIL_SETS = ['countries', 'countries-detailed', 'countries-fine'] as const;
 
-/** Read a custom GeoJSON or TopoJSON document as a region set keyed by `featureKey`. */
-export function customGeoSet(name: string, document: unknown, featureKey?: string): GeoSet {
-    let collection: FeatureCollection | null = null;
-    let borders: MultiLineString | null = null;
+/** A GeoJSON or TopoJSON document's features, and a TopoJSON's edges (each drawn once). */
+function readGeoDocument(name: string, document: unknown): { collection: FeatureCollection; edges: MultiLineString | null } {
     const record = document as { type?: string; objects?: Record<string, GeometryCollection>; features?: Feature[] } | null;
     if (record?.type === 'Topology' && record.objects) {
         const topology = record as unknown as Atlas;
-        const objectName = Object.keys(topology.objects)[0];
-        const object = topology.objects[objectName];
+        const object = topology.objects[Object.keys(topology.objects)[0]];
         const result = feature(topology, object) as FeatureCollection | Feature;
-        collection = result.type === 'FeatureCollection' ? result : { type: 'FeatureCollection', features: [result] };
-        borders = mesh(topology, object, (a, b) => a !== b);
-    } else if (record?.type === 'FeatureCollection' && Array.isArray(record.features)) {
-        collection = record as FeatureCollection;
-    } else if (record?.type === 'Feature') {
-        collection = { type: 'FeatureCollection', features: [record as unknown as Feature] };
+        return { collection: result.type === 'FeatureCollection' ? result : { type: 'FeatureCollection', features: [result] }, edges: mesh(topology, object) };
     }
-    if (!collection) throw new Error(`${name} is not GeoJSON or TopoJSON.`);
+    if (record?.type === 'FeatureCollection' && Array.isArray(record.features)) return { collection: record as FeatureCollection, edges: null };
+    if (record?.type === 'Feature') return { collection: { type: 'FeatureCollection', features: [record as unknown as Feature] }, edges: null };
+    throw new Error(`${name} is not GeoJSON or TopoJSON.`);
+}
+
+/**
+ * Where a plan's flat x/y coordinates (a floor plan, a seating chart, a site plan) sit on the map: centred on 0°, 0°
+ * and scaled so their larger span is one degree, where the earth is flat to a few parts in a hundred thousand. Every
+ * spherical step (framing, centroids, label anchors) then reads the plan as the flat drawing it is. y grows upward.
+ */
+export interface PlanarFrame { x: number; y: number; k: number }
+
+export const toPlanar = (frame: PlanarFrame, x: number, y: number): [number, number] => [(x - frame.x) * frame.k, (y - frame.y) * frame.k];
+
+const mapPositions = (value: unknown, place: (position: Position) => Position): unknown =>
+    Array.isArray(value) && typeof value[0] === 'number' ? place(value as Position) : Array.isArray(value) ? value.map(item => mapPositions(item, place)) : value;
+
+const mapGeometry = (geometry: Geometry, place: (position: Position) => Position): Geometry => geometry.type === 'GeometryCollection'
+    ? { ...geometry, geometries: geometry.geometries.map(item => mapGeometry(item, place)) }
+    : { ...geometry, coordinates: mapPositions(geometry.coordinates, place) } as Geometry;
+
+/** The frame a plan's file (the map's geography) sets for the map: its features' x/y extent. */
+export function planarFrame(document: unknown): PlanarFrame {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const item of readGeoDocument('The plan', document).collection.features) {
+        if (item?.geometry) mapGeometry(item.geometry, position => {
+            x0 = Math.min(x0, position[0]); x1 = Math.max(x1, position[0]);
+            y0 = Math.min(y0, position[1]); y1 = Math.max(y1, position[1]);
+            return position;
+        });
+    }
+    if (!Number.isFinite(x0)) return { x: 0, y: 0, k: 1 };
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, k: 1 / Math.max(x1 - x0, y1 - y0, 1e-9) };
+}
+
+/**
+ * Read a custom GeoJSON or TopoJSON document as a region set keyed by `featureKey`. With a planar frame, its
+ * coordinates are a plan's x/y, placed in that frame.
+ */
+export function customGeoSet(name: string, document: unknown, featureKey?: string, planar?: PlanarFrame): GeoSet {
+    const read = readGeoDocument(name, document);
+    const place = planar ? (position: Position) => toPlanar(planar, position[0], position[1]) as Position : null;
+    const collection = place ? { ...read.collection, features: read.collection.features.map(item =>
+        item?.geometry ? { ...item, geometry: mapGeometry(item.geometry, place) } : item) } : read.collection;
     const keyOf = (item: Feature, index: number): string => {
         const properties = (item.properties ?? {}) as Record<string, unknown>;
         const raw = featureKey ? properties[featureKey] : item.id ?? properties.id ?? properties.name ?? properties.NAME ?? index;
         return normalizeKey(raw);
     };
+    const nameOf = (properties: Record<string, unknown>) => properties.name ?? properties.NAME ?? properties.Name ?? (featureKey ? properties[featureKey] : undefined);
     const features = collection.features.filter(item => item?.geometry).map((item, index) => {
         const properties = (item.properties ?? {}) as Record<string, unknown>;
         const id = keyOf(item, index);
-        const label = properties.name ?? properties.NAME ?? properties.Name ?? (featureKey ? properties[featureKey] : undefined) ?? id;
+        const label = nameOf(properties) ?? id;
         return { ...item, geometry: rewindGeometry(item.geometry), id, properties: { ...properties, id, name: String(label) } } as RegionFeature;
     });
-    return { name, features, byId: new Map(features.map(item => [item.properties.id, item])), borders, outline: null };
+    // Every shape's edges, so the file's outlines still show where street tiles cover its land.
+    const edges = read.edges && place ? mapGeometry(read.edges, place) as MultiLineString : read.edges;
+    const borders: MultiLineString = edges ?? { type: 'MultiLineString', coordinates: features.flatMap(item => {
+        const geometry = item.geometry;
+        return geometry.type === 'Polygon' ? geometry.coordinates : geometry.type === 'MultiPolygon' ? geometry.coordinates.flat() : [];
+    }) };
+    // As the map's geography, the file's own shapes are its land (and frame it); places are named only when the file names them.
+    return { name, features, byId: new Map(features.map(item => [item.properties.id, item])), borders,
+        outline: { type: 'FeatureCollection', features }, named: collection.features.some(item => !isBlank(nameOf((item?.properties ?? {}) as Record<string, unknown>))),
+        ...(planar ? { planar } : {}) };
 }
 
 /**
@@ -340,15 +395,38 @@ export const normalizeKey = (value: unknown): string => {
     return normalizeName(String(value ?? ''));
 };
 
-/** The geo set a layer joins against, from its `geo`, key type, or the basemap. */
-export function layerGeoSet(geo: string | undefined, keyType: KeyType | undefined, basemap: BasemapName): string {
-    if (geo === 'countries' && basemap === 'world-detailed') return 'countries-detailed';
+/** The geo set a layer joins against, from its `geo`, key type, or the map's geography. */
+export function layerGeoSet(geo: string | undefined, keyType: KeyType | undefined, geography: GeographyName): string {
     if (geo) return geo;
     if (keyType === 'us-state') return 'us-states';
     if (keyType === 'fips') return 'us-counties';
-    if (keyType && ['iso2', 'iso3', 'iso-numeric', 'country-name'].includes(keyType)) return basemap === 'world-detailed' ? 'countries-detailed' : 'countries';
-    if (basemap === 'us-states' || basemap === 'us-counties') return basemap;
-    return basemap === 'world-detailed' ? 'countries-detailed' : 'countries';
+    if (keyType && ['iso2', 'iso3', 'iso-numeric', 'country-name'].includes(keyType)) return 'countries';
+    if (geography === 'us-states' || geography === 'us-counties' || isGeoFile(geography)) return geography;
+    return 'countries';
+}
+
+/**
+ * Whether a region of `set` lies in a list-of-places area: countries by ISO code or name; on US boundaries the US
+ * itself or its states (`US-CA`), a county by its state. Null when the area is no list (every region is in it).
+ * Places the boundaries do not hold (a US state on a world map) match nothing.
+ */
+export function areaMembership(area: unknown, setName: string): ((id: string) => boolean) | null {
+    if (!Array.isArray(area)) return null;
+    if (setName.startsWith('countries')) {
+        const ids = new Set(area.map(place => countryId(place)).filter((id): id is string => !!id));
+        return id => ids.has(id);
+    }
+    if (setName === 'us-states' || setName === 'us-counties') {
+        const states = area.flatMap(place => {
+            const text = String(place).trim();
+            if (/^US-[A-Z]{2}$/i.test(text)) return [stateId(text.slice(3))];
+            return countryId(text) === 'USA' ? ['*'] : [];
+        });
+        if (states.includes('*')) return () => true;
+        const wanted = new Set(states.filter((id): id is string => !!id));
+        return id => wanted.has(id.slice(0, 2));
+    }
+    return () => true;
 }
 
 /** Resolve a row's key to a region id in `set`, or null when nothing matches. */

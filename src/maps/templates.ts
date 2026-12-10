@@ -21,7 +21,7 @@ import * as d3 from 'd3';
 
 import { isColorRole } from '../app/categoryColors';
 import { validSizeDomain, validSizeRange } from './scales';
-import { FILTER_OPS, type Control, type DataSource, type FieldRef, type FilterOp, type FlowDirection, type Layer, type LayerType, type MapView } from './spec';
+import { FILTER_OPS, isGeoFile, type Control, type DataSource, type FieldRef, type FilterOp, type FlowDirection, type Layer, type LayerType, type MapView } from './spec';
 
 export const TEMPLATES = ['choropleth', 'bubbles', 'points', 'density', 'spikes', 'flows', 'routes', 'tracks', 'bivariate', 'cartogram', 'vectors'] as const;
 export type TemplateName = typeof TEMPLATES[number];
@@ -271,10 +271,9 @@ const geoOf = (properties: TemplateProperties): Pick<Layer, 'geo' | 'featureKey'
     };
 };
 
-/** The basemap a template's geography implies (view.basemap still wins). */
-const basemapOf = (geography: string | undefined): MapView['basemap'] | undefined =>
-    geography === 'world' ? 'world' : geography === 'us-states' ? 'us-states' : geography === 'us-counties' ? 'us-counties'
-        : geography?.startsWith('files/') ? 'none' : undefined;
+/** The area a template's `geography` property sets: the US for US states or counties, a file for its own (view.area still wins). */
+const areaOf = (geography: string | undefined): MapView['area'] | undefined =>
+    geography === 'us-states' || geography === 'us-counties' ? ['USA'] : isGeoFile(geography) ? geography : undefined;
 
 /** Compile a template spec into the layer spec's data, layers, controls, and view defaults. */
 export function compileTemplate(spec: TemplateSpec): { data: Record<string, DataSource>; layers: Layer[]; controls: Control[]; view: MapView } {
@@ -391,8 +390,8 @@ export function compileTemplate(spec: TemplateSpec): { data: Record<string, Data
         controls.push({ type: 'layers' });
     }
 
-    const basemap = basemapOf(properties.geography);
-    return { data: { main: spec.data }, layers, controls, view: basemap ? { basemap } : {} };
+    const area = areaOf(properties.geography);
+    return { data: { main: spec.data }, layers, controls, view: area ? { area } : {} };
 }
 
 /** Channels to carry over when switching templates: color and size trade places as the new template needs. */

@@ -554,6 +554,9 @@ class DataverseDataLoader(ExternalDataLoader):
         for item in entities:
             name = item["LogicalName"]
             metadata: dict[str, Any] = {"entity_set": item["EntitySetName"]}
+            display_name = _label(item.get("DisplayName"))
+            if display_name and display_name != name:
+                metadata["display_name"] = display_name
             description = ": ".join(filter(None, [_label(item.get("DisplayName")), _label(item.get("Description"))]))
             if description:
                 metadata["description"] = description

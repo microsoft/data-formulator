@@ -88,7 +88,7 @@ import type { WorkspaceSummary } from '../app/workspaceService';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import { AppDispatch, store } from '../app/store';
 import { generateWorkspaceId, ensureActiveWorkspace, openSession } from '../app/sessionThunks';
-import { ItemCard, ItemCardAction, itemCardGridSx, StarAction, useItemCardGridColumns } from '../components/ItemCard';
+import { cardSectionTitleSx, ItemCard, ItemCardAction, itemCardGridSx, StarAction, useItemCardGridColumns } from '../components/ItemCard';
 import IconButton from '@mui/material/IconButton';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
@@ -110,7 +110,7 @@ const INITIAL_SESSION_COUNT = 12;
 const homeSessionGroupHeaderSx = { m: 0, mb: 1, textAlign: 'left', fontWeight: weight(600), color: 'text.secondary',
     ...metaText({ fontSize: textVar.xs, textTransform: 'uppercase', letterSpacing: '0.04em' }) } as const;
 
-const homeSectionTitleSx = { fontSize: textVar.md, fontWeight: weight(500), color: 'text.primary', textAlign: 'left', mb: 1 } as const;
+const homeSectionTitleSx = cardSectionTitleSx;
 
 type LibraryTab = 'sessions' | 'workflows';
 

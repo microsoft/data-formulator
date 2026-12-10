@@ -3,30 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { formArtifactFromEvent, formArtifactStatus, requestAutoSubmit, takeAutoSubmit } from '../../../../src/app/setupForms';
 
 describe('setup form artifacts', () => {
-    it('converts every configure form event into its persisted artifact', () => {
-        expect(formArtifactFromEvent({
-            kind: 'connector', title: 'Connect to PostgreSQL', auto_submit: true,
-            connector: { source_type: 'postgresql', prefilled: { host: 'db' } },
-        })).toEqual({
-            kind: 'connector', title: 'Connect to PostgreSQL',
-            draft: { revision: 0, fields: [], changedByAgent: [], conflict: false },
-            connector: { sourceType: 'postgresql', prefilled: { host: 'db' }, status: 'pending' },
-        });
-        const definition = { name: 'Fuel', overview: 'Review', deliverables: ['Report'] };
-        expect(formArtifactFromEvent({
-            kind: 'workflow', title: 'Fuel', workflow: { content: 'name: Fuel', definition, target: { id: 'fuel.workflow.yaml', name: 'Fuel' } },
-        })).toEqual({
-            kind: 'workflow', title: 'Fuel',
-            workflow: { content: 'name: Fuel', definition, target: { id: 'fuel.workflow.yaml', name: 'Fuel' } },
-        });
-        // A workflow's schedule is part of its definition; a revision carries the schedule it replaces.
-        const schedule = { time: '09:00', weekdays: [0], timezone: 'UTC', model_id: 'server-model' };
-        expect(formArtifactFromEvent({
-            kind: 'workflow', title: 'Fuel', workflow: { content: 'name: Fuel', definition: { ...definition, schedule },
-                target: { id: 'fuel.workflow.yaml', name: 'Fuel', schedule }, schedule_issues: ['Choose a server-configured model connection.'] },
-        }).workflow).toEqual({ content: 'name: Fuel', definition: { ...definition, schedule },
-            target: { id: 'fuel.workflow.yaml', name: 'Fuel', schedule }, scheduleIssues: ['Choose a server-configured model connection.'] });
-        expect(() => formArtifactFromEvent({ kind: 'schedule', schedule: {} })).toThrow('Unsupported form artifact kind');
+    it('converts the session panel into its persisted artifact, and nothing that is now a setup file', () => {
+        // Connections, MCP servers and workflows are setup files (design-docs/82); the agent opens no form for them.
+        for (const kind of ['connector', 'mcp', 'workflow', 'schedule']) {
+            expect(() => formArtifactFromEvent({ kind, title: 'Old form' })).toThrow('Unsupported form artifact kind');
+        }
         expect(formArtifactFromEvent({
             kind: 'sessions', title: 'Empty sessions', auto_submit: true, sessions: {
                 items: [{ session_id: 's1', current_name: 'Untitled', suggested_name: 'Gas prices', current: false, reason: 'Empty', table_count: 0 }],
@@ -71,18 +52,12 @@ describe('setup form artifacts', () => {
     });
 });
 
-it('converts an MCP setup proposal and summarizes its progress', () => {
-    const form = formArtifactFromEvent({ kind: 'mcp', title: 'Add GitHub', mcp: {
-        add: [{ name: 'GitHub', transport: 'http', url: 'https://api.githubcopilot.com/mcp/', auth: { type: 'oauth' } },
-            { name: 'Files', transport: 'stdio', command: 'npx', args: ['-y', 'files'], env_names: ['ROOT'] }],
-        changes: [{ server_id: 'docs', server_name: 'Docs', enabled: false }], mode: 'auto', current_mode: 'ask' } });
-    expect(form).toEqual({ kind: 'mcp', title: 'Add GitHub', mcp: {
-        add: [{ name: 'GitHub', transport: 'http', url: 'https://api.githubcopilot.com/mcp/', auth: { type: 'oauth' } },
-            { name: 'Files', transport: 'stdio', command: 'npx', args: ['-y', 'files'], envNames: ['ROOT'] }],
-        changes: [{ serverId: 'docs', serverName: 'Docs', enabled: false }], mode: 'auto', currentMode: 'ask' } });
+it('summarizes an MCP proposal from an older thread by its progress', () => {
+    const form = { kind: 'mcp' as const, title: 'Add GitHub', mcp: {
+        add: [{ name: 'GitHub', transport: 'http' as const, url: 'https://api.githubcopilot.com/mcp/' }],
+        changes: [{ serverId: 'docs', serverName: 'Docs', enabled: false }] } };
     expect(formArtifactStatus(form)).toBe('Add GitHub');
-    if (form.kind !== 'mcp') throw new Error('expected an MCP form');
-    expect(formArtifactStatus({ ...form, mcp: { ...form.mcp, add: [{ ...form.mcp.add[0], addedId: 'github' }, form.mcp.add[1]], applied: true } }))
+    expect(formArtifactStatus({ ...form, mcp: { ...form.mcp, add: [{ ...form.mcp.add[0], addedId: 'github' }], applied: true } }))
         .toBe('Add GitHub: added 1 server, applied changes');
 });
 

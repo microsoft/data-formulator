@@ -3,7 +3,7 @@ name: map
 description: >-
   Build an interactive map from workspace data: choropleths, bubbles, points,
   density, hexbins, flows, spikes, paths, and labels over world, US state or
-  county, or custom boundaries, with optional street tiles, a globe, and
+  county, or custom boundaries (or on a street map for local places), a globe, and
   controls such as a time slider, metric switch, filters, and search.
 when_to_use: >-
   The user asks for a map or anything geographic (by country, state, county,
@@ -36,8 +36,50 @@ as a still picture of how the map first opens (title, legend; no controls).
    property of a custom boundary file) or longitude/latitude. Derive a tidy
    table first with `create_data` when needed: one row per place (or per place
    and period for a time slider), with clean numeric measures. Aggregate large
-   data per place with `sql` rather than drawing raw rows.
-2. Pick the template (below) that fits the question:
+   data per place with `sql` rather than drawing raw rows. Places you look up
+   (addresses, landmarks, buildings, through Nominatim or another geocoder):
+   save the response under `scratch/` (`curl -o scratch/<name>.json …`), read
+   the coordinates from it in `create_data`, and list it in `input_sources`
+   with an `acquisition` note; never type coordinates from memory.
+2. Choose the map before the template. Two decisions shape everything else:
+   - **The grain of the places decides the map.**
+     - Countries (the world, a continent, a group of countries): a drawn
+       map. Leave `view.area` unset to frame the data, `"world"` for the
+       whole world, or a list to isolate a region
+       (`"area": ["KEN", "TZA", "UGA"]`; the neighbours are faded).
+     - US states: a drawn map with `"area": ["USA"]` (Albers USA, Alaska
+       and Hawaii inset), or a few states (`["US-WA", "US-OR"]`).
+     - US counties: the same, with regions keyed by FIPS
+       (`"keyType": "fips"`); counties are drawn wherever a layer joins them.
+     - Any other units (another country's provinces or districts, a city's
+       neighbourhoods or council wards, school zones, historical borders,
+       sales territories): find their boundaries online and use them as the
+       area (Custom geography, below), drawn. Do this whenever the built-in
+       boundaries do not match the data's places: a map of the right units
+       is worth the download; never settle for coarser built-in ones or
+       dots where regions belong.
+     - Finer than any boundaries (venues, addresses, points across a city or
+       metro, routes, a region inside a country): a street map. Reach for
+       `"streets": "lines"` (the quietest: white land, grey water, roads as
+       fine lines, so the data carries the colour) or `"colour"` (the
+       familiar colourful street map, when the streets, parks and water are
+       part of the story) first; `"light"` (grey, with parks and land use)
+       and `"dark"` (with a dark look) when asked. Set `area` to the places
+       it covers, or leave it unset to frame the data. A street map is local: never for world, continent or
+       whole-country comparisons.
+     On a template, `properties.geography` (`us-states`, `us-counties`, a
+     file) sets both the join and the area.
+   - **Globe or flat** (drawn maps; a street map is always flat). A globe
+     (`"projection": "orthographic"`, optionally `"spin": true`) when the
+     story is how places connect across the earth: flights, migration or
+     trade across oceans, routes reaching both Asia and Europe, the polar
+     regions, or an overview where the earth itself is the subject. It shows
+     one hemisphere at a time, so never use it to compare values across all
+     countries. Otherwise flat (the default): choropleths and bubbles across
+     the world (Equal Earth, true to area), a continent, a country. People
+     can still flip between flat and globe with the button by the zoom
+     controls; the saved projection is the one the map opens in.
+3. Pick the template (below) that fits the question:
    - Rates, shares, per-capita values by region: `choropleth`.
    - Counts or totals by region or city: `bubbles` (area-true), or `spikes`
      for many overlapping places; `cartogram` to size regions by value.
@@ -61,7 +103,7 @@ as a still picture of how the map first opens (title, legend; no controls).
      that keeps more routes whole; leave `view.rotate` unset. For routes
      reaching both Asia and Europe, a globe (`projection: orthographic`)
      shows every route whole. Give flows a non-blue `color` that stands out
-     on the basemap unless a colour column is bound (blue lines read as
+     on the map unless a colour column is bound (blue lines read as
      rivers and sea routes): a warm, bright one on the default dark style
      (e.g. `"#f28e2b"`, `"#ff6b5b"`, `"#f1ce63"`), a dark one on light styles
      (e.g. `"#c0392b"`, `"#7a5195"`, `"#3d3d3d"`).
@@ -74,7 +116,7 @@ as a still picture of how the map first opens (title, legend; no controls).
    Never encode totals with a choropleth (big regions dominate); normalize to
    rates or use bubbles. Use the layer spec for several layers, labels-only
    maps, or boundary overlays (`shapes`).
-3. Bind only the channels the question needs: `time` for a playable slider,
+4. Bind only the channels the question needs: `time` for a playable slider,
    `filter` for a short category column (at most 30 values; never a measure).
    Offer alternatives as options (below) rather than leaving people to pick
    columns themselves: when the data has other comparable measures (same
@@ -82,11 +124,11 @@ as a still picture of how the map first opens (title, legend; no controls).
    measure channel lists them, 2–4 with the asked-for one first, so the map
    gets a switch; useful category columns go in filter options. Extra `controls` (a `range` filter, `stats`) can sit
    beside a template.
-4. Read the result: `write_map` returns `warnings` (unmatched keys, missing
+5. Read the result: `write_map` returns `warnings` (unmatched keys, missing
    coordinates, constant controls) and `color_scales` (each colour field's
    spread, and places per class under breaks you set). Fix real problems (clean names, set
    `keyType`, filter out aggregates like "World") with `edit_file`.
-5. Follow-ups: decide whether the user wants the earlier map changed, the
+6. Follow-ups: decide whether the user wants the earlier map changed, the
    new view added to it (a layer, a measure switch, a time slider), or a
    separate map beside it, and keep the earlier map unless they meant to
    change it. A new map that shows the same content as an earlier one (the
@@ -227,7 +269,7 @@ table) or linked layers.
 {
   "subtitle": "GDP per capita, 1960–2020",
   "source": "World Bank",
-  "view": {"basemap": "world"},
+  "view": {},
   "data": {"gdp": {"table": "gdp_per_capita"}},
   "fields": {"gdp_pc": {"semanticType": "Price", "unit": "USD", "displayName": "GDP per capita"}},
   "layers": [
@@ -247,26 +289,54 @@ table) or linked layers.
 
 ### view
 
-- `basemap`: `world` (default), `world-detailed`, `us-states`, `us-counties`,
-  `none`. Basemaps are offline.
-- `projection`: `equalEarth` (world default; a site with its own world
-  boundaries sets its own), `naturalEarth`, `eckert4` (the
-  UN's world maps), `mercator`,
-  `equirectangular`, `orthographic` (a globe: drag to rotate; `spin: true`
-  rotates it until touched), `albersUsa` (US default; insets Alaska and
-  Hawaii), `albers`, `conicEqualArea`, `azimuthalEqualArea`, `stereographic`,
-  `transverseMercator`.
-- `tiles`: `light`, `dark`, `streets` adds online street-map tiles (needs
-  network; uses Mercator) — for city-scale points, routes, or when the user
-  wants streets. Omit for country/state-level maps. `dark` matches the
-  default dark look; `light` and `streets` draw the whole map light, so use
-  them when the user asks for a light map or street detail.
-- `fit`: leave it unset. The map frames the data (European data shows
-  Europe) and shows the whole world, without Antarctica, when the data spans
-  it. `basemap` forces the whole basemap even for regional data; use it only
-  when the user asks for the world context. `center` `[lon, lat]` with `zoom`
-  (1 = whole basemap) sets an explicit view; `zoom` multiplies that scale and
-  is not a web-map zoom level (a metro area needs about 200). When a few stray
+A map says **where** it is (`area`) and is one of two kinds:
+
+- a **drawn map** (the default): our own land, water, borders and names in
+  any projection — for world, continent, country and state maps,
+  choropleths, bubbles and flows;
+- a **street map** (`streets`): OpenStreetMap streets in Web Mercator, as
+  the street map draws them (its own borders and names, which follow the
+  zoom: countries, then states, cities, towns) — for local maps: a city, a
+  metro area, a state or a country's interior (points, routes,
+  neighbourhoods), or when the user asks for streets or a live map. It is
+  pinned round its area: it zooms out only a few steps and does not become a
+  world map.
+
+- `area`: where the map is. Leave it unset to frame the data (European data
+  shows Europe; data spanning the world shows the world, without
+  Antarctica). `"world"` shows the whole world even for regional data (use it
+  only when the user asks for the world context). A list of places isolates
+  them: countries by ISO code or name (`["KEN", "TZA", "UGA"]`), US states as
+  ISO 3166-2 (`["US-WA", "US-OR"]`), `["USA"]` for the United States. A
+  workspace GeoJSON/TopoJSON file (`files/….geojson`) is a place of its own
+  (Custom geography, below). It is never a point: to centre on one, leave
+  `area` unset (the map frames the data) or set `center` and `zoom`. The
+  area decides the boundaries drawn and
+  joined by default: a US area draws states (counties when a layer joins
+  counties), a file its own shapes, anything else the world's countries.
+- `outside` (drawn maps with a list of places): `faded` (default: the
+  neighbours in quiet grey for context, without names), `hidden` (the places
+  alone), or `shown`. A US area in Albers USA always shows just the US.
+- `streets`: `lines` (white land, grey water, roads as fine grey lines: the
+  quietest, best under data) or `colour` (colourful OpenStreetMap: parks
+  green, water blue, roads coloured) first; `light` (grey, with parks and
+  land use) or `dark` (dark grey) when asked. Unset is a drawn map.
+  "A colourful map", "mono" or "grey background" on a street map mean
+  switching `streets`. A street map keeps the drawn map's `style` and
+  `projection` in the file, unused, for switching back; its own tone (light
+  or dark) sets the panels. Leave country, state and world maps drawn.
+- `projection` (drawn maps): `equalEarth` (world default; a site with its
+  own world boundaries sets its own), `naturalEarth`, `eckert4` (the UN's
+  world maps), `mercator` (default for a list of places or a file: flat, as
+  web maps draw a country, city or region), `equirectangular`,
+  `orthographic` (a globe: drag to rotate; `spin: true` rotates it until
+  touched), `albersUsa` (default for a US area; insets Alaska and Hawaii),
+  `albers`, `conicEqualArea`, `azimuthalEqualArea`, `stereographic`,
+  `transverseMercator`, `planar` (a plan's own x/y; Plans, below).
+- `borders: false` leaves the boundaries off (data alone on the page).
+- `center` `[lon, lat]` with `zoom` (1 = the area as framed) sets an
+  explicit view; `zoom` multiplies that scale and is not a web-map zoom
+  level (a metro area needs about 200). Prefer an `area`. When a few stray
   far-off rows widen the frame, filter them out in the data (and say so)
   rather than setting a view.
 - `graticule: true` draws latitude/longitude lines.
@@ -275,7 +345,7 @@ table) or linked layers.
   gets a column beside it; a US map often gets a row along the bottom). Set
   `top` (a row under the title), `bottom` (a row along the bottom) or `side`
   (a column at the left) only when the user asks for one.
-- `style`: the basemap's look — `dark` (default; dark land and water filling
+- `style` (drawn maps): the look — `dark` (default; dark land and water filling
   the frame), `light` (Datawrapper-like grey land with white borders on the
   page), `muted` (near-white land drawn by grey borders: a stage for strong
   colours), `atlas` (blue water filling the frame, warm land), `minimal`
@@ -286,7 +356,7 @@ table) or linked layers.
   the user's saved themes by id, or `none`); it sets the title font, single and categorical colours, and the
   sequential and diverging ramps. Omit it to follow the app's chart theme, so
   maps match the session's charts.
-- `labels: false` hides country and state names (shown where they fit).
+- `labels: false` hides the drawn map's country and state names (shown where they fit).
 
 ### fields: say what the data is, not how to colour it
 
@@ -342,7 +412,7 @@ Placing rows:
   counties). `geo` chooses the boundaries: `countries`,
   `us-states`, `us-counties`, or a workspace file `files/x.geojson`
   (GeoJSON or TopoJSON) with `featureKey` naming the feature property the key
-  matches (case-insensitive). Without `geo`, the basemap decides.
+  matches (case-insensitive). Without `geo`, the map's area decides (see `area`).
 - Coordinates: `lon` and `lat` columns.
 - Flows: `from` and `to`, each `{"key": …}` (region centroid) or
   `{"lon": …, "lat": …}`.
@@ -427,7 +497,7 @@ set the param. `value` sets the initial value (sliders default to the latest).
 US states, metric switch, labels:
 
 ```json
-{"view": {"basemap": "us-states"},
+{"view": {"area": ["USA"]},
  "data": {"s": {"table": "state_stats"}},
  "layers": [{"id": "states", "type": "regions", "data": "s", "key": "state", "keyType": "us-state", "text": "abbr",
    "color": {"field": {"param": "metric"}, "scheme": "blues"}, "tooltip": ["state", "population", "median_income"]}],
@@ -436,10 +506,10 @@ US states, metric switch, labels:
    {"type": "stats", "layer": "states"}]}
 ```
 
-City points on street tiles, by category, with a density view:
+City points on a street map, by category, with a density view:
 
 ```json
-{"view": {"tiles": "light"},
+{"view": {"streets": "lines"},
  "data": {"trips": {"sql": "select lon, lat, kind, fare from rides where fare > 0", "tables": ["rides"]}},
  "layers": [
    {"id": "density", "type": "hexbin", "data": "trips", "lon": "lon", "lat": "lat", "radius": 14, "name": "Trips per hexagon"},
@@ -456,10 +526,91 @@ Flows on a globe:
    "size": {"field": "migrants"}, "color": {"value": "#e15759"}}]}
 ```
 
-Custom boundaries: save the GeoJSON/TopoJSON as a workspace file first (for
-example with `execute_python_script` + `create_file`), then
-`"geo": "files/regions.geojson", "featureKey": "NAME"` on the layer. Ask the
-user for boundaries you do not have; do not invent geometry.
+Custom boundaries: see Custom geography (below).
+
+## Custom geography (beyond the built-in maps)
+
+The built-in boundaries are countries, US states and US counties. For anything
+else — a city's neighbourhoods, parks or council districts, another country's
+provinces, school zones, historical borders, a campus, coastlines and lakes for
+a local map — go and find boundaries online and plug them in, without waiting
+to be asked: the data's own units make the map. A city-scale map drawn on the
+world map shows only a coarse blob of coast; give it its own geography (or
+draw it on a street map: `streets`).
+
+1. Find GeoJSON (or TopoJSON) for the place, roughly in this order:
+   - the user's files or connected sources;
+   - the place's open-data portal: city, county and state GIS sites
+     (ArcGIS Hub layers export with
+     `…/FeatureServer/<n>/query?where=1%3D1&outFields=*&f=geojson`; Socrata
+     portals with `https://<portal>/resource/<id>.geojson`);
+   - geoBoundaries for any country's administrative units:
+     `https://www.geoboundaries.org/api/current/gbOpen/<ISO3>/ADM1/` (or
+     `ADM2`) returns JSON whose `simplifiedGeometryGeoJSON` is the file;
+   - OpenStreetMap via Nominatim for one place's outline:
+     `https://nominatim.openstreetmap.org/search?q=<place>&format=geojson&polygon_geojson=1&limit=1`
+     (send a User-Agent; at most one request a second);
+   - Natural Earth (`https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/…`)
+     for coastlines, lakes, rivers and populated places.
+   When you do not know the portal or layer, look it up (the portal's own
+   catalog search, or a web search tool if you have one). Do not
+   invent geometry; if nothing can be fetched, ask the user for a file.
+2. Download it to `scratch/`: with `execute_python_script` (urllib; send a
+   User-Agent) where Python reaches the web, else `run_terminal` (terminal
+   skill) with `curl -L -o scratch/<name>.geojson <url>`. Then save the map's
+   copy with `create_file` (`path: "files/<name>.geojson"`, Python `code`
+   reading the scratch file). Keep the features and properties the map needs,
+   give each feature a `name` (it labels the map and tooltips), and round
+   coordinates to 5 decimals (about 1 m) so the file stays light. Coordinates
+   must be longitude/latitude (WGS84, EPSG:4326), as GeoJSON exports normally
+   are; `write_map` rejects projected coordinates. A file of any size is
+   read from disk, but a few MB draws briskly.
+
+   ```python
+   import json
+   doc = json.load(open("scratch/neighborhoods.geojson"))
+   def rounded(c): return [rounded(x) for x in c] if isinstance(c[0], list) else [round(v, 5) for v in c]
+   doc = {"type": "FeatureCollection", "features": [
+       {"type": "Feature", "properties": {"name": f["properties"]["S_HOOD"]},
+        "geometry": {**f["geometry"], "coordinates": rounded(f["geometry"]["coordinates"])}}
+       for f in doc["features"] if f.get("geometry")]}
+   content = json.dumps(doc)
+   ```
+3. Plug it in:
+   - As the area, `"view": {"area": "files/<name>.geojson"}` (on a
+     template, `view` works the same): its polygons are the land (named ones
+     labelled where they fit), its lines (streets, rivers, transit) are drawn
+     as lines, and the map is flat (Mercator) and frames the data
+     (the map frames the whole file). Points, bubbles, flows and
+     density draw over it as on any map.
+   - Regions coloured by data: a layer's `key` joins the file's features on
+     `featureKey` (the property the key matches; default the feature id or
+     `name`), against the area's file unless `geo` names another. On a
+     template, `properties.geography: "files/<name>.geojson"` with
+     `featureKey` joins it and also makes it the area.
+   - Outlines over another map (districts over a street map): a `shapes`
+     layer, `{"type": "shapes", "geo": "files/<name>.geojson"}`.
+   - Credit the boundaries in `source` ("Neighborhoods: City of Seattle GIS").
+
+`write_map` checks the file: it must exist and be GeoJSON or TopoJSON in
+longitude/latitude, and it warns when most points fall outside it.
+
+### Plans: flat x/y maps that are not on the earth
+
+A floor plan, seating chart, site or venue plan, warehouse layout or game
+board is a map of its own: a GeoJSON file whose coordinates are plain x/y
+(metres, feet, pixels), not longitude/latitude. Set
+`"view": {"area": "files/<plan>.geojson", "projection": "planar"}`: the
+plan draws flat as given, its rooms and areas as the land (named ones
+labelled), its lines (walls, aisles) as lines. Data shares the plan's
+units: `lon` and `lat` name the x and y columns of points, bubbles, density,
+paths and flows, and regions join the plan's features by `featureKey`
+(occupancy by room, sales by aisle). y grows upward, as in CAD and GIS;
+for screen or image coordinates, where y grows downward, negate y in the
+file and the data alike. Other `files/…` layers on the map are read in the
+same units. Leave `center`, `zoom`, `rotate`, `streets` and `graticule`
+unset. Build the plan from the user's drawing or data (a CAD or GIS export,
+room rectangles from a table); never invent a building's layout.
 
 ## Revising
 
@@ -467,3 +618,10 @@ Small changes (scheme, classes, a filter, a control): `edit_file` with
 targeted replacements on the JSON and the map's `content_hash`. Rewrites:
 `write_map` with `path` and `expected_content_hash`. The user's Style-panel
 edits are saved into the same file, so read it before rewriting.
+
+Going back ("back to", "the original", "as before"): find the version the
+user means in the conversation and restore every key the later edits
+changed — an edit that swapped `streets` for a `style` is undone by putting the
+street map back, not only by removing the style. When unsure which earlier look
+they mean, name the candidates (by what the user saw: "the colourful street
+map", "the dark map") rather than guessing.

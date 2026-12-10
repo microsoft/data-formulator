@@ -929,7 +929,10 @@ class ExternalDataLoader(ABC):
             * ``name`` — the table identifier used for import
               (e.g. ``"public.users"``).
             * ``metadata`` — dict with ``row_count``, ``columns``,
-              ``sample_rows``.
+              ``sample_rows``, and optionally ``display_name``: a
+              human-readable title for sources whose ``name`` is an
+              opaque id (e.g. a Socrata dataset id).  The catalog shows
+              and searches it in place of ``name``, which stays the id.
             * ``path`` *(optional)* — explicit hierarchy path as a list
               of segments (e.g. ``["public", "users"]``).  When present,
               :meth:`list_tables_tree` uses it directly to build the

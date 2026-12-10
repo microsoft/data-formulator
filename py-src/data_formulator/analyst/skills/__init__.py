@@ -351,9 +351,11 @@ class SkillRegistry:
             _, body = _parse_front_matter(path.read_text(encoding="utf-8"))
             for old, new in self._body_edits.get(expanded_name, ()):
                 body = body.replace(old, new)
-            if expanded_name == "configure" and "propose_mcp_changes" not in self.metas[expanded_name].action_names:
+            if expanded_name == "configure" and "list_mcp_servers" not in self.metas[expanded_name].tool_names:
                 body = re.sub(r"\n## MCP servers\n.*?(?=\n## |\Z)", "\n", body, flags=re.S)
-                body = re.sub(r"^\|[^\n]*`propose_mcp_changes`[^\n]*\n", "", body, flags=re.M)
+                body = re.sub(r"^\|[^\n]*\.mcp\.json[^\n]*\n", "", body, flags=re.M)
+            if expanded_name == "configure":
+                body = body.replace("{workflow_schema}", _workflow_schema_json())
             if expanded_name == "connected_data":
                 terminal_route = (
                     "| Existing CLI access, local files, or public files and APIs on the web | Use `run_terminal` "
@@ -426,7 +428,7 @@ class SkillRegistry:
                 "the subject is public data. Icon: search_web.")
         if self.has("configure"):
             options.append(
-                "- Connect a data source: load `configure` and open a connector form with `propose_connection` "
+                "- Connect a data source: load `configure` and write a `files/<name>.connection.json` setup file "
                 "(the user enters credentials and clicks Connect). Icon: connect.")
         options.append("- Upload a file: the user adds a CSV or Excel file, or pastes the data. Icon: upload.")
         return "\n".join(options)
@@ -522,6 +524,13 @@ class SkillRegistry:
                 field, channel = spec[action]
                 return (str(field), str(channel))
         return None
+
+
+def _workflow_schema_json() -> str:
+    """The JSON schema of the definition a `.workflow.yaml` setup file holds (design-docs/82)."""
+    from data_formulator.workflows.instances import authored_definition_schema
+
+    return json.dumps(authored_definition_schema(), ensure_ascii=False, separators=(",", ":"))
 
 
 def _browser_status_note() -> str:

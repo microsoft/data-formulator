@@ -389,21 +389,11 @@
     "showingPreview": "미리보기: 처음 {{count}}행 표시",
     "previewRowsNotice": "미리보기는 처음 {{count}}행만 표시합니다.",
     "maxRows": "최대 행",
-    "addFilter": "필터 추가",
-    "filterColumn": "열",
-    "filterValue": "값",
-    "filterValueTo": "까지",
-    "filterValueSearch": "입력 및 검색",
-    "filterOptionsTruncated": "결과가 잘렸습니다. 입력하여 범위를 좁히세요.",
-    "noValueNeeded": "값 필요 없음",
-    "opBetween": "BETWEEN",
-    "opContains": "CONTAINS",
-    "refreshPreview": "미리보기",
-    "noMatchingRows": "현재 필터와 일치하는 행이 없습니다.",
     "noPreviewAvailable": "미리보기를 사용할 수 없습니다.",
     "loaded": "불러옴",
     "unload": "불러오기 해제",
     "loadTable": "테이블 불러오기",
+    "loadFile": "파일 불러오기",
     "sourceMetadata": "소스 메타데이터",
     "noSourceMetadata": "소스 메타데이터 없음",
     "columnsCount": "열",
@@ -415,8 +405,7 @@
       "partial": "일부",
       "unavailable": "사용 불가",
       "not_synced": "동기화되지 않음"
-    },
-    "loadInNewSession": "새 세션에서 불러오기"
+    }
   },
   "canvas": {
     "close": "캔버스 닫기"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}}분",
     "timeHours": "{{count}}시간",
     "timeYesterday": "어제",
-    "timeDays": "{{count}}일"
+    "timeDays": "{{count}}일",
+    "addConnectorShort": "커넥터 추가",
+    "browseAll": "모두 찾아보기",
+    "openInFullView": "전체 보기로 열기"
   },
   "workflow": {
     "actions": "워크플로 작업",
@@ -1473,6 +1465,29 @@
     "workflowNoun": "워크플로",
     "scheduleMoved": "이제 스케줄은 워크플로의 일부입니다. 변경하려면 워크플로의 스케줄 버튼을 사용하세요."
   },
+  "setupFile": {
+    "backToForm": "양식으로 돌아가기",
+    "mcpTitle": "MCP 서버",
+    "connectionFailed": "연결 실패: {{error}}",
+    "invalid": "이 파일을 수정해야 합니다: {{error}}",
+    "unreadable": "이 설정 파일을 읽을 수 없습니다({{error}}). 소스에서 수정하거나 에이전트에게 요청하세요.",
+    "localCommand": "샌드박스 밖에서 컴퓨터의 명령을 실행합니다.",
+    "legacyForm": "이 양식은 이전 버전의 Data Formulator에서 만든 것입니다. 에이전트에게 다시 설정해 달라고 요청하세요.",
+    "state": {
+      "needsReview": "검토 대기 중",
+      "connected": "연결됨",
+      "failed": "연결 실패",
+      "invalid": "수정 필요",
+      "applied": "적용됨",
+      "pending": "아직 적용되지 않음",
+      "added": "추가됨",
+      "toAdd": "아직 추가되지 않음",
+      "saved": "저장됨",
+      "unsaved": "변경 사항이 저장되지 않음",
+      "notSaved": "아직 저장되지 않음",
+      "unknownTarget": "{{revises}}은(는) 내 워크플로가 아닙니다"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "에이전트에게 수정 요청",
     "askedAgentToFix": "에이전트에게 보냄",
@@ -1729,11 +1744,6 @@
       "animate": "애니메이션",
       "none": "없음"
     },
-    "frame": "표시 범위",
-    "frames": {
-      "data": "데이터",
-      "basemap": "전체 지도"
-    },
     "show": "표시",
     "selectedCount": "{{count}}개 선택됨",
     "clearSelection": "선택 해제",
@@ -1766,8 +1776,34 @@
     "closeStyle": "스타일 패널 닫기",
     "titleLabel": "제목",
     "projection": "투영법",
-    "basemap": "베이스맵",
-    "streetMap": "거리 지도",
+    "kind": "지도",
+    "kinds": {
+      "drawn": "그린 지도",
+      "streets": "도로 지도"
+    },
+    "where": "범위",
+    "areas": {
+      "data": "데이터에 맞추기",
+      "world": "세계",
+      "us": "미국",
+      "places": "장소 선택…"
+    },
+    "placesHint": "국가 또는 미국 주 추가",
+    "usStates": "미국 주",
+    "countries": "국가",
+    "outside": "범위 밖",
+    "outsides": {
+      "faded": "흐리게",
+      "hidden": "숨김",
+      "shown": "표시"
+    },
+    "streetLook": "도로",
+    "streetLooks": {
+      "colour": "컬러",
+      "lines": "선",
+      "light": "밝은 회색",
+      "dark": "어두운 회색"
+    },
     "graticule": "경위선",
     "automatic": "자동",
     "showLayer": "{{name}} 표시",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "정적 원추",
       "azimuthalEqualArea": "정적 방위",
       "stereographic": "평사",
-      "transverseMercator": "횡축 메르카토르"
-    },
-    "basemaps": {
-      "world": "세계 국가",
-      "world-detailed": "세계 국가(상세)",
-      "us-states": "미국 주",
-      "us-counties": "미국 카운티",
-      "none": "없음"
-    },
-    "tiles": {
-      "none": "없음(오프라인)",
-      "light": "밝은 거리",
-      "dark": "어두운 거리",
-      "streets": "거리"
+      "transverseMercator": "횡축 메르카토르",
+      "planar": "평면도 (x/y)"
     },
     "methods": {
       "continuous": "연속",

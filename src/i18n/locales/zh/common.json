@@ -389,21 +389,11 @@
     "showingPreview": "预览仅显示前 {{count}} 行",
     "previewRowsNotice": "预览仅显示前 {{count}} 行",
     "maxRows": "最大行数",
-    "addFilter": "添加筛选",
-    "filterColumn": "列",
-    "filterValue": "值",
-    "filterValueTo": "至",
-    "filterValueSearch": "输入后回车搜索",
-    "filterOptionsTruncated": "结果已截断，请输入关键字缩小范围",
-    "noValueNeeded": "无需输入值",
-    "opBetween": "范围 (BETWEEN)",
-    "opContains": "包含 (CONTAINS)",
-    "refreshPreview": "预览",
-    "noMatchingRows": "没有匹配当前筛选条件的数据",
     "noPreviewAvailable": "暂无预览数据",
     "loaded": "已加载",
     "unload": "卸载",
     "loadTable": "加载表",
+    "loadFile": "加载文件",
     "sourceMetadata": "源元数据",
     "noSourceMetadata": "暂无源元数据",
     "columnsCount": "列",
@@ -415,8 +405,7 @@
       "partial": "不完整",
       "unavailable": "不可用",
       "not_synced": "未同步"
-    },
-    "loadInNewSession": "在新会话中加载"
+    }
   },
   "canvas": {
     "close": "关闭画布"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}}分钟",
     "timeHours": "{{count}}小时",
     "timeYesterday": "昨天",
-    "timeDays": "{{count}}天"
+    "timeDays": "{{count}}天",
+    "addConnectorShort": "添加连接器",
+    "browseAll": "浏览全部",
+    "openInFullView": "在完整视图中打开"
   },
   "workflow": {
     "title": "工作流",
@@ -1473,6 +1465,29 @@
     "delete": "删除",
     "scheduleMoved": "定时现在是工作流的一部分：请使用工作流的定时按钮来更改。"
   },
+  "setupFile": {
+    "backToForm": "返回表单",
+    "mcpTitle": "MCP 服务器",
+    "connectionFailed": "连接失败：{{error}}",
+    "invalid": "此文件需要修正：{{error}}",
+    "unreadable": "无法读取此设置文件（{{error}}）。请在源文件中修正，或让代理处理。",
+    "localCommand": "在你的电脑上运行命令，不在任何沙盒中。",
+    "legacyForm": "此表单来自旧版 Data Formulator。请让代理重新设置。",
+    "state": {
+      "needsReview": "等待你审阅",
+      "connected": "已连接",
+      "failed": "连接失败",
+      "invalid": "需要修正",
+      "applied": "已应用",
+      "pending": "尚未应用",
+      "added": "已添加",
+      "toAdd": "尚未添加",
+      "saved": "已保存",
+      "unsaved": "更改未保存",
+      "notSaved": "尚未保存",
+      "unknownTarget": "{{revises}} 不是你的工作流"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "让智能体修复",
     "askedAgentToFix": "已发送给智能体",
@@ -1729,11 +1744,6 @@
       "animate": "动画",
       "none": "无"
     },
-    "frame": "取景",
-    "frames": {
-      "data": "数据范围",
-      "basemap": "整张地图"
-    },
     "show": "显示",
     "selectedCount": "已选 {{count}} 项",
     "clearSelection": "清除选择",
@@ -1766,8 +1776,34 @@
     "closeStyle": "关闭样式面板",
     "titleLabel": "标题",
     "projection": "投影",
-    "basemap": "底图",
-    "streetMap": "街道地图",
+    "kind": "地图",
+    "kinds": {
+      "drawn": "绘制",
+      "streets": "街道地图"
+    },
+    "where": "范围",
+    "areas": {
+      "data": "适应数据",
+      "world": "世界",
+      "us": "美国",
+      "places": "选择地点…"
+    },
+    "placesHint": "添加国家或美国州",
+    "usStates": "美国州",
+    "countries": "国家",
+    "outside": "范围外",
+    "outsides": {
+      "faded": "淡化",
+      "hidden": "隐藏",
+      "shown": "显示"
+    },
+    "streetLook": "街道",
+    "streetLooks": {
+      "colour": "彩色",
+      "lines": "线条",
+      "light": "浅灰",
+      "dark": "深灰"
+    },
     "graticule": "经纬网",
     "automatic": "自动",
     "showLayer": "显示 {{name}}",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "等积圆锥",
       "azimuthalEqualArea": "等积方位",
       "stereographic": "球面投影",
-      "transverseMercator": "横轴墨卡托"
-    },
-    "basemaps": {
-      "world": "世界各国",
-      "world-detailed": "世界各国（详细）",
-      "us-states": "美国各州",
-      "us-counties": "美国各县",
-      "none": "无"
-    },
-    "tiles": {
-      "none": "无（离线）",
-      "light": "浅色街道",
-      "dark": "深色街道",
-      "streets": "街道"
+      "transverseMercator": "横轴墨卡托",
+      "planar": "平面图 (x/y)"
     },
     "methods": {
       "continuous": "连续",

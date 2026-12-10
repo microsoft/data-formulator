@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Box, Button, CircularProgress, IconButton, InputAdornment, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Box, Button, CircularProgress, IconButton, InputAdornment, Menu, MenuItem, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import SearchIcon from '@mui/icons-material/Search';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector } from 'react-redux';
@@ -16,12 +17,19 @@ import { AppDispatch } from '../app/store';
 import { loadTable } from '../app/tableThunks';
 import { CatalogTreeNode, collectNamespaceIds } from './CatalogTree';
 import { VirtualizedCatalogTree } from './VirtualizedCatalogTree';
-import { ColumnMeta, ConnectorTablePreview } from './ConnectorTablePreview';
+import { ColumnMeta, ConnectorTablePreview, LoadButton, loadActionRowSx } from './ConnectorTablePreview';
 import { iconVar, textVar } from '../app/layout';
+import { ResizeHandle } from './ResizeHandle';
 import { InlineLoadingStatus, LoadingStatus } from './FunComponents';
 import { weight } from '../app/tokens';
 
 const CATALOG_PREVIEW_ROW_LIMIT = 50;
+// The table list's width beside the table pane: draggable, remembered across sources and sessions.
+const LIST_WIDTH_KEY = 'df-catalog-list-width';
+const LIST_WIDTH_DEFAULT = 260;
+const LIST_WIDTH_MIN = 180;
+const LIST_WIDTH_MAX = 520;
+const clampListWidth = (width: number) => Math.max(LIST_WIDTH_MIN, Math.min(LIST_WIDTH_MAX, width));
 const MANUAL_PREVIEW_BYTES = 50 * 1024 * 1024;
 
 export interface ConnectedSourceOverviewProps {
@@ -29,9 +37,14 @@ export interface ConnectedSourceOverviewProps {
     connectorName?: string;
     initialTablePath?: string[];
     onReferenceAdded?: () => void;
+    /** Shown in the table pane until a table is picked (e.g. what the connection points at). */
+    emptyDetail?: React.ReactNode;
 }
 
-export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = ({ connectorId, connectorName, initialTablePath, onReferenceAdded }) => {
+/** A table's title: some sources (Socrata) name tables by an opaque id and send the readable title alongside. */
+const tableLabel = (node: CatalogTreeNode): string => node.metadata?.display_name || node.name;
+
+export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = ({ connectorId, connectorName, initialTablePath, onReferenceAdded, emptyDetail }) => {
     const { t } = useTranslation();
     const dispatch = useDispatch<AppDispatch>();
     const tables = useSelector((state: DataFormulatorState) => dfSelectors.getAllTables(state));
@@ -56,12 +69,33 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
     const readOnly = useSelector((state: DataFormulatorState) => state.activeWorkspace?.readOnly);
     useEffect(() => setImportedFiles({}), [connectorId, workspaceId]);
     const [activeTab, setActiveTab] = useState<'data' | 'columns' | 'overview'>('data');
+    const [viewMenuAnchor, setViewMenuAnchor] = useState<HTMLElement | null>(null);
+    const viewLabels = {
+        data: t('chatConnector.sampleData', { defaultValue: 'Sample data' }),
+        columns: t('chatConnector.columns', { defaultValue: 'Columns' }),
+        overview: t('chatConnector.overview', { defaultValue: 'Overview' }),
+    };
     const [catalogScrollParent, setCatalogScrollParent] = useState<HTMLDivElement | null>(null);
     useEffect(() => {
         if (catalogScrollParent) catalogScrollParent.scrollTop = 0;
     }, [catalogScrollParent, connectorId, query]);
     const [browserElement, setBrowserElement] = useState<HTMLDivElement | null>(null);
     const [splitView, setSplitView] = useState(false);
+    const [listWidth, setListWidth] = useState(() => {
+        const saved = Number(localStorage.getItem(LIST_WIDTH_KEY));
+        return Number.isFinite(saved) && saved > 0 ? clampListWidth(saved) : LIST_WIDTH_DEFAULT;
+    });
+    // Dragging sets the grid's columns directly; React lays out once on release.
+    const splitGridRef = useRef<HTMLDivElement>(null);
+    const liveListWidth = useRef(listWidth);
+    const resizeList = useCallback((delta: number) => {
+        liveListWidth.current = clampListWidth(liveListWidth.current + delta);
+        if (splitGridRef.current) splitGridRef.current.style.gridTemplateColumns = `${liveListWidth.current}px minmax(0, 1fr)`;
+    }, []);
+    const finishListResize = useCallback(() => {
+        localStorage.setItem(LIST_WIDTH_KEY, String(Math.round(liveListWidth.current)));
+        setListWidth(liveListWidth.current);
+    }, []);
     const previewRequest = useRef<AbortController | null>(null);
     const sourceRef = (node: CatalogTreeNode) => {
         const name = node.metadata?._source_name || node.metadata?._catalogName || node.name;
@@ -76,7 +110,7 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
         return { rows, bytes };
     };
     const isTableTooLarge = (node: CatalogTreeNode) => loadsAsConnectorReference(node.metadata, serverConfig);
-    const loadReference = async (node: CatalogTreeNode, importOptions: Record<string, any> = {}) => {
+    const loadReference = async (node: CatalogTreeNode) => {
         if (importing || readOnly) return;
         setImporting(true);
         setPreviewError('');
@@ -94,7 +128,6 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
                     rowCount: Number.isFinite(rows) ? rows : preview?.count ?? undefined,
                     sizeBytes: Number.isFinite(bytes) ? bytes : undefined,
                 },
-                queryIntent: importOptions,
             });
             dispatch(dfActions.upsertExternalTableReference(reference));
             dispatch(dfActions.setFocused({ type: 'external-table', referenceId: reference.id }));
@@ -234,7 +267,7 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
         if (table.source?.connectorId === connectorId && table.source.databaseTable) loadedMap[table.source.databaseTable] = table.id;
     }
     const matches = (nodes: CatalogTreeNode[]): CatalogTreeNode[] => nodes.flatMap(node => {
-        if (!query.trim() || `${node.name} ${node.metadata?.description || ''}`.toLowerCase().includes(query.trim().toLowerCase())) return [node];
+        if (!query.trim() || `${node.name} ${node.metadata?.display_name || ''} ${node.metadata?.description || ''}`.toLowerCase().includes(query.trim().toLowerCase())) return [node];
         const children = matches(node.children || []);
         return children.length ? [{ ...node, children }] : [];
     });
@@ -267,117 +300,124 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
             onClick={() => void previewTable(selected, true)} sx={{ textTransform: 'none' }}>
             {t('chatConnector.viewPreview', { defaultValue: 'View preview' })}
         </Button>
-        <Typography variant="caption" color="text.secondary" sx={{ maxWidth: 360, textAlign: 'center', overflowWrap: 'anywhere' }}>
+        <Typography color="text.secondary" sx={{ fontSize: textVar.sm, maxWidth: 360, textAlign: 'center', overflowWrap: 'anywhere' }}>
             {previewWarning(selected)}
         </Typography>
     </Box>;
 
     return <Box ref={setBrowserElement} sx={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-        <Box sx={{ display: 'grid', gridTemplateColumns: splitView ? 'minmax(220px, 30%) minmax(0, 1fr)' : 'minmax(0, 1fr)', gridTemplateRows: 'minmax(0, 1fr)', flex: 1, minHeight: 0 }}>
+        <Box ref={splitGridRef} sx={{ display: 'grid', gridTemplateColumns: splitView ? `${listWidth}px minmax(0, 1fr)` : 'minmax(0, 1fr)', gridTemplateRows: 'minmax(0, 1fr)', flex: 1, minHeight: 0 }}>
         <Box component="nav" aria-label={t('chatConnector.tables', { defaultValue: 'Tables' })}
             aria-hidden={detailOpen && !splitView}
-            sx={{ gridArea: '1 / 1', visibility: detailOpen && !splitView ? 'hidden' : 'visible', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, pt: 1,
+            sx={{ position: 'relative', gridArea: '1 / 1', visibility: detailOpen && !splitView ? 'hidden' : 'visible', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, pt: 1,
                 borderRight: splitView ? '1px solid' : 'none', borderColor: 'divider' }}>
+            {splitView && <ResizeHandle direction="horizontal" onResize={resizeList} onResizeEnd={finishListResize} />}
             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', mb: 0.75, pr: splitView ? 1 : 0, flexShrink: 0 }}>
-                <TextField fullWidth size="small" placeholder={containsFiles ? t('upload.searchFilesAndTables', { defaultValue: 'Search files and tables' }) : t('chatConnector.searchTables', { defaultValue: 'Search tables' })}
+                <TextField fullWidth size="small" autoComplete="off" placeholder={containsFiles ? t('upload.searchFilesAndTables', { defaultValue: 'Search files and tables' }) : t('chatConnector.searchTables', { defaultValue: 'Search tables' })}
                     slotProps={{ htmlInput: { 'aria-label': containsFiles ? t('upload.searchFilesAndTables', { defaultValue: 'Search files and tables' }) : t('chatConnector.searchTables', { defaultValue: 'Search tables' }) },
                         input: {
                             startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: iconVar.md }} /></InputAdornment>,
                             endAdornment: !loading && !error ? <InputAdornment position="end">
                                 <Tooltip title={containsFiles ? t('upload.catalogItems', { defaultValue: '{{count}} items', count: tableCount }) : t('chatConnector.catalogCount', { defaultValue: '{{count}} tables', count: tableCount })}>
-                                    <Typography variant="caption" color="text.secondary" sx={{ fontVariantNumeric: 'tabular-nums' }}>{tableCount.toLocaleString()}</Typography>
+                                    <Typography color="text.secondary" sx={{ fontSize: textVar.sm, fontVariantNumeric: 'tabular-nums' }}>{tableCount.toLocaleString()}</Typography>
                                 </Tooltip>
                             </InputAdornment> : undefined,
                         } }}
-                    sx={{ minWidth: 0, '& .MuiInputBase-root': { fontSize: '0.8125rem', height: 30, borderRadius: 1, px: 1 }, '& .MuiInputBase-input': { py: 0.5 }, '& .MuiInputAdornment-positionStart': { mr: 0.75 } }} value={query} onChange={event => setQuery(event.target.value)} />
+                    sx={{ minWidth: 0, '& .MuiInputBase-root': { fontSize: textVar.md, height: 30, borderRadius: 1, px: 1, bgcolor: 'action.hover' },
+                        '& .MuiOutlinedInput-root:not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { border: 0 },
+                        '& .MuiInputBase-input': { py: 0.5 }, '& .MuiInputAdornment-positionStart': { mr: 0.75 } }} value={query} onChange={event => setQuery(event.target.value)} />
                 <Tooltip title={t('chatConnector.refreshCatalog', { defaultValue: 'Refresh catalog' })}><span>
                     <IconButton size="small" disabled={loading || importing} onClick={() => setRefresh(current => current + 1)}
                         aria-label={t('chatConnector.refreshCatalog', { defaultValue: 'Refresh catalog' })}><RefreshIcon sx={{ fontSize: iconVar.md }} /></IconButton>
                 </span></Tooltip>
             </Box>
-            {query.trim() && !loading && !error && <Typography variant="caption" color="text.secondary" sx={{ mb: 1 }}>
+            {query.trim() && !loading && !error && <Typography color="text.secondary" sx={{ fontSize: textVar.sm, mb: 1 }}>
                 {containsFiles ? t('upload.matchingItems', { defaultValue: '{{count}} matching items', count: countTables(filtered) }) : t('chatConnector.catalogMatches', { defaultValue: '{{count}} matching tables', count: countTables(filtered) })}
             </Typography>}
             <Box ref={setCatalogScrollParent} sx={{ flex: 1, minHeight: 0, overflow: 'auto', pr: 0.5, scrollbarGutter: 'stable' }}>
-                {loading ? <InlineLoadingStatus size="standard" sx={{ py: 2 }}
+                {loading ? <InlineLoadingStatus sx={{ py: 1 }}
                     label={catalogProgress || t('chatConnector.loadingCatalog', { defaultValue: 'Loading source catalog...' })} />
-                : error ? <Typography variant="body2" color="error" role="alert" sx={{ overflowWrap: 'anywhere' }}>{error}</Typography> :
+                : error ? <Typography color="error" role="alert" sx={{ fontSize: textVar.sm, overflowWrap: 'anywhere' }}>{error}</Typography> :
                     filtered.length ? <VirtualizedCatalogTree nodes={filtered} loadedMap={loadedMap}
                         expandedIds={query.trim() ? collectNamespaceIds(filtered) : expanded} onExpandedChange={setExpanded}
                         onItemClick={node => void previewTable(node)} selectedItemId={selected?.path.join('/')}
                         loadingItemId={previewLoading ? selected?.path.join('/') : null} maxHeight="none" scrollParent={catalogScrollParent} />
-                    : <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{containsFiles ? t('upload.noMatchingItems', { defaultValue: 'No matching files or tables found.' }) : t('chatConnector.noTables', { defaultValue: 'No matching tables found.' })}</Typography>}
+                    : <Typography color="text.secondary" sx={{ fontSize: textVar.sm, py: 1 }}>{containsFiles ? t('upload.noMatchingItems', { defaultValue: 'No matching files or tables found.' }) : t('chatConnector.noTables', { defaultValue: 'No matching tables found.' })}</Typography>}
             </Box>
         </Box>
         <Box component="section" aria-label={t('chatConnector.tableDetails', { defaultValue: 'Table details' })}
-            sx={{ gridArea: splitView ? '1 / 2' : '1 / 1', display: detailOpen || splitView ? 'flex' : 'none', flexDirection: 'column', minWidth: 0, minHeight: 0, pt: 2, pl: splitView ? 2 : 0 }}>
-        {!selected && splitView && <Typography sx={{ m: 'auto', p: 2, color: 'text.secondary', fontSize: textVar.md }}>
-            {containsFiles ? t('upload.selectFileOrTable', { defaultValue: 'Select a file or table' }) : t('chatConnector.selectTable', { defaultValue: 'Select a table' })}
-        </Typography>}
+            sx={{ gridArea: splitView ? '1 / 2' : '1 / 1', display: detailOpen || splitView ? 'flex' : 'none', flexDirection: 'column', minWidth: 0, minHeight: 0, pt: 1, pl: splitView ? 2 : 0 }}>
+        {!selected && splitView && <Box sx={{ m: 'auto', p: 2, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+            <Typography sx={{ color: 'text.secondary', fontSize: textVar.sm }}>
+                {containsFiles ? t('upload.selectFileOrTable', { defaultValue: 'Select a file or table' }) : t('chatConnector.selectTable', { defaultValue: 'Select a table' })}
+            </Typography>
+            {emptyDetail}
+        </Box>}
         {selected && <>
-            <Box sx={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mb: 1, flexShrink: 0 }}>
-                <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, flex: '1 1 280px', minWidth: 0 }}>
+            {/* One row: the table's title and facts, which view of it shows, and (narrow) the way to its neighbours.
+                A long title wraps; the controls stay by its first line. */}
+            <Box sx={{ display: 'flex', alignItems: 'flex-start', flexWrap: 'wrap', columnGap: 2, rowGap: 0.5, mb: 1.5, flexShrink: 0 }}>
+                <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, flex: '1 1 240px', minWidth: 0 }}>
                 {!splitView && <Tooltip title={t('chatConnector.backToTables', { defaultValue: 'Back to tables' })}>
                     <span><IconButton size="small" color="primary" disabled={importing} aria-label={t('chatConnector.backToTables', { defaultValue: 'Back to tables' })}
                         onClick={() => { previewRequest.current?.abort(); setDetailOpen(false); setPreviewLoading(false); }}><ArrowBackIcon fontSize="small" /></IconButton></span>
                 </Tooltip>}
                 <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography component="h2" sx={{ fontSize: 16, fontWeight: weight(600), color: 'text.primary', lineHeight: 1.5, overflowWrap: 'anywhere', m: 0 }}>{selected.name}</Typography>
+                    <Typography component="h2" sx={{ fontSize: textVar.lg, fontWeight: weight(600), color: 'text.primary', lineHeight: 1.5, overflowWrap: 'anywhere', m: 0 }}>{tableLabel(selected)}</Typography>
                     <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', color: 'text.secondary', mt: 0.25,
                         '& .MuiTypography-root': { fontSize: textVar.sm, fontWeight: weight(400), lineHeight: 1.5 } }}>
+                        {tableLabel(selected) !== selected.name && <Typography variant="caption">{selected.name}</Typography>}
                         {isFile ? <Typography variant="caption">{selected.metadata?.file_type?.toUpperCase()} · {Number(selected.metadata?.file_size || 0).toLocaleString()} bytes</Typography> : isSemantic ?
                         <Typography variant="caption">{t('sidebar.semanticModelSummary', {
                             measures: semanticMeasureCount, dimensions: selectedColumns.length - semanticMeasureCount })}</Typography> : <>
                         {rowCount != null && <Typography variant="caption">{t('chatConnector.rowCount', { defaultValue: '{{count}} rows', count: Number(rowCount).toLocaleString() })}</Typography>}
                         {(preview || selected.metadata?.columns) && <Typography variant="caption">{t('chatConnector.columnCount', { defaultValue: '{{count}} columns', count: preview ? selectedColumns.length : (selected.metadata?.column_count ?? selectedColumns.length) })}</Typography>}
                         </>}
+                        {!isFile && activeTab === 'data' && preview && <Typography variant="caption">
+                            {isSemantic ? t('sidebar.semanticSampleCaption')
+                                : t('chatConnector.sampleCount', { defaultValue: '{{count}} sample rows', count: preview.rows.length })}
+                        </Typography>}
                         {loadedMap[selected.path.join('/')] && <Typography variant="caption">{t('connectorPreview.loaded', { defaultValue: 'Loaded' })}</Typography>}
                     </Box>
                 </Box>
                 </Box>
-                {!splitView && <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.5, ml: 'auto', minWidth: 0, maxWidth: '100%',
-                    color: 'text.secondary', '& .MuiTypography-root': { fontSize: textVar.sm, fontWeight: weight(400) },
-                    '& .MuiButton-root:not(.Mui-disabled) .MuiSvgIcon-root': { color: 'primary.main' },
-                    '& .MuiButton-root:hover': { bgcolor: 'action.hover' } }}>
-                <Box sx={{ display: 'flex', gap: 0.5, ml: 'auto', minWidth: 0, maxWidth: '100%' }}>
-                    <Tooltip title={`${t('chatConnector.previousTable', { defaultValue: 'Previous table' })}${previousTable ? `: ${previousTable.name}` : ''}`}>
-                        <Box component="span" sx={{ minWidth: 0, maxWidth: 180, flex: '0 1 auto' }}>
-                            <Button size="small" color="inherit" disabled={importing || !previousTable} startIcon={<ChevronLeftIcon fontSize="small" />}
-                                aria-label={t('chatConnector.previousTable', { defaultValue: 'Previous table' })}
-                                sx={{ width: '100%', minWidth: 0, height: 30, px: 0.75, textTransform: 'none', color: 'text.secondary' }}
-                                onClick={() => previousTable && void previewTable(previousTable)}>
-                                <Typography component="span" variant="caption" noWrap sx={{ minWidth: 0 }}>
-                                    {previousTable?.name}
-                                </Typography>
-                            </Button>
-                        </Box>
+                {!isFile && <>
+                    <Button size="small" color="inherit" endIcon={<ExpandMoreIcon />} aria-haspopup="menu" aria-expanded={Boolean(viewMenuAnchor)}
+                        aria-controls={viewMenuAnchor ? 'source-view-menu' : undefined} onClick={event => setViewMenuAnchor(event.currentTarget)}
+                        sx={{ flexShrink: 0, height: 30, px: 1, textTransform: 'none', fontSize: textVar.sm, fontWeight: weight(500), color: 'text.secondary',
+                            '& .MuiButton-endIcon': { ml: 0.25 } }}>
+                        {viewLabels[activeTab]}
+                    </Button>
+                    <Menu id="source-view-menu" anchorEl={viewMenuAnchor} open={Boolean(viewMenuAnchor)} onClose={() => setViewMenuAnchor(null)}
+                        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>
+                        {(Object.keys(viewLabels) as Array<keyof typeof viewLabels>).map(view => <MenuItem key={view} selected={view === activeTab}
+                            onClick={() => { setActiveTab(view); setViewMenuAnchor(null); }} sx={{ fontSize: textVar.sm }}>{viewLabels[view]}</MenuItem>)}
+                    </Menu>
+                </>}
+                {!splitView && <Box sx={{ display: 'flex', flexShrink: 0, ml: 'auto', color: 'text.secondary' }}>
+                    <Tooltip title={`${t('chatConnector.previousTable', { defaultValue: 'Previous table' })}${previousTable ? `: ${tableLabel(previousTable)}` : ''}`}>
+                        <span><IconButton size="small" color="inherit" disabled={importing || !previousTable}
+                            aria-label={t('chatConnector.previousTable', { defaultValue: 'Previous table' })}
+                            onClick={() => previousTable && void previewTable(previousTable)}><ChevronLeftIcon fontSize="small" /></IconButton></span>
                     </Tooltip>
-                    <Tooltip title={`${t('chatConnector.nextTable', { defaultValue: 'Next table' })}${nextTable ? `: ${nextTable.name}` : ''}`}>
-                        <Box component="span" sx={{ minWidth: 0, maxWidth: 180, flex: '0 1 auto' }}>
-                            <Button size="small" color="inherit" disabled={importing || !nextTable} endIcon={<ChevronRightIcon fontSize="small" />}
-                                aria-label={t('chatConnector.nextTable', { defaultValue: 'Next table' })}
-                                sx={{ width: '100%', minWidth: 0, height: 30, px: 0.75, textTransform: 'none', color: 'text.secondary' }}
-                                onClick={() => nextTable && void previewTable(nextTable)}>
-                                <Typography component="span" variant="caption" noWrap sx={{ minWidth: 0 }}>
-                                    {nextTable?.name}
-                                </Typography>
-                            </Button>
-                        </Box>
+                    <Tooltip title={`${t('chatConnector.nextTable', { defaultValue: 'Next table' })}${nextTable ? `: ${tableLabel(nextTable)}` : ''}`}>
+                        <span><IconButton size="small" color="inherit" disabled={importing || !nextTable}
+                            aria-label={t('chatConnector.nextTable', { defaultValue: 'Next table' })}
+                            onClick={() => nextTable && void previewTable(nextTable)}><ChevronRightIcon fontSize="small" /></IconButton></span>
                     </Tooltip>
-                </Box>
                 </Box>}
             </Box>
             {isFile ? <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
                 {importedFile ? <WorkspaceFileCanvas fileName={importedFile} /> : <>
                 <Box sx={{ flex: 1, minHeight: 0, overflow: 'auto', display: 'flex', flexDirection: 'column' }}>
                     {previewDeferred && previewPrompt}
-                    {previewLoading && <LoadingStatus label={t('connectorPreview.loadingPreview', { defaultValue: 'Loading preview...' })}
+                    {previewLoading && <LoadingStatus size="compact" label={t('connectorPreview.loadingPreview', { defaultValue: 'Loading preview...' })}
                         sx={{ flex: 1, minHeight: 160, p: 2 }} />}
-                    {sourceFile && <WorkspaceFileCanvas key={selected.path.join('/')} fileName={sourceFile.name} sourceFile={sourceFile} />}
+                    {sourceFile && <WorkspaceFileCanvas key={selected.path.join('/')} fileName={sourceFile.name} sourceFile={sourceFile} chromeless />}
                 </Box>
-                <Box sx={{ p: 2, borderTop: 1, borderColor: 'divider', flexShrink: 0 }}>
-                    {previewError && <Typography role="alert" color="error" sx={{ mb: 2 }}>{previewError}</Typography>}
-                    <Button variant="contained" disabled={importing} onClick={async () => {
+                {previewError && <Typography role="alert" color="error" sx={{ fontSize: textVar.sm, mt: 1, overflowWrap: 'anywhere' }}>{previewError}</Typography>}
+                <Box sx={loadActionRowSx}>
+                    <LoadButton loading={importing} label={t('connectorPreview.loadFile', { defaultValue: 'Load File' })} onClick={async () => {
                         setImporting(true);
                         setPreviewError('');
                         try {
@@ -387,25 +427,9 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
                         } catch (caught) {
                             setPreviewError(caught instanceof Error ? caught.message : String(caught));
                         } finally { setImporting(false); }
-                    }}>{importing ? t('common.loading', { defaultValue: 'Loading...' }) : t('upload.loadFile', { defaultValue: 'Load file' })}</Button>
+                    }} />
                 </Box></>}
             </Box> : <>
-            <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1, borderBottom: 1, borderColor: 'divider', flexShrink: 0 }}>
-            <Tabs value={activeTab} onChange={(_event, value) => setActiveTab(value)} variant="scrollable" scrollButtons="auto"
-                aria-label={t('chatConnector.tableDetails', { defaultValue: 'Table details' })}
-                sx={{ minHeight: 36, minWidth: 0, maxWidth: '100%',
-                    '& .MuiTab-root': { minHeight: 36, minWidth: 0, px: 1.5, py: 0.75, textTransform: 'none', fontSize: textVar.md,
-                        fontWeight: weight(400), color: 'text.secondary', '&.Mui-selected': { color: 'primary.main', fontWeight: weight(600) } },
-                    '& .MuiTabs-indicator': { height: 2 } }}>
-                <Tab value="data" id="source-tab-data" aria-controls="source-panel-data" label={t('chatConnector.sampleData', { defaultValue: 'Sample data' })} />
-                <Tab value="columns" id="source-tab-columns" aria-controls="source-panel-columns" label={t('chatConnector.columns', { defaultValue: 'Columns' })} />
-                <Tab value="overview" id="source-tab-overview" aria-controls="source-panel-overview" label={t('chatConnector.overview', { defaultValue: 'Overview' })} />
-            </Tabs>
-            {activeTab === 'data' && preview && <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto', py: 0.75, fontSize: textVar.sm, fontWeight: weight(400) }}>
-                {isSemantic ? t('sidebar.semanticSampleCaption')
-                    : t('chatConnector.sampleCount', { defaultValue: '{{count}} sample rows', count: preview.rows.length })}
-            </Typography>}
-            </Box>
             {previewError && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Typography color="error" role="alert" sx={{ overflowWrap: 'anywhere', minWidth: 0 }}>{previewError}</Typography>
                 <Tooltip title={t('chatConnector.retryPreview', { defaultValue: 'Retry preview' })}>
@@ -413,16 +437,16 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
                         onClick={() => void previewTable(selected, true)}><RefreshIcon /></IconButton>
                 </Tooltip>
             </Box>}
-            <Box role="tabpanel" id="source-panel-overview" aria-labelledby="source-tab-overview" hidden={activeTab !== 'overview'} sx={{ overflow: 'auto', py: 2 }}>
-                <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.7 }}>
+            <Box role="region" id="source-panel-overview" aria-label={viewLabels.overview} hidden={activeTab !== 'overview'} sx={{ overflow: 'auto', py: 2 }}>
+                <Typography sx={{ fontSize: textVar.md, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.7 }}>
                     {description || t('chatConnector.noDescription', { defaultValue: 'No description available.' })}
                 </Typography>
-                <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 3, mb: 0.5 }}>{t('chatConnector.tablePath', { defaultValue: 'Table path' })}</Typography>
-                <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{selected.path.join(' / ')}</Typography>
+                <Typography color="text.secondary" component="div" sx={{ fontSize: textVar.sm, mt: 3, mb: 0.5 }}>{t('chatConnector.tablePath', { defaultValue: 'Table path' })}</Typography>
+                <Typography sx={{ fontSize: textVar.md, overflowWrap: 'anywhere' }}>{selected.path.join(' / ')}</Typography>
             </Box>
-            <Box role="tabpanel" id="source-panel-columns" aria-labelledby="source-tab-columns" hidden={activeTab !== 'columns'} sx={{ overflow: 'auto', flex: activeTab === 'columns' ? 1 : undefined, minHeight: 0 }}>
+            <Box role="region" id="source-panel-columns" aria-label={viewLabels.columns} hidden={activeTab !== 'columns'} sx={{ overflow: 'auto', flex: activeTab === 'columns' ? 1 : undefined, minHeight: 0 }}>
                 {selectedColumns.length ? <Table size="small" stickyHeader aria-label={t('chatConnector.columns', { defaultValue: 'Columns' })}
-                    sx={{ tableLayout: 'fixed', '& .MuiTableCell-root': { fontSize: 12, py: 1, px: 1.5, overflowWrap: 'anywhere', verticalAlign: 'top' } }}>
+                    sx={{ tableLayout: 'fixed', '& .MuiTableCell-root': { fontSize: textVar.sm, py: 1, px: 1.5, overflowWrap: 'anywhere', verticalAlign: 'top' } }}>
                     <TableHead><TableRow>
                         <TableCell sx={{ width: '35%' }}>{t('chatConnector.columnName', { defaultValue: 'Name' })}</TableCell>
                         <TableCell sx={{ width: '25%' }}>{t('chatConnector.columnType', { defaultValue: 'Type' })}</TableCell>
@@ -433,13 +457,13 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
                         <TableCell sx={{ color: 'text.secondary' }}>{column.source_type || column.type}</TableCell>
                         <TableCell sx={{ color: 'text.secondary' }}>{column.description || '-'}</TableCell>
                     </TableRow>)}</TableBody>
-                </Table> : <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>{previewLoading
+                </Table> : <Typography color="text.secondary" sx={{ fontSize: textVar.sm, py: 2 }}>{previewLoading
                     ? t('chatConnector.loadingColumns', { defaultValue: 'Loading columns...' })
                     : t('chatConnector.noColumns', { defaultValue: 'No column metadata available.' })}</Typography>}
             </Box>
-            <Box role="tabpanel" id="source-panel-data" aria-labelledby="source-tab-data" hidden={activeTab !== 'data'}
-                sx={{ display: activeTab === 'data' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden', pt: 1.5 }}>
-            {previewDeferred ? previewPrompt : <ConnectorTablePreview key={`${connectorId}:${selected.path.join('/')}`} connectorId={connectorId} sourceTable={sourceRef(selected)} displayName={selected.name}
+            <Box role="region" id="source-panel-data" aria-label={viewLabels.data} hidden={activeTab !== 'data'}
+                sx={{ display: activeTab === 'data' ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+            {previewDeferred ? previewPrompt : <ConnectorTablePreview key={`${connectorId}:${selected.path.join('/')}`} displayName={selected.name}
                 hideHeader
                 dockActions
                 previewRowLimit={CATALOG_PREVIEW_ROW_LIMIT}
@@ -448,16 +472,15 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
                 columns={preview?.columns || []} sampleRows={preview?.rows || []} rowCount={preview?.count ?? null}
                 loading={previewLoading || importing} alreadyLoaded={Boolean(loadedMap[selected.path.join('/')])}
                 hideLoadActions={!preview || !!previewError}
-                onRefreshPreview={(rows, columns, count) => setPreview({ rows, columns, count })}
-                onLoad={async importOptions => {
+                onLoad={async () => {
                     if (isTableTooLarge(selected)) {
-                        await loadReference(selected, importOptions);
+                        await loadReference(selected);
                         return;
                     }
                     setImporting(true);
                     setPreviewError('');
                     try {
-                        await dispatch(loadTable({ connectorId, sourceTableRef: sourceRef(selected), importOptions,
+                        await dispatch(loadTable({ connectorId, sourceTableRef: sourceRef(selected), importOptions: {},
                             table: { kind: 'table', id: selected.name, displayId: selected.name, names: [], metadata: {}, rows: [], description: '',
                                 virtual: { tableId: selected.name, rowCount: selected.metadata?.row_count || 0 },
                                 source: { type: 'database', databaseTable: selected.path.join('/'), canRefresh: true, lastRefreshed: Date.now(), connectorId } },

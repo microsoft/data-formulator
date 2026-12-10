@@ -60,7 +60,7 @@ import {
     type WorkspaceFile,
 } from '../app/workspaceService';
 import { useDataRefresh } from '../app/useDataRefresh';
-import { cardRadius, iconTone, metaText, ViewBorderStyle, borderColor, selectionMark, selectionOutline, ink, weight } from '../app/tokens';
+import { cardRadius, iconTone, metaText, ViewBorderStyle, borderColor, selectionOutline, ink, weight } from '../app/tokens';
 import { focusColor, frameColor } from '../app/look';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { FileTypeIcon, StreamIcon, TableIcon } from '../icons';
@@ -1077,7 +1077,7 @@ export const SourceTableShelf: FC<{
             margin: '1px 0',
         },
         '& .selected-artifact-card': {
-            ...selectionMark('var(--artifact-selection-color)', 1),
+            ...selectionOutline('var(--artifact-selection-color)', 1),
             borderColor: 'transparent',
         },
         padding: '6px var(--df-thread-entry-pr, 6px) 6px 6px',

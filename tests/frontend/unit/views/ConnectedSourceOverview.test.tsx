@@ -30,13 +30,20 @@ vi.mock('../../../../src/components/VirtualizedCatalogTree', () => ({
     VirtualizedCatalogTree: ({ nodes, onItemClick }: any) => <div>{nodes.map((node: any) =>
         <button key={node.name} onClick={() => onItemClick(node)}>{node.name}</button>)}</div>,
 }));
-vi.mock('../../../../src/components/ConnectorTablePreview', () => ({
+vi.mock('../../../../src/components/ConnectorTablePreview', async importOriginal => ({
+    ...await importOriginal<typeof import('../../../../src/components/ConnectorTablePreview')>(),
     ConnectorTablePreview: ({ sampleRows, rowCount, onLoad, loading, loadLabel }: any) => <div>Preview: {sampleRows.length} / {rowCount}
-        <button disabled={loading} onClick={() => onLoad?.({})}>{loadLabel || 'Load Table'}</button></div>,
+        <button disabled={loading} onClick={() => onLoad?.()}>{loadLabel || 'Load Table'}</button></div>,
 }));
 vi.mock('../../../../src/views/WorkspaceFileCanvas', () => ({
     WorkspaceFileCanvas: ({ fileName, sourceFile }: { fileName: string; sourceFile?: File }) => <div>{sourceFile ? 'Source artifact viewer' : 'File viewer'}: {fileName}</div>,
 }));
+
+/** Switch the table pane's view through its dropdown (the button shows the current view). */
+const showView = (current: string, next: string) => {
+    fireEvent.click(screen.getByRole('button', { name: current }));
+    fireEvent.click(screen.getByRole('menuitem', { name: next }));
+};
 
 it.each(['notes.md', 'workbook.xlsx'])('loads %s as a file and opens the workspace viewer', async name => {
     const file = new File(['contents'], name);
@@ -55,8 +62,8 @@ it.each(['notes.md', 'workbook.xlsx'])('loads %s as a file and opens the workspa
     await screen.findByText(`Source artifact viewer: ${name}`);
     expect(workspaceService.previewConnectorFile).toHaveBeenCalledWith('folder', `documents/${name}`, expect.any(AbortSignal));
     expect(vi.mocked(apiRequest).mock.calls).toHaveLength(1);
-    expect(screen.queryByRole('tab', { name: 'Columns' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Load file' }));
+    expect(screen.queryByRole('button', { name: 'Sample data' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Load File' }));
     await screen.findByText(`File viewer: imported-${name}`);
     const request = vi.mocked(apiRequest).mock.calls.find(([url]) => url === CONNECTOR_ACTION_URLS.IMPORT_FILE)!;
     expect(JSON.parse(String(request[1]?.body))).toEqual({ connector_id: 'folder', source_path: `documents/${name}` });
@@ -104,9 +111,9 @@ it.each([923098710, undefined])('requires explicit preview for a large or unknow
     expect(screen.getByText(/Preview reads the full file and may be slow/)).toBeTruthy();
     expect(screen.queryByText('0 columns')).toBeNull();
     expect(apiRequest).not.toHaveBeenCalledWith(CONNECTOR_ACTION_URLS.PREVIEW_DATA, expect.anything());
-    fireEvent.click(screen.getByRole('tab', { name: 'Columns' }));
+    showView('Sample data', 'Columns');
     expect(apiRequest).not.toHaveBeenCalledWith(CONNECTOR_ACTION_URLS.PREVIEW_DATA, expect.anything());
-    fireEvent.click(screen.getByRole('tab', { name: 'Sample data' }));
+    showView('Columns', 'Sample data');
     fireEvent.click(screen.getByRole('button', { name: 'View preview' }));
     await screen.findByText('Preview: 1 / 1');
     expect(apiRequest).toHaveBeenCalledWith(CONNECTOR_ACTION_URLS.PREVIEW_DATA, expect.anything());
@@ -147,14 +154,40 @@ it('keeps small Azure blob previews automatic', async () => {
     expect(screen.queryByRole('button', { name: 'View preview' })).toBeNull();
 });
 
-it('offers direct upload and browsing with an agent tip instead of a chat composer', () => {
+it('finds and heads tables by their readable title, keeping the id as context', async () => {
+    vi.mocked(apiRequest).mockReset();
+    vi.mocked(apiRequest).mockImplementation(async url => {
+        if (url === CONNECTOR_ACTION_URLS.GET_CATALOG_TREE) return { data: { tree: [
+            { name: 'kzjm-xkqj', node_type: 'table', path: ['kzjm-xkqj'], metadata: { display_name: 'Fire 911 Calls' } },
+            { name: 'egc4-d24i', node_type: 'table', path: ['egc4-d24i'], metadata: { display_name: 'Building Permits' } },
+        ] } } as any;
+        return { data: { columns: [], rows: [], total_row_count: 0 } } as any;
+    });
+    const store = configureStore({ reducer: dataFormulatorReducer });
+    render(<Provider store={store}><ConnectedSourceOverview connectorId="socrata" /></Provider>);
+    await screen.findByRole('button', { name: 'kzjm-xkqj' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search tables' }), { target: { value: 'permits' } });
+    expect(screen.queryByRole('button', { name: 'kzjm-xkqj' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'egc4-d24i' }));
+    const details = screen.getByRole('region', { name: 'Table details' });
+    const heading = within(details).getByRole('heading', { name: 'Building Permits' });
+    expect(heading.parentElement?.textContent).toContain('egc4-d24i');
+});
+
+it('offers upload, a new connection, and each data source directly, with a hand-off to the agent instead of a chat composer', () => {
     const onSelectTab = vi.fn();
-    render(<DataLoadMenu onSelectTab={onSelectTab} />);
+    const onSelectConnector = vi.fn();
+    const connector = { id: 'examples', display_name: 'Example Datasets', type_name: 'Sample Datasets', icon: 'sample_datasets', connected: true } as any;
+    const onAskAgent = vi.fn();
+    render(<DataLoadMenu onSelectTab={onSelectTab} onSelectConnector={onSelectConnector} connectors={[connector]} onAskAgent={onAskAgent} />);
     fireEvent.click(screen.getByRole('button', { name: 'Upload files' }));
     expect(onSelectTab).toHaveBeenLastCalledWith('upload');
-    fireEvent.click(screen.getByRole('button', { name: 'Browse data sources' }));
-    expect(onSelectTab).toHaveBeenLastCalledWith('database');
-    expect(screen.getByText('You can also ask the agent to find and load data.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Connect databases' }));
+    expect(onSelectTab).toHaveBeenLastCalledWith('add-connection');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Data sources' })).getByRole('button', { name: 'Example Datasets' }));
+    expect(onSelectConnector).toHaveBeenCalledWith(connector);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask the agent to find and load data' }));
+    expect(onAskAgent).toHaveBeenCalledWith("I'd like help finding and loading data.");
     expect(screen.queryByRole('textbox')).toBeNull();
 });
 
@@ -219,12 +252,12 @@ it('browses a connector using the artifact preview inside the load dialog', asyn
     const store = configureStore({ reducer: dataFormulatorReducer });
     const onClose = vi.fn();
     render(<Provider store={store}><UnifiedDataUploadDialog open onClose={onClose} /></Provider>);
-    fireEvent.click(screen.getByRole('button', { name: 'Browse data sources' }));
-    fireEvent.click(await within(screen.getByRole('navigation', { name: 'Browse data sources' })).findByRole('button', { name: /Example source/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Example source' }));
+    expect(screen.queryByRole('navigation', { name: 'Browse data sources' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Events' }));
     await screen.findByText('Preview: 1 / 100');
     expect(screen.getByRole('dialog')).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Columns' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Sample data' })).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
     expect(store.getState().focusedConnectorId).toBeFalsy();
 });
@@ -296,13 +329,13 @@ it.each([false, true])('preserves catalog browsing and bounded previews with spl
     expect(JSON.parse(String(previewCall[1]?.body))).toEqual({
         connector_id: 'source', source_table: { id: 'Events', name: 'Events' }, limit: 50,
     });
-    fireEvent.click(screen.getByRole('tab', { name: 'Columns' }));
-    expect(screen.getByRole('tabpanel', { name: 'Columns' })).toBeTruthy();
+    showView('Sample data', 'Columns');
+    expect(screen.getByRole('region', { name: 'Columns' })).toBeTruthy();
     expect(screen.getByRole('rowheader', { name: 'value' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    showView('Columns', 'Overview');
     expect(screen.getByText('db / Events')).toBeTruthy();
-    fireEvent.click(screen.getByRole('tab', { name: 'Sample data' }));
-    expect(screen.getByRole('tabpanel', { name: 'Sample data' })).toBeTruthy();
+    showView('Overview', 'Sample data');
+    expect(screen.getByRole('region', { name: 'Sample data' })).toBeTruthy();
     expect(vi.mocked(apiRequest).mock.calls).toHaveLength(wide ? 4 : 2);
     fireEvent.click(screen.getByRole('button', { name: 'Next table' }));
     await screen.findByText('Preview: 1 / 100');

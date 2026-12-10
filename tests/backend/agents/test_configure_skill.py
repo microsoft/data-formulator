@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from data_formulator.analyst.skills.base import SkillContext
+from data_formulator.analyst.skills.configure import setup_files
 from data_formulator.analyst.skills.configure.skill import ConfigureSkill
 from data_formulator.datalake.workspace_manager import WorkspaceManager
 from data_formulator.workflows.scheduling import ScheduleStore
@@ -158,18 +159,17 @@ def test_workflow_revision_targets_only_saved_user_workflows(scheduling) -> None
     assert listed["workflows://fuel.workflow.yaml"]["detail"] == "saved by the user"
     from data_formulator.analyst.session_files import SessionFiles
     read = SessionFiles(_context()).read("workflows://fuel.workflow.yaml")
-    assert yaml.safe_load(read["content"]) == definition and 'replaces="workflows://fuel.workflow.yaml"' in read["note"]
+    assert yaml.safe_load(read["content"]) == definition and 'revises: "workflows://fuel.workflow.yaml"' in read["note"]
 
-    events, _ = _action("propose_workflow", {"definition": definition, "summary": "Revised",
-                                             "replaces": "workflows://fuel.workflow.yaml"})
-    form = events[0]["content"]["form"]
-    assert events[0]["type"] == "completion" and form["kind"] == "workflow" and form["title"] == "Fuel"
-    assert form["workflow"]["definition"] == definition
-    assert form["workflow"]["target"] == {"id": "fuel.workflow.yaml", "name": "Fuel"}
-
-    events, observation = _action("propose_workflow", {"definition": definition, "summary": "Revised",
-                                                        "replaces": "demo/gas-price-review.yaml"})
-    assert events == [] and "not one of the user's saved workflows" in observation
+    # A draft revising the saved workflow is saved while they match, and unsaved once the draft changes.
+    draft = {**definition, "revises": "workflows://fuel.workflow.yaml"}
+    assert setup_files.check("fuel.workflow.yaml", yaml.safe_dump(draft))["title"] == "Fuel"
+    assert setup_files.status("fuel.workflow.yaml", yaml.safe_dump(draft), IDENTITY) == {
+        "kind": "workflow", "state": "saved", "path": "workflows://fuel.workflow.yaml", "name": "Fuel"}
+    changed = {**draft, "overview": "Daily fuel review"}
+    assert setup_files.status("fuel.workflow.yaml", yaml.safe_dump(changed), IDENTITY)["state"] == "unsaved"
+    demo = {**definition, "revises": "demo/gas-price-review.yaml"}
+    assert setup_files.status("gas.workflow.yaml", yaml.safe_dump(demo), IDENTITY)["state"] == "unknown_target"
 
 
 def test_analyst_gates_setup_actions_until_configure_loads_and_streams_the_form(tmp_path, sessions) -> None:
@@ -185,7 +185,8 @@ def test_analyst_gates_setup_actions_until_configure_loads_and_streams_the_form(
     workspace.write_parquet(pd.DataFrame({"title": ["Heat"]}), "movies")
     agent = AnalystAgent(client=client, workspace=workspace, identity_id=IDENTITY, workspace_id="session_current")
     assert agent._initial_loaded_skills(None) == {"meta"}
-    assert "configure" in agent._initial_loaded_skills(None, {"form_id": "form-1"})
+    assert "configure" in agent._initial_loaded_skills(None, {"canvasTarget": {"type": "file", "fileName": "db.connection.json"}})
+    assert "configure" not in agent._initial_loaded_skills(None, {"canvasTarget": {"type": "file", "fileName": "notes.md"}})
     observations = []
 
     def next_action(messages, *args, **kwargs):
@@ -254,35 +255,32 @@ def test_workflow_listing_shows_its_schedule(scheduling) -> None:
     read = SessionFiles(_context()).read("workflows://quakes.workflow.yaml")
     assert yaml.safe_load(read["content"])["schedule"] == block and "including its schedule" in read["note"]
 
-    events, _ = _action("propose_workflow", {"definition": {**QUAKES, "schedule": {**block, "enabled": False}}, "summary": "Pause",
-                                             "replaces": "workflows://quakes.workflow.yaml"})
-    form = events[0]["content"]["form"]["workflow"]
-    assert form["target"] == {"id": "quakes.workflow.yaml", "name": "Quakes", "schedule": block}
-    assert form["definition"]["schedule"]["enabled"] is False and form["schedule_issues"] == []
+    paused = yaml.safe_dump({**QUAKES, "schedule": {**block, "enabled": False}, "revises": "workflows://quakes.workflow.yaml"})
+    assert setup_files.check("quakes.workflow.yaml", paused)["warnings"] == []
+    # Pausing the schedule is a change the user has not saved yet.
+    assert setup_files.status("quakes.workflow.yaml", paused, IDENTITY)["state"] == "unsaved"
 
 
-def test_workflow_proposal_carries_its_schedule(scheduling) -> None:
+def test_workflow_file_carries_its_schedule(scheduling) -> None:
+    import yaml
+
     schedule = {"time": "08:00", "weekdays": [6, 0, 1, 2, 3, 4, 5], "setup": {"parameters": {"min_magnitude": 2.5}}}
-    events, _ = _action("propose_workflow", {"definition": {**QUAKES, "schedule": schedule}, "summary": "Daily quakes"})
-    form = events[0]["content"]["form"]["workflow"]
     # The machine's values (timezone, model) are left for the form to fill in.
-    assert form["definition"]["schedule"] == schedule and form["schedule_issues"] == []
-    assert "schedule:" in form["content"]
+    assert setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": schedule}))["warnings"] == []
 
-    events, _ = _action("propose_workflow", {"definition": {**QUAKES, "schedule": {
-        "time": "08:00", "weekdays": [0], "timezone": "Mars/Base", "model_id": "gone"}}, "summary": "Daily quakes"})
-    issues = events[0]["content"]["form"]["workflow"]["schedule_issues"]
+    issues = setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": {
+        "time": "08:00", "weekdays": [0], "timezone": "Mars/Base", "model_id": "gone"}}))["warnings"]
     # A schedule may leave required inputs to its instructions; an unknown timezone is still a problem.
     assert any("timezone" in issue for issue in issues) and not any("Minimum magnitude" in issue for issue in issues)
     assert "Choose a server-configured model connection." in issues
-    events, observation = _action("propose_workflow", {"definition": {**QUAKES, "schedule": {"time": "8am", "weekdays": [0]}},
-                                                       "summary": "Daily quakes"})
-    assert events == [] and "schedule.time" in observation
+    with pytest.raises(ValueError, match="schedule.time"):
+        setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": {"time": "8am", "weekdays": [0]}}))
 
 
-def test_workflow_proposal_reports_unavailable_scheduling(scheduling, monkeypatch) -> None:
+def test_workflow_file_reports_unavailable_scheduling(scheduling, monkeypatch) -> None:
+    import yaml
+
     monkeypatch.setattr("data_formulator.workflows.scheduler.scheduling_available", lambda: False)
-    events, observation = _action("propose_workflow", {"definition": {**QUAKES, "schedule": {"time": "08:00", "weekdays": [0]}},
-                                                       "summary": "Daily"})
-    assert events == [] and "without a schedule" in observation
+    with pytest.raises(ValueError, match="without a schedule"):
+        setup_files.check("daily.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": {"time": "08:00", "weekdays": [0]}}))
     assert len(_workflow_files()) > 1

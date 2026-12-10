@@ -51,7 +51,7 @@ data is inaccessible.
 | Connected source | Discover matching data, inspect unresolved metadata, and use `propose_data_operation` to load a suitable working dataset. |
 {terminal_acquisition_route}
 {browser_acquisition_route}
-| A new connection is needed or the user requests reusable connected access | Load the `configure` skill and use `propose_connection` with verified non-sensitive fields. The user supplies credentials and confirms Connect; do not claim access before success. |
+| A new connection is needed or the user requests reusable connected access | Load the `configure` skill and write a `files/<name>.connection.json` setup file with verified non-sensitive settings. It connects on its own when the result's note says so; otherwise the user supplies what it needs and clicks Connect. Do not claim access before its status is connected. |
 | No available authorized route can obtain required inputs | Explain the concrete blocker and request an upload, pasted data, image, or user-managed authentication as appropriate. Never request secrets in chat. |
 
 Ask for essential intent or scope that inspection cannot resolve, and honor

@@ -50,7 +50,7 @@ const TableRowsPreview: React.FC<{ table: DictTable; rowCount: number; format: (
             maxRows={5} maxColumns={6} autoWidth simple truncationIndicator="caption" />
     </HorizontalScrollFade>;
 };
-import { WorkflowFormArtifactView } from './SetupFormArtifacts';
+import { WorkflowTurnView } from './SetupFormArtifacts';
 import { SignInFormCard } from '../components/SignInFormCard';
 import { chartTitleFits } from '../components/ComponentType';
 
@@ -263,7 +263,7 @@ export const ConversationCanvas = ({ textTurnId, nodeIds, label, anchorId }: {
                             {!!turn.plan?.length && <Box sx={{ my: 1, maxWidth: 480 }}>
                                 <RunPlanChecklist items={turn.plan} title={turn.planTitle} defaultExpanded />
                             </Box>}
-                            {turn.form?.kind === 'workflow' && <WorkflowFormArtifactView turn={turn} form={turn.form} />}
+                            {turn.form?.kind === 'workflow' && <WorkflowTurnView turn={turn} form={turn.form} />}
                             {/* A sign-in request is answered right in the message (design-docs/72). */}
                             {turn.form?.kind === 'signin' && <Box sx={{ mt: 1, maxWidth: 640 }}>
                                 <SignInFormCard turn={turn} form={turn.form} embedded />

@@ -12,7 +12,7 @@ describe('map templates', () => {
         expect(compiled.data).toEqual({ main: { table: 'indicators' } });
         expect(compiled.layers[0]).toMatchObject({ type: 'regions', key: 'country', geo: 'countries', color: { field: 'gdp', classes: 4 }, tooltip: ['gdp'] });
         expect(compiled.controls.map(control => control.type)).toEqual(['slider', 'checkboxes', 'search', 'details']);
-        expect(compiled.view).toEqual({ basemap: 'world' });
+        expect(compiled.view).toEqual({});
     });
 
     it('compiles flows, density, and cartograms', () => {

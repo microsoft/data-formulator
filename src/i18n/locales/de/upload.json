@@ -232,6 +232,10 @@
       "requirements": "Erfordert Python 3.11+ und ",
       "requirementsTail": ". Bevorzugen Sie pip, conda oder Docker? Siehe ",
       "otherInstallMethods": "andere Installationsmethoden"
-    }
+    },
+    "dataSources": "Datenquellen",
+    "switchDataSource": "Datenquelle wechseln",
+    "askAgentTip": "Den Agenten Daten finden und laden lassen",
+    "askAgentPrompt": "Ich möchte Hilfe beim Finden und Laden von Daten."
   }
 }

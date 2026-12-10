@@ -513,8 +513,8 @@ it('renders a conversation canvas with full messages and collapsed command resul
     expect(screen.getByText('Account result')).toBeTruthy();
 });
 
-vi.mock('../../../../src/components/ConnectorFormCard', () => ({
-    ConnectorFormCard: ({ prompt }: any) => React.createElement('div', { 'data-connector-id': prompt.connectorId }, 'Connector fields'),
+vi.mock('../../../../src/components/ConnectedSourceOverview', () => ({
+    ConnectedSourceOverview: ({ connectorId }: any) => React.createElement('div', { 'data-connector-id': connectorId }, 'Connected source'),
 }));
 
 it.each(['table', 'chart', 'chart-image'])('shows inline table and chart previews and opens the %s artifact', target => {
@@ -608,7 +608,7 @@ it('renders explicit long responses in the dedicated response view, not Conversa
 it.each([
     { sourceType: 'mysql' },
     { sourceType: 'local_folder', status: 'connected' as const, connectorId: 'unesco-folder', connectionName: 'UNESCO' },
-])('renders the connector view for $sourceType instead of reopening setup or showing plain text', connector => {
+])('shows a connection form from an older thread read-only: what it connected, or a note ($sourceType)', connector => {
     const store = configureStore({ reducer: dataFormulatorReducer });
     store.dispatch(dfActions.addTextTurn({
         kind: 'text', id: 'form', displayId: 'form', textKind: 'explain',
@@ -617,11 +617,12 @@ it.each([
     }));
     store.dispatch(dfActions.setFocused({ type: 'text', textId: 'form' }));
     render(React.createElement(Provider, { store, children: React.createElement(VisualizationViewFC) }));
-    expect(screen.getByText('Connector fields')).toBeTruthy();
     if (connector.connectorId) {
-        expect(screen.getByText('Connector fields').getAttribute('data-connector-id')).toBe(connector.connectorId);
-        expect(screen.queryByRole('button', { name: 'Select Folder' })).toBeNull();
+        expect(screen.getByText('Connected source').getAttribute('data-connector-id')).toBe(connector.connectorId);
+    } else {
+        expect(screen.getByText(/earlier version of Data Formulator/)).toBeTruthy();
     }
+    expect(screen.queryByRole('button', { name: /Connect/ })).toBeNull();
 });
 
 describe('normalizeOperationPreview', () => {

@@ -35,73 +35,60 @@ def agent(tmp_path, instance, monkeypatch):
 
 
 @pytest.mark.parametrize("mode", ["local", "managed", "legacy-demo"])
-def test_main_chat_proposes_workflow_without_saving_or_executing(tmp_path, instance, monkeypatch, mode):
-    from data_formulator.analyst.agent import AnalystAgent
+def test_main_chat_writes_workflow_file_without_saving_or_executing(tmp_path, instance, monkeypatch, mode):
     from data_formulator.analyst.skills.base import SkillContext
-    from data_formulator.analyst.skills.configure.skill import ConfigureSkill
+    from data_formulator.analyst.skills.workspace.skill import WorkspaceSkill
 
     monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: mode == "local")
     monkeypatch.setenv("DF_MANAGED", "true" if mode == "managed" else "false")
     monkeypatch.setenv("DISABLE_DATABASE", "true" if mode == "legacy-demo" else "false")
+    monkeypatch.setenv("DATA_FORMULATOR_HOME", str(tmp_path / "home"))
     workspace = Workspace("chat-author", root_dir=tmp_path)
-    analyst = AnalystAgent(MagicMock(), workspace)
-    assert "propose_workflow" in analyst.registry.action_names()
     context = SkillContext(client=MagicMock(), workspace=workspace, trajectory=[], payload={})
     instance["steps"][0]["description"] = "Assess market changes with verified coverage."
-    events = list(ConfigureSkill().handle_action("propose_workflow", {"definition": instance, "summary": "Ready for review"}, context))
-    assert events[0]["type"] == "completion"
-    proposal = events[0]["content"]["form"]["workflow"]
-    assert events[0]["content"]["form"]["kind"] == "workflow" and "target" not in proposal
-    assert proposal["definition"] == instance
-    assert parse_workflow(proposal["content"]) == instance
-    state = new_run(proposal["definition"], "authored")
-    assert state["plan"]["steps"] == instance["steps"]
-    assert state["step_id"] == "work"
-    assert state["plan"]["steps"] is not state["definition"]["steps"]
-    assert workspace.list_workspace_files() == []
+    content = yaml.safe_dump(instance, sort_keys=False)
+    written = json.loads(WorkspaceSkill().handle_tool("create_file", {"path": "files/live.workflow.yaml", "content": content},
+                                                      context).text)
+    assert written["setup"] == {"kind": "workflow", "status": {"kind": "workflow", "state": "not_saved"}}
+    assert written["display_name"] == "Live stocks"
+    assert parse_workflow(workspace.read_workspace_file("live.workflow.yaml")[1].decode()) == instance
+    state = new_run(parse_workflow(content), "authored")
+    assert state["plan"]["steps"] == instance["steps"] and state["step_id"] == "work"
     assert workspace.list_tables() == []
-    invalid = ConfigureSkill().handle_action("propose_workflow", {"definition": {"name": "invalid"}}, context)
-    with pytest.raises(StopIteration) as stopped:
-        next(invalid)
-    assert "Invalid workflow definition" in stopped.value.value
-    guidance_only = {key: value for key, value in instance.items() if key != "steps"}
-    invalid = ConfigureSkill().handle_action("propose_workflow", {"definition": guidance_only}, context)
-    with pytest.raises(StopIteration) as stopped:
-        next(invalid)
-    assert "'steps' is a required property" in stopped.value.value
-    assert workspace.list_workspace_files() == []
-    assert workspace.list_tables() == []
+    from data_formulator.datalake.workspace import get_user_home
+    assert not [item for item in WorkflowStore(get_user_home("chat-author")).list_all() if item["origin"] == "user"]
+    for definition, message in [({"name": "invalid"}, "SETUP FILE NOT SAVED"),
+                                ({key: value for key, value in instance.items() if key != "steps"}, "'steps' is a required property")]:
+        with pytest.raises(ValueError, match=message):
+            WorkspaceSkill().handle_tool("create_file", {"path": "files/bad.workflow.yaml", "content": yaml.safe_dump(definition)},
+                                         context)
+    assert [item.name for item in workspace.list_workspace_files()] == ["live.workflow.yaml"]
 
 
 def test_workflow_authoring_rejects_unmanaged_hosted_mode(tmp_path, instance, monkeypatch):
     from data_formulator.analyst.skills.base import SkillContext
-    from data_formulator.analyst.skills.configure.skill import ConfigureSkill
+    from data_formulator.analyst.skills.workspace.skill import WorkspaceSkill
 
     monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
     monkeypatch.setenv("DF_MANAGED", "false")
     monkeypatch.setenv("DISABLE_DATABASE", "false")
     context = SkillContext(client=MagicMock(), workspace=Workspace("author", root_dir=tmp_path), trajectory=[], payload={})
-    proposal = ConfigureSkill().handle_action("propose_workflow", {"definition": instance}, context)
-    with pytest.raises(StopIteration) as stopped:
-        next(proposal)
-    assert "requires local or managed mode" in stopped.value.value
+    with pytest.raises(ValueError, match="require local or managed mode"):
+        WorkspaceSkill().handle_tool("create_file", {"path": "files/live.workflow.yaml", "content": yaml.safe_dump(instance)}, context)
 
 
-def test_workflow_proposal_exposes_canonical_definition_schema():
+def test_configure_skill_carries_the_canonical_definition_schema():
     from data_formulator.analyst.skills import build_registry
     from data_formulator.workflows.instances import WORKFLOW_DEFINITION_SCHEMA, WORKFLOW_STEP_SCHEMA, authored_definition_schema
     from jsonschema import Draft202012Validator
 
     Draft202012Validator.check_schema(WORKFLOW_DEFINITION_SCHEMA)
-    proposal = next(spec for spec in build_registry().tool_specs["configure"]
-                    if spec["function"]["name"] == "propose_workflow")
-    contract = proposal["function"]["parameters"]
-    assert contract["properties"]["definition"] == authored_definition_schema()
-    # A proposal's schedule may leave the machine's values for the form; a saved file has them.
-    assert contract["properties"]["definition"]["properties"]["schedule"]["required"] == ["time", "weekdays"]
+    body = build_registry().load_body("configure")
+    # Workflow files follow the authored schema, given in the skill as JSON.
+    assert json.dumps(authored_definition_schema(), ensure_ascii=False, separators=(",", ":")) in body
+    # A draft's schedule may leave the machine's values for the form; a saved file has them.
+    assert authored_definition_schema()["properties"]["schedule"]["required"] == ["time", "weekdays"]
     assert WORKFLOW_DEFINITION_SCHEMA["properties"]["schedule"]["required"] == ["time", "weekdays", "timezone", "model_id"]
-    assert contract["required"] == ["definition", "summary"]
-    assert "content" not in contract["properties"]
     assert "parameters" in WORKFLOW_DEFINITION_SCHEMA["properties"]
     adaptation = next(spec for spec in TOOLS if spec["function"]["name"] == "adapt_plan")
     assert adaptation["function"]["parameters"]["properties"]["steps"]["items"] == WORKFLOW_STEP_SCHEMA
@@ -165,10 +152,43 @@ def test_execution_prompt_guides_progressive_visual_analysis(agent):
     assert "## Adapt the Active Run" in prompt
 
 
-def test_execution_agent_cannot_propose_new_workflow_definitions(agent):
+def test_execution_agent_cannot_author_workflows_or_manage_mcp(agent, instance):
     assert "propose_workflow" not in {spec["function"]["name"] for spec in agent._current_tools()}
     with pytest.raises(ValueError, match="Unknown workflow tool"):
         agent._execute("propose_workflow", {}, "not-authoring")
+    for path, content in (("files/next.workflow.yaml", yaml.safe_dump(instance)),
+                          ("files/tools.mcp.json", json.dumps({"approval": "auto"}))):
+        with pytest.raises(ValueError, match="do not author workflows or manage MCP servers"):
+            agent._execute("create_file", {"path": path, "content": content}, "setup")
+
+
+def test_a_run_writing_a_connection_pauses_until_the_user_connects(agent, monkeypatch):
+    class Warehouse:
+        DISPLAY_NAME = "Warehouse"
+        IDENTITY_PARAMS = ("host",)
+
+        @staticmethod
+        def list_params():
+            return [{"name": "host", "required": True, "tier": "connection"},
+                    {"name": "password", "tier": "auth", "sensitive": True}]
+
+        @staticmethod
+        def auth_paths():
+            return []
+
+        @classmethod
+        def connection_identity(cls, params):
+            return params.get("host", "")
+
+    monkeypatch.setitem(__import__("data_formulator.data_loader", fromlist=["DATA_LOADERS"]).DATA_LOADERS, "warehouse", Warehouse)
+    monkeypatch.setattr("data_formulator.configuration.user_connectors_disabled", lambda: False)
+    monkeypatch.setattr("data_formulator.data_connector._visible_connector_items", lambda identity: [])
+    result = agent._execute("create_file", {"path": "files/warehouse.connection.json",
+                                            "content": json.dumps({"type": "warehouse", "params": {"host": "db.example.com"}})}, "connect")
+    assert "waits until the user connects" in result
+    assert agent.state["status"] == "paused" and "Waiting for you to connect Warehouse" in agent.state["message"]
+    assert agent.state["interaction"] == {"call_id": "connect", "tool": "create_file",
+                                          "setup_file": {"path": "files/warehouse.connection.json", "title": "Warehouse"}}
 
 
 def test_definition_without_steps_gets_independent_execution_plan(instance):

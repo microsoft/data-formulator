@@ -74,6 +74,7 @@ def test_catalog_maps_members_to_semantic_fields(cube):
     assert [table["table_key"] for table in tables] == ["orders_view", "orders", "customers"]
     metadata = tables[0]["metadata"]
     assert metadata["query_model"] == "semantic" and metadata["description"] == "Governed orders"
+    assert metadata["display_name"] == "Orders" and "display_name" not in tables[1]["metadata"]
     fields = _fields(cube)
     assert set(fields) == {"Count", "Net Revenue", "Customers", "Segment", "Customer Name", "Product Name", "Order Date"}
     assert fields["Net Revenue"] == {

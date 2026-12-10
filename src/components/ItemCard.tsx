@@ -42,6 +42,9 @@ export const exampleCardButtonSx = {
     '&.Mui-disabled': { opacity: 0.6 }, '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main' },
 } as const;
 
+/** A heading over a grid of cards (the landing page's sections, Load Data's sources). */
+export const cardSectionTitleSx = { fontSize: textVar.md, fontWeight: weight(500), color: 'text.primary', textAlign: 'left', mb: 1 } as const;
+
 /** The type of every full-size card's title (example, saved and listed items), so the landing grids read as one set. */
 export const cardTitleType = { fontSize: textVar.md, fontWeight: weight(400), lineHeight: 1.4 } as const;
 

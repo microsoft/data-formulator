@@ -55,13 +55,13 @@ def test_baseline_guides_progressive_visual_analysis() -> None:
     assert baseline.count("## Progressive Visual Analysis") == 1
     assert "## Workflows" not in baseline
     assert "Load `configure`" in baseline
-    assert "propose_workflow" in registry.action_names()
     configure = registry.load_body("configure")
     baseline = configure
-    assert "use the latest relevant complete definition" in baseline
+    assert "files/<name>.workflow.yaml" in baseline and "{workflow_schema}" not in baseline
+    assert "use the latest workflow file in the session" in baseline
     assert "actual steps and instructions, not only the summary" in baseline
-    assert "near-identical proposal as an update" in baseline
-    assert "complete structured definition" in baseline
+    assert "instead of writing a near-identical revision" in baseline
+    assert "complete definition as YAML" in baseline
     assert "Organize steps around analytical goals" in baseline
     assert "Expose meaningful rerun inputs as parameters" in baseline
     assert "Prefer text parameters for everyday descriptions, with boolean or select inputs" in baseline
@@ -69,7 +69,7 @@ def test_baseline_guides_progressive_visual_analysis() -> None:
     assert "keep fixed requirements in the definition" in baseline
     assert "Preserve user acceptance criteria" in baseline
     assert "each phase combines its analysis" in baseline
-    assert "before proposing, unless the user requests a draft" in baseline
+    assert "before writing it, unless the user requests a draft" in baseline
     assert "Failed prerequisites" in baseline
     assert "pickup_datetime" not in baseline
     assert "explicit\nnonvisual requests" in visualization
@@ -107,16 +107,14 @@ def test_setup_actions_are_owned_by_the_gated_configure_skill() -> None:
     action_names = {spec["function"]["name"] for spec in registry.action_tools_for(["configure"])}
     tool_names = {spec["function"]["name"] for spec in registry.tools_for(["configure"])}
 
-    assert action_names == {
-        "propose_connection", "update_connector_form", "propose_workflow", "propose_session_changes",
-        "propose_mcp_changes",
-    }
+    # Connections, MCP servers and workflows are setup files written with the file tools (design-docs/82).
+    assert action_names == {"propose_session_changes"}
     for action_name in action_names:
         assert registry.action_owner(action_name) == "configure"
         assert action_name not in tool_names
         assert not registry.is_active(["meta"], "configure")
     assert tool_names == {
-        "list_connectors", "read_connector_form", "list_sessions", "list_mcp_servers",
+        "list_connectors", "list_sessions", "list_mcp_servers",
     }
     assert {spec["function"]["name"] for spec in registry.action_tools_for(["workspace"])} == {"propose_data_operation", "view"}
     configure = registry.load_body("configure")

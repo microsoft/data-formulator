@@ -389,21 +389,11 @@
     "showingPreview": "Pratinjau menampilkan {{count}} baris pertama",
     "previewRowsNotice": "Pratinjau hanya menampilkan {{count}} baris pertama",
     "maxRows": "Baris maks",
-    "addFilter": "Tambah filter",
-    "filterColumn": "Kolom",
-    "filterValue": "Nilai",
-    "filterValueTo": "Ke",
-    "filterValueSearch": "Masukkan & cari",
-    "filterOptionsTruncated": "Hasil dipotong, ketik untuk mempersempit",
-    "noValueNeeded": "Tidak perlu nilai",
-    "opBetween": "ANTARA",
-    "opContains": "MENGANDUNG",
-    "refreshPreview": "Pratinjau",
-    "noMatchingRows": "Tidak ada baris yang cocok dengan filter saat ini",
     "noPreviewAvailable": "Tidak ada pratinjau tersedia",
     "loaded": "Dimuat",
     "unload": "Bongkar",
     "loadTable": "Muat Tabel",
+    "loadFile": "Muat Berkas",
     "sourceMetadata": "Metadata sumber",
     "noSourceMetadata": "Tidak ada metadata sumber",
     "columnsCount": "kolom",
@@ -415,8 +405,7 @@
       "partial": "Sebagian",
       "unavailable": "Tidak tersedia",
       "not_synced": "Belum tersinkron"
-    },
-    "loadInNewSession": "Muat di sesi baru"
+    }
   },
   "canvas": {
     "close": "Tutup kanvas"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}}mnt",
     "timeHours": "{{count}}jam",
     "timeYesterday": "kemarin",
-    "timeDays": "{{count}}h"
+    "timeDays": "{{count}}h",
+    "addConnectorShort": "Tambah Konektor",
+    "browseAll": "Jelajahi Semua",
+    "openInFullView": "Buka dalam tampilan penuh"
   },
   "workflow": {
     "title": "Alur kerja",
@@ -1473,6 +1465,29 @@
     "delete": "Hapus",
     "scheduleMoved": "Jadwal kini menjadi bagian dari alur kerja: gunakan tombol jadwal pada alur kerja untuk mengubahnya."
   },
+  "setupFile": {
+    "backToForm": "Kembali ke formulir",
+    "mcpTitle": "Server MCP",
+    "connectionFailed": "Koneksi gagal: {{error}}",
+    "invalid": "File ini perlu diperbaiki: {{error}}",
+    "unreadable": "File penyiapan ini tidak dapat dibaca ({{error}}). Perbaiki di sumbernya, atau minta agen.",
+    "localCommand": "Menjalankan perintah di komputer Anda, di luar sandbox mana pun.",
+    "legacyForm": "Formulir ini dari versi Data Formulator sebelumnya. Minta agen untuk menyiapkannya lagi.",
+    "state": {
+      "needsReview": "Siap Anda tinjau",
+      "connected": "Terhubung",
+      "failed": "Koneksi gagal",
+      "invalid": "Perlu diperbaiki",
+      "applied": "Diterapkan",
+      "pending": "Belum diterapkan",
+      "added": "Ditambahkan",
+      "toAdd": "Belum ditambahkan",
+      "saved": "Disimpan",
+      "unsaved": "Perubahan belum disimpan",
+      "notSaved": "Belum disimpan",
+      "unknownTarget": "{{revises}} bukan salah satu alur kerja Anda"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "Minta agen memperbaiki",
     "askedAgentToFix": "Terkirim ke agen",
@@ -1729,11 +1744,6 @@
       "animate": "Animasi",
       "none": "Tidak ada"
     },
-    "frame": "Bingkai",
-    "frames": {
-      "data": "Data",
-      "basemap": "Seluruh peta"
-    },
     "show": "Tampilkan",
     "selectedCount": "{{count}} dipilih",
     "clearSelection": "Hapus pilihan",
@@ -1766,8 +1776,34 @@
     "closeStyle": "Tutup panel gaya",
     "titleLabel": "Judul",
     "projection": "Proyeksi",
-    "basemap": "Peta dasar",
-    "streetMap": "Peta jalan",
+    "kind": "Peta",
+    "kinds": {
+      "drawn": "Digambar",
+      "streets": "Peta jalan"
+    },
+    "where": "Di mana",
+    "areas": {
+      "data": "Sesuaikan dengan data",
+      "world": "Dunia",
+      "us": "Amerika Serikat",
+      "places": "Pilih tempat…"
+    },
+    "placesHint": "Tambahkan negara atau negara bagian AS",
+    "usStates": "Negara bagian AS",
+    "countries": "Negara",
+    "outside": "Di luar",
+    "outsides": {
+      "faded": "Pudar",
+      "hidden": "Tersembunyi",
+      "shown": "Ditampilkan"
+    },
+    "streetLook": "Jalan",
+    "streetLooks": {
+      "colour": "Berwarna",
+      "lines": "Garis",
+      "light": "Abu-abu terang",
+      "dark": "Abu-abu gelap"
+    },
     "graticule": "Garis lintang-bujur",
     "automatic": "Otomatis",
     "showLayer": "Tampilkan {{name}}",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "Kerucut sama luas",
       "azimuthalEqualArea": "Azimut sama luas",
       "stereographic": "Stereografis",
-      "transverseMercator": "Mercator transversal"
-    },
-    "basemaps": {
-      "world": "Negara dunia",
-      "world-detailed": "Negara dunia (terperinci)",
-      "us-states": "Negara bagian AS",
-      "us-counties": "County AS",
-      "none": "Tidak ada"
-    },
-    "tiles": {
-      "none": "Tidak ada (offline)",
-      "light": "Jalan terang",
-      "dark": "Jalan gelap",
-      "streets": "Jalan"
+      "transverseMercator": "Mercator transversal",
+      "planar": "Denah datar (x/y)"
     },
     "methods": {
       "continuous": "Kontinu",

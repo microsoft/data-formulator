@@ -389,21 +389,11 @@
     "showingPreview": "A pré-visualização mostra as primeiras {{count}} linhas",
     "previewRowsNotice": "A pré-visualização mostra apenas as primeiras {{count}} linhas",
     "maxRows": "Número máximo de linhas",
-    "addFilter": "Adicionar filtro",
-    "filterColumn": "Coluna",
-    "filterValue": "Valor",
-    "filterValueTo": "Até",
-    "filterValueSearch": "Introduzir e pesquisar",
-    "filterOptionsTruncated": "Os resultados foram truncados; escreva para restringir a pesquisa",
-    "noValueNeeded": "Não é necessário indicar um valor",
-    "opBetween": "ENTRE",
-    "opContains": "CONTÉM",
-    "refreshPreview": "Pré-visualização",
-    "noMatchingRows": "Nenhuma linha corresponde aos filtros atuais",
     "noPreviewAvailable": "Não existe pré-visualização disponível",
     "loaded": "Carregado",
     "unload": "Descarregar",
     "loadTable": "Carregar tabela",
+    "loadFile": "Carregar arquivo",
     "sourceMetadata": "Metadados da origem",
     "noSourceMetadata": "Não existem metadados da origem",
     "columnsCount": "colunas",
@@ -415,8 +405,7 @@
       "partial": "Parcial",
       "unavailable": "Indisponível",
       "not_synced": "Não sincronizado"
-    },
-    "loadInNewSession": "Carregar numa nova sessão"
+    }
   },
   "canvas": {
     "close": "Fechar tela"
@@ -1105,7 +1094,10 @@
     "timeMinutes": "{{count}} min",
     "timeHours": "{{count}} h",
     "timeYesterday": "ontem",
-    "timeDays": "{{count}} d"
+    "timeDays": "{{count}} d",
+    "addConnectorShort": "Adicionar conector",
+    "browseAll": "Explorar tudo",
+    "openInFullView": "Abrir em visualização completa"
   },
   "workflow": {
     "title": "Fluxos de trabalho",
@@ -1473,6 +1465,29 @@
     "delete": "Eliminar",
     "scheduleMoved": "Os agendamentos fazem agora parte dos fluxos de trabalho: use o botão de agendamento do fluxo de trabalho para o alterar."
   },
+  "setupFile": {
+    "backToForm": "Voltar ao formulário",
+    "mcpTitle": "Servidores MCP",
+    "connectionFailed": "Falha na conexão: {{error}}",
+    "invalid": "Este arquivo precisa ser corrigido: {{error}}",
+    "unreadable": "Não é possível ler este arquivo de configuração ({{error}}). Corrija-o no código-fonte ou peça ao agente.",
+    "localCommand": "Executa um comando no seu computador, fora de qualquer sandbox.",
+    "legacyForm": "Este formulário é de uma versão anterior do Data Formulator. Peça ao agente para configurá-lo novamente.",
+    "state": {
+      "needsReview": "Pronto para sua revisão",
+      "connected": "Conectado",
+      "failed": "Falha na conexão",
+      "invalid": "Precisa de correção",
+      "applied": "Aplicado",
+      "pending": "Ainda não aplicado",
+      "added": "Adicionado",
+      "toAdd": "Ainda não adicionado",
+      "saved": "Salvo",
+      "unsaved": "Alterações não salvas",
+      "notSaved": "Ainda não salvo",
+      "unknownTarget": "{{revises}} não é um dos seus fluxos de trabalho"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "Pedir ao agente para corrigir",
     "askedAgentToFix": "Enviado ao agente",
@@ -1729,11 +1744,6 @@
       "animate": "Animado",
       "none": "Nenhuma"
     },
-    "frame": "Enquadramento",
-    "frames": {
-      "data": "Dados",
-      "basemap": "Mapa inteiro"
-    },
     "show": "Mostrar",
     "selectedCount": "{{count}} selecionados",
     "clearSelection": "Limpar seleção",
@@ -1744,7 +1754,7 @@
     "showControls": "Mostrar todos os controlos",
     "summary": "Resumo",
     "selection": "seleção",
-    "places": "Locais",
+    "places": "Lugares",
     "flows": "Fluxos",
     "paths": "Trajetos",
     "points": "Pontos",
@@ -1766,8 +1776,34 @@
     "closeStyle": "Fechar painel de estilo",
     "titleLabel": "Título",
     "projection": "Projeção",
-    "basemap": "Mapa base",
-    "streetMap": "Mapa de ruas",
+    "kind": "Mapa",
+    "kinds": {
+      "drawn": "Desenhado",
+      "streets": "Mapa de ruas"
+    },
+    "where": "Onde",
+    "areas": {
+      "data": "Ajustar aos dados",
+      "world": "Mundo",
+      "us": "Estados Unidos",
+      "places": "Escolher lugares…"
+    },
+    "placesHint": "Adicionar países ou estados dos EUA",
+    "usStates": "Estados dos EUA",
+    "countries": "Países",
+    "outside": "Fora",
+    "outsides": {
+      "faded": "Esmaecido",
+      "hidden": "Oculto",
+      "shown": "Visível"
+    },
+    "streetLook": "Ruas",
+    "streetLooks": {
+      "colour": "Colorido",
+      "lines": "Linhas",
+      "light": "Cinza-claro",
+      "dark": "Cinza-escuro"
+    },
     "graticule": "Retícula",
     "automatic": "Automático",
     "showLayer": "Mostrar {{name}}",
@@ -1806,20 +1842,8 @@
       "conicEqualArea": "Cónica equivalente",
       "azimuthalEqualArea": "Azimutal equivalente",
       "stereographic": "Estereográfica",
-      "transverseMercator": "Mercator transversa"
-    },
-    "basemaps": {
-      "world": "Países do mundo",
-      "world-detailed": "Países do mundo (detalhado)",
-      "us-states": "Estados dos EUA",
-      "us-counties": "Condados dos EUA",
-      "none": "Nenhum"
-    },
-    "tiles": {
-      "none": "Nenhum (offline)",
-      "light": "Ruas claras",
-      "dark": "Ruas escuras",
-      "streets": "Ruas"
+      "transverseMercator": "Mercator transversa",
+      "planar": "Planta plana (x/y)"
     },
     "methods": {
       "continuous": "Contínuo",

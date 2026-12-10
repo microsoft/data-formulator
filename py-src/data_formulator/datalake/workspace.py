@@ -1343,7 +1343,8 @@ class Workspace:
             if not input_sources or any(source.get("kind") != "file" for source in input_sources):
                 raise ValueError("Acquired data must declare the actual acquired file inputs: save what was fetched "
                                  "under scratch/ (run_terminal: curl -o scratch/name.json URL), read it in code, and "
-                                 "list it in input_sources as {kind: file, id: scratch/name.json}")
+                                 "list it in input_sources as {kind: file, id: scratch/name.json}. If you wrote the "
+                                 "values yourself rather than reading them from fetched files, leave out acquisition")
         safe_name = sanitize_table_name(table_name)
         if not table_name or safe_name != table_name:
             raise ValueError("table_name must be a valid workspace table identifier")

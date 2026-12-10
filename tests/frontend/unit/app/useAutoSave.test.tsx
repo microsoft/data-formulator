@@ -157,39 +157,6 @@ describe('useAutoSave', () => {
         });
     });
 
-    it('strips connector form prefills from workspace snapshots', () => {
-        const state = {
-            ...mocks.state,
-            textTurns: [{
-                id: 'turn-1',
-                form: {
-                    kind: 'connector',
-                    title: 'Connect to PostgreSQL',
-                    connector: {
-                        sourceType: 'postgresql',
-                        status: 'pending',
-                        prefilled: { host: 'db.example.com', password: 'secret' },
-                    },
-                },
-            }],
-        };
-
-        const snapshot = getSerializableState(state as any);
-
-        expect(snapshot.textTurns).toEqual([{
-            id: 'turn-1',
-            form: {
-                kind: 'connector',
-                title: 'Connect to PostgreSQL',
-                connector: {
-                    sourceType: 'postgresql',
-                    status: 'pending',
-                },
-            },
-        }]);
-        expect(state.textTurns[0].form.connector.prefilled.password).toBe('secret');
-    });
-
     it('persists field semantics in workspace snapshots', () => {
         const snapshot = getSerializableState({
             ...mocks.state,

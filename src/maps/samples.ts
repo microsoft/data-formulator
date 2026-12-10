@@ -214,7 +214,7 @@ export function sampleMaps(countyIds: string[] = []): SampleMap[] {
         },
         {
             id: 'world-bubbles', label: 'City bubbles', spec: {
-                title: 'Largest metropolitan areas', subtitle: 'Population (millions)', view: { basemap: 'world', projection: 'naturalEarth' },
+                title: 'Largest metropolitan areas', subtitle: 'Population (millions)', view: { projection: 'naturalEarth' },
                 template: 'bubbles',
                 data: { values: CITIES.map(([city, iso3, lon, lat, pop]) => ({ city, iso3, lon, lat, population: pop,
                     continent: lon < -30 ? 'Americas' : lon < 60 ? (lat > 35 ? 'Europe' : 'Africa / Middle East') : 'Asia-Pacific' })) },
@@ -224,7 +224,7 @@ export function sampleMaps(countyIds: string[] = []): SampleMap[] {
         },
         {
             id: 'quakes', label: 'Density heatmap · highlights, year', spec: {
-                title: 'Earthquakes', subtitle: 'Magnitude 4+ (synthetic)', view: { basemap: 'world', fit: 'basemap', graticule: true, style: 'dark' },
+                title: 'Earthquakes', subtitle: 'Magnitude 4+ (synthetic)', view: { area: 'world', graticule: true, style: 'dark' },
                 template: 'density', data: { values: quakes() }, encoding: { lat: 'lat', lon: 'lon', weight: 'magnitude', time: 'year' },
                 properties: { density: 'heatmap', radius: 12, scheme: 'ylOrRd', highlight: { field: 'magnitude', op: '>=', value: 7, label: 'M7+' } },
             },
@@ -256,7 +256,7 @@ export function sampleMaps(countyIds: string[] = []): SampleMap[] {
         },
         {
             id: 'routes', label: 'Route of stops (Odysseus)', spec: {
-                title: 'The wanderings of Odysseus', subtitle: 'Each leg as wide as the crew that sailed it', view: { basemap: 'world', style: 'atlas' },
+                title: 'The wanderings of Odysseus', subtitle: 'Each leg as wide as the crew that sailed it', view: { style: 'atlas' },
                 template: 'routes', data: { values: ODYSSEY.map(([stop, episode, leg, crew, lon, lat]) => ({ stop, episode, leg, crew, lon, lat })) },
                 encoding: { lat: 'lat', lon: 'lon', order: 'stop', label: 'episode', color: 'leg', size: 'crew' },
                 fields: { crew: { semanticType: 'Count', displayName: 'Crew' } },
@@ -291,7 +291,7 @@ export function sampleMaps(countyIds: string[] = []): SampleMap[] {
         },
         {
             id: 'flights', label: 'Flight routes from a hub', spec: {
-                title: 'Routes from Seattle', subtitle: 'Weekly nonstop flights by airline (synthetic)', view: { basemap: 'world', labels: false },
+                title: 'Routes from Seattle', subtitle: 'Weekly nonstop flights by airline (synthetic)', view: { labels: false },
                 template: 'flows',
                 data: { values: CITIES.filter(city => city[0] !== 'Seattle').slice(0, 24).map(([city, , lon, lat], index) => ({
                     origin: 'Seattle', o_lon: -122.33, o_lat: 47.61, destination: city, d_lon: lon, d_lat: lat,

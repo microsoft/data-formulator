@@ -15,13 +15,13 @@ import { useDispatch, useSelector } from 'react-redux';
 import { apiRequest } from '../app/apiClient';
 import { dfActions, dfSelectors, resolveDefaultChartTheme, spaceChartThemeId, type DataFormulatorState } from '../app/dfSlice';
 import { getUrls } from '../app/utils';
-import { readWorkspaceTextFile } from '../app/workspaceService';
-import { customGeoSet, loadGeoSet, type GeoSet } from './geography';
+import { downloadWorkspaceFile } from '../app/workspaceService';
+import { customGeoSet, loadGeoSet, planarFrame, type GeoSet } from './geography';
 import { MapStylePanel } from './MapStylePanel';
 import { MapView, type MapCategoryColors } from './MapView';
 import { requiredGeoSets } from './model';
 import type { FieldAnnotation } from './semantics';
-import { mapTables, parseMapSpec, type DataSource, type MapSpec, type Row } from './spec';
+import { isGeoFile, mapTables, parseMapSpec, type DataSource, type MapSpec, type Row } from './spec';
 import { weight } from '../app/tokens';
 
 export const MAP_ROW_LIMIT = 50_000;
@@ -41,11 +41,16 @@ async function loadSource(source: DataSource): Promise<{ rows: Row[]; truncated:
     return { rows: Array.isArray(data.rows) ? data.rows : [], truncated: !!data.truncated };
 }
 
-async function loadGeo(name: string): Promise<GeoSet> {
+/** A workspace geo file as it is on disk (the text editor's read caps files at 2 MB; boundaries may be larger). */
+const readGeoFile = async (path: string): Promise<unknown> =>
+    JSON.parse(await (await downloadWorkspaceFile(path.slice('files/'.length))).text());
+
+/** A geo set; on a planar map (`plan`: its geography's file), workspace files are placed in that plan's frame. */
+async function loadGeo(name: string, documents: (path: string) => Promise<unknown>, plan: string | null): Promise<GeoSet> {
     if (!name.startsWith('files/')) return loadGeoSet(name as never);
     const [path, featureKey] = name.split('#');
-    const file = await readWorkspaceTextFile(path.slice('files/'.length));
-    return customGeoSet(name, JSON.parse(file.content), featureKey);
+    const frame = plan ? planarFrame(await documents(plan)) : undefined;
+    return customGeoSet(name, await documents(path), featureKey, frame);
 }
 
 /** Load a spec's data and boundaries; `reloadKey` refetches. */
@@ -53,18 +58,22 @@ export function useMapInputs(spec: MapSpec | null, reloadKey = 0) {
     const [state, setState] = useState<{ data: Record<string, Row[]>; geoSets: Record<string, GeoSet>; errors: string[]; truncated: string[]; loading: boolean }>(
         { data: {}, geoSets: {}, errors: [], truncated: [], loading: true });
     const dataKey = JSON.stringify(spec?.data ?? null);
-    const geoKey = JSON.stringify(spec ? requiredGeoSets(spec) : []);
+    const plan = spec?.view.projection === 'planar' && isGeoFile(spec.view.area) ? spec.view.area : null;
+    const geoKey = JSON.stringify(spec ? [requiredGeoSets(spec), plan] : []);
     useEffect(() => {
         if (!spec) return;
         let cancelled = false;
         setState(current => ({ ...current, loading: true }));
         const sources = Object.entries(spec.data);
-        const geoNames: string[] = JSON.parse(geoKey);
+        const [geoNames, planFile]: [string[], string | null] = JSON.parse(geoKey);
+        // Each file is read once, though a plan's frame and several layers may need it.
+        const read = new Map<string, Promise<unknown>>();
+        const documents = (path: string) => { if (!read.has(path)) read.set(path, readGeoFile(path)); return read.get(path)!; };
         Promise.all([
             Promise.all(sources.map(([name, source]) => loadSource(source).then(
                 result => ({ name, ...result, error: null as string | null }),
                 error => ({ name, rows: [] as Row[], truncated: false, error: `Data "${name}": ${error instanceof Error ? error.message : String(error)}` })))),
-            Promise.all(geoNames.map(name => loadGeo(name).then(
+            Promise.all(geoNames.map(name => loadGeo(name, documents, planFile).then(
                 set => ({ name, set, error: null as string | null }),
                 error => ({ name, set: null, error: `Boundaries "${name}": ${error instanceof Error ? error.message : String(error)}` })))),
         ]).then(([loaded, geo]) => {

@@ -6,7 +6,8 @@
  * the built-in D3 renderer (MapView). The agent writes it with `write_map`; the user
  * edits it from the map's style panel. See design-docs/70-map-artifact.md.
  *
- * A map is a basemap plus layers. Each layer reads rows from a named data source
+ * A map is where it is (its area: the data's extent, the world, a few places, or a file of its own), drawn either as a
+ * drawn map (a style, in any projection) or on a street map, plus layers. Each layer reads rows from a named data source
  * and places them by region key (country code or name, US state, county FIPS, or a
  * feature property of a custom GeoJSON) or by longitude/latitude. Controls (sliders,
  * selects, checkboxes, ranges) hold params; a control bound to a field filters the
@@ -22,21 +23,111 @@ export type Row = Record<string, unknown>;
 
 export const PROJECTIONS = [
     'equalEarth', 'naturalEarth', 'eckert4', 'mercator', 'equirectangular', 'orthographic', 'albersUsa',
-    'albers', 'conicEqualArea', 'azimuthalEqualArea', 'stereographic', 'transverseMercator',
+    'albers', 'conicEqualArea', 'azimuthalEqualArea', 'stereographic', 'transverseMercator', 'planar',
 ] as const;
 export type ProjectionName = typeof PROJECTIONS[number];
 
-export const BASEMAPS = ['world', 'world-detailed', 'us-states', 'us-counties', 'none'] as const;
-export type BasemapName = typeof BASEMAPS[number];
+/**
+ * The boundaries a map draws and its regions join by default (derived: `MapSpec.boundaries`, from where the map is and
+ * what its layers join) — the world's countries, US states or counties, a workspace GeoJSON/TopoJSON file (`files/…`:
+ * neighbourhoods, a floor plan), or none.
+ */
+export type GeographyName = 'world' | 'us-states' | 'us-counties' | 'none' | `files/${string}`;
 
-export const TILES = ['none', 'light', 'dark', 'streets'] as const;
+/** A workspace geo file (`files/…`), as the map's area or a layer's `geo`. */
+export const isGeoFile = (value: unknown): value is `files/${string}` => typeof value === 'string' && value.startsWith('files/');
 
-/** Basemap looks: water, land, borders, place labels, and panels. */
+/**
+ * Where a map is (view.area): unset frames the data; `world` the whole world; a list of places isolates them (countries
+ * by ISO code or name, US states as ISO 3166-2 `US-XX`); a workspace file is a place of its own (a city's
+ * neighbourhoods, a floor plan).
+ */
+export type MapArea = 'world' | `files/${string}` | string[];
+
+/** What shows outside a list-of-places area: the neighbours faded for context (default), hidden, or shown as usual. */
+export const OUTSIDES = ['faded', 'hidden', 'shown'] as const;
+export type OutsideName = typeof OUTSIDES[number];
+
+const US_NAMES = new Set(['usa', 'us', '840', 'united states', 'united states of america']);
+/** The United States, or one of its states (`US-CA`). */
+export const isUsPlace = (place: unknown): boolean =>
+    typeof place === 'string' && (/^US-[A-Z]{2}$/i.test(place.trim()) || US_NAMES.has(place.trim().toLowerCase()));
+/** An area within the US: a US map (states drawn, Albers USA on a drawn base). */
+export const isUsArea = (area: unknown): area is string[] => Array.isArray(area) && area.length > 0 && area.every(isUsPlace);
+
+/** What shows outside the map's area. */
+export const areaOutside = (view: { area?: unknown; outside?: OutsideName }): OutsideName =>
+    view.outside ?? (Array.isArray(view.area) ? 'faded' : 'shown');
+
+/** A drawn map's look (view.style): water, land, borders, place labels and panels, in any projection. */
 export const MAP_STYLES = ['light', 'muted', 'atlas', 'dark', 'minimal'] as const;
 export type MapStyleName = typeof MAP_STYLES[number];
-/** The look of a map whose spec names none. */
+/** The look of a drawn map whose spec names none. */
 export const DEFAULT_MAP_STYLE: MapStyleName = 'dark';
-export type TileStyle = typeof TILES[number];
+
+/**
+ * A street map (view.streets): the map drawn on OpenStreetMap streets — colourful, or lines (white land, grey water,
+ * roads as fine grey lines: the quietest), the two to reach for first; or light or dark grey — in Web Mercator,
+ * wrapping sideways. A mode of its own: the drawn map's style and projection wait in the spec, unused, for
+ * the map to go back to them.
+ */
+export const STREET_LOOKS = ['colour', 'lines', 'light', 'dark'] as const;
+export type StreetLook = typeof STREET_LOOKS[number];
+
+/** The street tiles a view draws ('streets' colourful, 'light' and 'dark' grey, 'lines'), or null on a drawn map. */
+export const streetTiles = (view: { streets?: string }): 'streets' | 'light' | 'lines' | 'dark' | null =>
+    view.streets === 'colour' ? 'streets' : view.streets === 'light' || view.streets === 'lines' || view.streets === 'dark' ? view.streets : null;
+
+const LEGACY_STREETS: Record<string, StreetLook> = { streets: 'colour', light: 'light', dark: 'dark', 'light-streets': 'light', 'dark-streets': 'dark' };
+const LEGACY_KEYS = ['basemap', 'geography', 'tiles', 'background', 'base', 'fit'];
+
+/**
+ * A view in today's terms (area, style, streets). Earlier maps named their places `basemap` or `geography` (world, US
+ * states or counties, a file, none), their street map `tiles` or `background`, and framed the whole geography with `fit`.
+ */
+export function normalizeView<T extends Record<string, unknown>>(view: T): T {
+    if (!LEGACY_KEYS.some(key => key in view)) return view;
+    const { basemap, geography, tiles, background, base, fit, ...rest } = view as Record<string, unknown>;
+    const next: Record<string, unknown> = { ...rest };
+    const places = geography ?? basemap;
+    if (next.area === undefined) {
+        if (places === 'us-states' || places === 'us-counties') next.area = ['USA'];
+        else if (isGeoFile(places)) next.area = places;
+        else if (fit === 'geography' || fit === 'basemap') next.area = 'world';
+    }
+    if (places === 'none' && next.borders === undefined) next.borders = false;
+    const street = [background, tiles, base].find(value => typeof value === 'string' && LEGACY_STREETS[value]) as string | undefined;
+    if (next.streets === undefined && street) next.streets = LEGACY_STREETS[street];
+    if (next.style === undefined && typeof base === 'string' && (MAP_STYLES as readonly string[]).includes(base)) next.style = base;
+    return next as T;
+}
+
+/**
+ * A map in today's terms: its view (normalizeView), and, on an earlier US-counties map, its region layers keep
+ * joining counties (the counties were the map's places; now its area is the US and its layers say what they join).
+ */
+export function normalizeMap<T extends Record<string, unknown>>(raw: T): T {
+    const view = isRecord(raw.view) ? raw.view : undefined;
+    if (!view || !LEGACY_KEYS.some(key => key in view)) return raw;
+    const counties = (view.geography ?? view.basemap) === 'us-counties';
+    const pin = (location: unknown) => isRecord(location) && location.key && !location.geo && !location.keyType ? { ...location, geo: 'us-counties' } : location;
+    const layers = counties && Array.isArray(raw.layers)
+        ? raw.layers.map(layer => isRecord(layer) ? { ...(pin(layer) as Record<string, unknown>), ...(layer.from ? { from: pin(layer.from) } : {}), ...(layer.to ? { to: pin(layer.to) } : {}) } : layer)
+        : raw.layers;
+    return { ...raw, view: normalizeView(view), ...(layers !== undefined ? { layers } : {}) };
+}
+
+/** The boundaries a map draws: a file area's own shapes, a US area's states (counties when a layer joins them), else the world's countries. */
+export function mapBoundaries(view: MapView, layers: Layer[]): GeographyName {
+    if (view.borders === false) return 'none';
+    if (isGeoFile(view.area)) return view.area;
+    if (isUsArea(view.area)) {
+        const counties = layers.some(layer => [layer, layer.from, layer.to].some(location =>
+            location?.key && (location.geo === 'us-counties' || (!location.geo && location.keyType === 'fips'))));
+        return counties ? 'us-counties' : 'us-states';
+    }
+    return 'world';
+}
 
 /** Where the controls go (view.layout); auto picks the place that serves the map best. */
 export const MAP_LAYOUTS = ['auto', 'top', 'bottom', 'side'] as const;
@@ -211,21 +302,27 @@ export interface Control {
 }
 
 export interface MapView {
+    /** Where the map is: unset frames the data; `world`, a list of places, or a workspace file (MapArea). */
+    area?: MapArea;
+    /** Outside a list-of-places area: faded (default), hidden, or shown. */
+    outside?: OutsideName;
+    /** A drawn map's look (default DEFAULT_MAP_STYLE, dark). */
+    style?: MapStyleName;
+    /** A drawn map's projection; default from the area. */
     projection?: ProjectionName;
-    basemap?: BasemapName;
-    tiles?: TileStyle;
+    /** Draw the map on a street map instead (Web Mercator); style and projection then wait unused. */
+    streets?: StreetLook;
+    /** false leaves the boundaries off (data alone, or the street map's own look). */
+    borders?: boolean;
     center?: [number, number];
     zoom?: number;
     rotate?: [number, number] | [number, number, number];
-    fit?: 'basemap' | 'data';
     graticule?: boolean;
     /** Globe: rotate slowly until the user interacts. */
     spin?: boolean;
-    /** The basemap's look (default DEFAULT_MAP_STYLE, dark; light with light or street tiles). */
-    style?: MapStyleName;
     /** A Flint chart theme for text, palettes, and ramps ("none" for Flint's own); default: the app's chart theme. */
     theme?: string;
-    /** Names of countries or states on the basemap (default on). */
+    /** Names of the map's places (default on). */
     labels?: boolean;
     /**
      * Where the controls go: a row under the title (top), a row along the bottom, or a column at the left (side).
@@ -246,6 +343,8 @@ export interface MapSpec {
     /** Credit line: data sources, notes. */
     source?: string;
     view: MapView;
+    /** The boundaries it draws and its regions join by default (derived from the area and the layers; not saved). */
+    boundaries: GeographyName;
     data: Record<string, DataSource>;
     layers: Layer[];
     controls: Control[];
@@ -279,8 +378,7 @@ export function mapTables(spec: MapSpec): string[] {
 
 /** Workspace geo files a map draws (`files/…`). */
 export function mapGeoFiles(spec: MapSpec): string[] {
-    const files = spec.layers.flatMap(layer => [layer.geo, layer.from?.geo, layer.to?.geo])
-        .filter((geo): geo is string => typeof geo === 'string' && geo.startsWith('files/'));
+    const files = [spec.view.area, ...spec.layers.flatMap(layer => [layer.geo, layer.from?.geo, layer.to?.geo])].filter(isGeoFile);
     return Array.from(new Set(files));
 }
 
@@ -322,18 +420,37 @@ export function parseMapSpec(text: string): ParsedMap {
         template = { template: raw.template, data: raw.data, encoding: raw.encoding, properties: raw.properties } as TemplateSpec;
         const compiled = compileTemplate(template);
         raw = { ...raw, data: compiled.data, layers: compiled.layers, controls: mergeTemplateControls(compiled.controls, Array.isArray(raw.controls) ? raw.controls : []),
-            view: { ...compiled.view, ...(isRecord(raw.view) ? raw.view : {}) } };
+            view: { ...compiled.view, ...(isRecord(raw.view) ? normalizeView(raw.view) : {}) } };
     }
     if (!isRecord(raw)) return { spec: null, errors: ['The map file must be a JSON object.'], warnings };
+    raw = normalizeMap(raw);
+    if (!isRecord(raw)) return { spec: null, errors: ['The map file must be a JSON object.'], warnings };
 
-    const view = isRecord(raw.view) ? raw.view : {};
+    const view: Record<string, unknown> = isRecord(raw.view) ? { ...raw.view } : {};
     if (raw.view !== undefined && !isRecord(raw.view)) errors.push('view must be an object.');
     if (view.projection !== undefined && !oneOf(PROJECTIONS, view.projection)) {
         errors.push(`view.projection must be one of ${PROJECTIONS.join(', ')}.`);
     }
-    if (view.basemap !== undefined && !oneOf(BASEMAPS, view.basemap)) errors.push(`view.basemap must be one of ${BASEMAPS.join(', ')}.`);
-    if (view.tiles !== undefined && !oneOf(TILES, view.tiles)) errors.push(`view.tiles must be one of ${TILES.join(', ')}.`);
+    const area = view.area;
+    if (area !== undefined && !(area === 'world' || isGeoFile(area)
+        || (Array.isArray(area) && area.length > 0 && area.every(place => typeof place === 'string' && place.trim())))) {
+        errors.push('view.area must be "world", a list of places (countries by ISO code or name, US states as US-XX), or a workspace GeoJSON/TopoJSON file (files/…). To centre on a point, leave area unset (the map frames the data) or set view.center [lon, lat] with view.zoom.');
+    }
+    if (view.outside !== undefined && !oneOf(OUTSIDES, view.outside)) errors.push(`view.outside must be one of ${OUTSIDES.join(', ')}.`);
     if (view.style !== undefined && !oneOf(MAP_STYLES, view.style)) errors.push(`view.style must be one of ${MAP_STYLES.join(', ')}.`);
+    if (view.streets !== undefined && !oneOf(STREET_LOOKS, view.streets)) errors.push(`view.streets must be one of ${STREET_LOOKS.join(', ')}.`);
+    if (view.borders !== undefined && typeof view.borders !== 'boolean') errors.push('view.borders must be true or false.');
+    if (view.streets !== undefined && view.area === 'world') {
+        warnings.push('A street map is a local map (a city, a region, a state or country): for the world, use a drawn map (leave streets unset).');
+    }
+    if (view.projection === 'planar') {
+        if (!isGeoFile(view.area)) errors.push('view.projection planar draws a plan\'s own x/y: set view.area to the plan\'s files/… GeoJSON.');
+        // A plan is not on the earth: no street map goes under it.
+        if (view.streets !== undefined) {
+            warnings.push('A plan is a drawn map; the street map is left off.');
+            delete view.streets;
+        }
+    }
     if (view.theme !== undefined && typeof view.theme !== 'string') errors.push('view.theme must be a chart theme id.');
     if (view.layout !== undefined && !oneOf(MAP_LAYOUTS, view.layout)) errors.push(`view.layout must be one of ${MAP_LAYOUTS.join(', ')}.`);
     const fields: Record<string, FieldAnnotation> = {};
@@ -476,13 +593,14 @@ export function parseMapSpec(text: string): ParsedMap {
         (layer.filter ?? []).forEach(filter => { checkRef(filter.field, `${layer.id}.filter`); checkRef(filter.value, `${layer.id}.filter`); });
     });
 
-    if (!layers.length && !errors.length) warnings.push('The map has no layers; it shows only the basemap.');
+    if (!layers.length && !errors.length) warnings.push('The map has no layers; it shows only its places.');
     const spec: MapSpec = {
         version: 1,
         ...(typeof raw.title === 'string' ? { title: raw.title } : {}),
         ...(typeof raw.subtitle === 'string' ? { subtitle: raw.subtitle } : {}),
         ...(typeof raw.source === 'string' ? { source: raw.source } : {}),
         view: view as MapView,
+        boundaries: mapBoundaries(view as MapView, layers),
         data,
         layers,
         controls,

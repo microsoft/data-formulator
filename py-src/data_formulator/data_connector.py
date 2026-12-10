@@ -1917,6 +1917,7 @@ def connector_connect():
             "pinned_scope": loader.pinned_scope(),
         })
 
+    user_params: dict[str, Any] = {}
     try:
         mode = data.get("mode", "credentials")
         persist = data.get("persist", True)
@@ -1968,8 +1969,10 @@ def connector_connect():
         }
         if mode == "token" and data.get("user"):
             result["user"] = data["user"]
+        _remember_connect_outcome(source, identity, user_params)
         return json_ok(result)
-    except AppError:
+    except AppError as error:
+        _remember_connect_outcome(source, identity, user_params, error)
         raise
     except Exception as e:
         try:
@@ -1977,7 +1980,27 @@ def connector_connect():
             source._loaders.pop(identity, None)
         except Exception:
             pass
-        classify_and_raise_connector_error(e, operation="connect")
+        try:
+            classify_and_raise_connector_error(e, operation="connect")
+        except AppError as error:
+            _remember_connect_outcome(source, identity, user_params, error)
+            raise
+
+
+def _remember_connect_outcome(source: "DataConnector", identity: str | None, user_params: dict[str, Any],
+                              error: AppError | None = None) -> None:
+    """Keep why a connection failed, for the setup file that proposed it (design-docs/82); clear it on success."""
+    from data_formulator.analyst.skills.configure import setup_files
+
+    params = {**(source._default_params or {}), **(user_params or {})}
+    try:
+        if error is None:
+            setup_files.clear_connect_error(identity, source._loader_class, params)
+        else:
+            message = error.message + (f": {error.reason}" if error.reason else "")
+            setup_files.record_connect_error(identity, source._loader_class, params, message)
+    except Exception:
+        logger.debug("Could not record the connection outcome", exc_info=True)
 
 
 @connectors_bp.route("/api/connectors/disconnect", methods=["POST"])

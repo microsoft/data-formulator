@@ -49,11 +49,11 @@ export const toolsConfig = (policy: ToolsPolicy): Partial<ServerConfig> => ({
     TERMINAL_CONFIG_LOCKED: policy.locked,
 });
 
-type ToolsDialogListener = (turnId?: string) => void;
+type ToolsDialogListener = () => void;
 const toolsDialogListeners = new Set<ToolsDialogListener>();
 
-/** Open the Tools dialog, optionally with an agent's MCP proposal (the text turn holding the form) to review. */
-export const requestToolsDialog = (turnId?: string) => toolsDialogListeners.forEach(listener => listener(turnId));
+/** Open the Tools dialog. */
+export const requestToolsDialog = () => toolsDialogListeners.forEach(listener => listener());
 
 /** Subscribe the Tools dialog to open requests; returns the unsubscribe function. */
 export const onToolsDialogRequest = (listener: ToolsDialogListener) => {

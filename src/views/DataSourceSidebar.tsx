@@ -40,6 +40,7 @@ import { generateWorkspaceId, startNewSession } from '../app/sessionThunks';
 import { defaultSessionName } from '../app/useWorkspaceAutoName';
 import { openSessionInNewTab } from '../app/sessionTabs';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import OpenInFullIcon from '@mui/icons-material/OpenInFull';
 import { VirtualizedCatalogTree } from '../components/VirtualizedCatalogTree';
 import { ScrollFadeContainer } from '../components/ScrollFade';
 
@@ -1008,7 +1009,7 @@ const DataSourceSidebarPanel: React.FC<{
     // Core single-table load: builds the DictTable and dispatches the load
     // thunk. No session creation, no user messaging — callers own that so this
     // can be reused for both single imports and sequential batch loads.
-    const loadTableNode = useCallback((connectorId: string, node: CatalogTreeNode, importOptions?: Record<string, any>) => {
+    const loadTableNode = useCallback((connectorId: string, node: CatalogTreeNode) => {
         if (node.metadata?.artifact_kind === 'file') {
             return importConnectorFile(connectorId, node.path.join('/')).then(file => {
                 dispatch(dfActions.setFocused({ type: 'file', fileName: file.name }));
@@ -1033,7 +1034,6 @@ const DataSourceSidebarPanel: React.FC<{
                     rowCount: Number.isFinite(rows) ? rows : undefined,
                     sizeBytes: Number.isFinite(bytes) ? bytes : undefined,
                 },
-                queryIntent: importOptions,
             });
             dispatch(dfActions.upsertExternalTableReference(reference));
             dispatch(dfActions.setFocused({ type: 'external-table', referenceId: reference.id }));
@@ -1060,7 +1060,7 @@ const DataSourceSidebarPanel: React.FC<{
             table: tableObj,
             connectorId,
             sourceTableRef: ref,
-            importOptions: importOptions || {},
+            importOptions: {},
         })).unwrap();
     }, [dispatch, buildSourceTableRef, serverConfig]);
 
@@ -1294,6 +1294,9 @@ const DataSourceSidebarPanel: React.FC<{
         boxSizing: 'border-box',
     } as const;
 
+    // Table search opens on demand (the toolbar's magnifier) and stays open while it holds a query.
+    const [searchOpen, setSearchOpen] = useState(false);
+    const searchShown = searchOpen || !!catalogSearch;
     const panelHeaderActionSx = {
         width: 24,
         height: 24,
@@ -1375,11 +1378,6 @@ const DataSourceSidebarPanel: React.FC<{
                     <Typography sx={{ fontSize: textVar.md, fontWeight: weight(600), color: 'text.primary' }}>
                         {t('sidebar.dataConnectorsTitle', { defaultValue: 'Data Connectors' })}
                     </Typography>
-                    {onOpenUploadDialog && <ViewAllButton label={t('sidebar.browseInDataView', { defaultValue: 'Browse in data view' })}
-                        onClick={() => {
-                            const target = expandedConnectorId || sortedConnectors.find(item => item.connected)?.id || sortedConnectors[0]?.id;
-                            onOpenUploadDialog(target ? `connector:${target}` : 'database');
-                        }} />}
                     <Box sx={{ flex: 1 }} />
                     {pinAction}
                     <Tooltip title={t('sidebar.collapse', { defaultValue: 'Collapse' })} placement="bottom">
@@ -1388,24 +1386,53 @@ const DataSourceSidebarPanel: React.FC<{
                         </IconButton>
                     </Tooltip>
                 </Box>
-                {/* Search box: typing filters local cache, Enter/button searches backend. */}
-                <Box sx={sidebarToolbarSx}>
-                    {!disableConnectors && <Tooltip title={t('sidebar.addConnector', { defaultValue: 'Add data connector' })}>
-                        <Button variant="outlined" size="small" startIcon={<AddIcon />}
-                            aria-label={t('sidebar.addConnector', { defaultValue: 'Add data connector' })}
-                            onClick={() => onOpenUploadDialog?.('add-connection')} sx={sidebarPrimaryActionSx}>
-                            {t('sidebar.add', { defaultValue: 'Add' })}
-                        </Button>
-                    </Tooltip>}
+                {/* As the Sessions tab: add a source, browse all sources (Load Data's list; a row's ⤢ opens one), and search on demand.
+                    An open search row joins the toolbar: one block, the divider under both. */}
+                <Box sx={{ ...sidebarToolbarSx, ...(searchShown ? { borderBottom: 0, pb: 0.5 } : {}) }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flex: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
+                        {!disableConnectors && <Tooltip title={t('sidebar.addConnector', { defaultValue: 'Add data connector' })}>
+                            <Button variant="outlined" size="small" startIcon={<AddIcon />}
+                                aria-label={t('sidebar.addConnector', { defaultValue: 'Add data connector' })}
+                                onClick={() => onOpenUploadDialog?.('add-connection')} sx={sidebarPrimaryActionSx}>
+                                {t('sidebar.addConnectorShort', { defaultValue: 'Add Connector' })}
+                            </Button>
+                        </Tooltip>}
+                        {onOpenUploadDialog && <Tooltip title={t('sidebar.browseInDataView', { defaultValue: 'Browse in data view' })}>
+                            <Button variant="outlined" size="small" startIcon={<OpenInFullIcon />}
+                                aria-label={t('sidebar.browseInDataView', { defaultValue: 'Browse in data view' })}
+                                onClick={() => onOpenUploadDialog('menu')} sx={{ ...sidebarPrimaryActionSx, color: 'text.secondary' }}>
+                                {t('sidebar.browseAll', { defaultValue: 'Browse All' })}
+                            </Button>
+                        </Tooltip>}
+                        <Box sx={{ flex: 1 }} />
+                        <Tooltip title={t('sidebar.searchTables', { defaultValue: 'Search tables...' })}>
+                            <IconButton size="small" aria-label={t('sidebar.searchTables', { defaultValue: 'Search tables...' })}
+                                aria-expanded={searchShown}
+                                onClick={() => {
+                                    if (searchShown) { clearCatalogSearch(); setSearchOpen(false); } else setSearchOpen(true);
+                                }}
+                                sx={{ ...panelHeaderActionSx, ...(searchShown ? { color: 'primary.main' } : {}) }}>
+                                <SearchIcon sx={{ fontSize: iconVar.md }} />
+                            </IconButton>
+                        </Tooltip>
+                    </Box>
+                </Box>
+                {searchShown && <Box sx={{ ...sidebarToolbarSx, pt: 0.25 }}>
                     <TextField
                         size="small"
                         fullWidth
+                        autoFocus
+                        autoComplete="off"
                         value={catalogSearch}
                         onChange={(e) => handleCatalogSearchChange(e.target.value)}
                         onKeyDown={(e) => {
                             if (e.key === 'Enter') {
                                 e.preventDefault();
                                 runCatalogSearch();
+                            } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                clearCatalogSearch();
+                                setSearchOpen(false);
                             }
                         }}
                         placeholder={t('sidebar.searchTables', { defaultValue: 'Search tables...' })}
@@ -1443,7 +1470,7 @@ const DataSourceSidebarPanel: React.FC<{
                             '& .MuiInputBase-input::placeholder': { fontSize: textVar.xs },
                         }}
                     />
-                </Box>
+                </Box>}
             <Box sx={{ flex: 1, overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain' }} ref={setConnectorScrollEl}>
 
                 {loadingConnectors && connectors.length === 0 && <PanelLoadingSpinner />}
@@ -1565,6 +1592,23 @@ const DataSourceSidebarPanel: React.FC<{
                                     pointerEvents: (isLoading && !bodySpinnerVisible) ? 'auto' : 'none',
                                     '@media (hover: none)': { opacity: 1, pointerEvents: 'auto' },
                                 }}>
+                                {onOpenUploadDialog && (
+                                    <Tooltip title={t('sidebar.openInFullView', { defaultValue: 'Open in full view' })}>
+                                        <IconButton
+                                            size="small"
+                                            aria-label={t('sidebar.openInFullView', { defaultValue: 'Open in full view' })}
+                                            className="connector-row-action"
+                                            color="primary"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onOpenUploadDialog(`connector:${connector.id}`);
+                                            }}
+                                            sx={{ p: 0.25 }}
+                                        >
+                                            <OpenInFullIcon sx={{ fontSize: iconVar.sm }} />
+                                        </IconButton>
+                                    </Tooltip>
+                                )}
                                 {connector.connected && (
                                     <Tooltip title={t('sidebar.refreshCatalog', { defaultValue: 'Refresh' })}>
                                         <IconButton

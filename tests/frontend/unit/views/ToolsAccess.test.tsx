@@ -6,8 +6,6 @@ import { store } from '../../../../src/app/store';
 import { dfActions } from '../../../../src/app/dfSlice';
 import { apiRequest } from '../../../../src/app/apiClient';
 import { ToolsAccessButton } from '../../../../src/components/ToolsAccess';
-import { requestToolsDialog } from '../../../../src/app/toolsSettings';
-import type { FormArtifact } from '../../../../src/components/ComponentType';
 
 vi.mock('../../../../src/app/apiClient', () => ({ apiRequest: vi.fn() }));
 
@@ -157,87 +155,6 @@ it('is offered in a space as in the standard app', () => {
     store.dispatch(dfActions.setServerConfig({ ...store.getState().serverConfig, TOOLS_MODE: 'ask', SPACE: { id: 'unesco' } } as any));
     const { container, unmount } = render(<Provider store={store}><ToolsAccessButton /></Provider>);
     expect(container).not.toBeEmptyDOMElement();
-    unmount();
-});
-
-const proposalStore = (form: FormArtifact) => {
-    store.dispatch(dfActions.resetState());
-    store.dispatch(dfActions.setServerConfig({ ...store.getState().serverConfig, TOOLS_MODE: 'ask', TERMINAL_MODE: 'ask',
-        TERMINAL_AVAILABLE: true, MCP_AVAILABLE: true, IS_LOCAL_MODE: true, DISABLE_DATA_CONNECTORS: false, SPACE: undefined } as any));
-    store.dispatch(dfActions.addTextTurn({ kind: 'text', id: 'turn-mcp', displayId: 'turn-mcp', textKind: 'explain', content: 'Review',
-        parentNodeId: 'root', createdAt: 1, form } as any));
-};
-const files = { id: 'files', name: 'Files', transport: 'stdio', command: 'npx', args: ['-y', '@scope/files', '/tmp/my dir'], enabled: true,
-    auth: { type: 'none' }, tools: [{ name: 'read', enabled: true }], secrets: { header: false, env: ['ROOT'], client_secret: false, signed_in: false } };
-
-it('reviews an agent proposal in the Tools dialog and closes once the server connects', async () => {
-    const calls: Call[] = [];
-    let servers: any[] = [];
-    vi.mocked(apiRequest).mockImplementation(async (url: string, init?: any) => {
-        calls.push([url, init]);
-        if (url === POLICY) return { data: policy() } as any;
-        if (url === '/api/mcp') return { data: { available: true, mode: 'ask', servers } } as any;
-        if (url === '/api/mcp/import') { servers = [{ ...files, status: null }];
-            return { data: { available: true, mode: 'ask', servers, added: [{ id: 'files', name: 'Files', notes: [] }], skipped: [] } } as any; }
-        if (url === '/api/mcp/servers/files/connect') { servers = [{ ...files, status: 'connected' }];
-            return { data: { status: 'connected', server: servers[0] } } as any; }
-        return { data: {} } as any;
-    });
-    proposalStore({ kind: 'mcp', title: 'Add Files', mcp: { changes: [], add: [{ name: 'Files', transport: 'stdio', command: 'npx',
-        args: ['-y', '@scope/files', '/tmp/my dir'], envNames: ['ROOT'], reason: 'Read project files' }] } });
-    const { unmount } = render(<Provider store={store}><ToolsAccessButton /></Provider>);
-    act(() => requestToolsDialog('turn-mcp'));
-
-    // The suggestion opens on its own page.
-    const dialog = await screen.findByRole('dialog', { name: /Tools › Add Files/ });
-    expect(within(dialog).getByText('Suggested by the agent')).toBeTruthy();
-    expect(within(dialog).getByText('Read project files')).toBeTruthy();
-    const editor = within(dialog).getByLabelText('MCP server configuration (JSON)') as HTMLTextAreaElement;
-    expect(JSON.parse(editor.value)).toEqual({ mcpServers: { Files: { command: 'npx', args: ['-y', '@scope/files', '/tmp/my dir'], env: { ROOT: '' } } } });
-    const add = within(dialog).getByRole('button', { name: 'Add and connect' });
-    await waitFor(() => expect(calls.some(([url]) => url === '/api/mcp')).toBe(true));
-    expect(add).toBeDisabled();
-    fireEvent.change(editor, { target: { value: editor.value.replace('"ROOT": ""', '"ROOT": "/data"') } });
-    await waitFor(() => expect(add).toBeEnabled());
-    fireEvent.click(add);
-
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Tools/ })).toBeNull());
-    expect(JSON.parse(JSON.parse(calls.find(([url]) => url === '/api/mcp/import')![1].body).config).mcpServers.Files.env).toEqual({ ROOT: '/data' });
-    const turn = store.getState().textTurns.find(item => item.id === 'turn-mcp')!;
-    expect(turn.answered).toBe(true);
-    expect(turn.form?.kind === 'mcp' && turn.form.mcp.add[0].addedId).toBe('files');
-    unmount();
-});
-
-it('applies proposed switches and the shared mode only on the user\'s click', async () => {
-    const calls: Call[] = [];
-    const state = policy();
-    vi.mocked(apiRequest).mockImplementation(async (url: string, init?: any) => {
-        calls.push([url, init]);
-        if (url === POLICY && init?.method === 'PUT') Object.assign(state, JSON.parse(init.body));
-        if (url === POLICY) return { data: { ...state } } as any;
-        if (url === '/api/mcp') return { data: { available: true, mode: state.mode, servers: [{ ...files, status: 'connected' }] } } as any;
-        if (url === '/api/mcp/servers/files') return { data: { ...files, status: 'connected', tools: [{ name: 'read', enabled: false }] } } as any;
-        return { data: {} } as any;
-    });
-    proposalStore({ kind: 'mcp', title: 'MCP server changes', mcp: { add: [],
-        changes: [{ serverId: 'files', serverName: 'Files', tools: [{ name: 'read', enabled: false }], reason: 'Not needed' }],
-        mode: 'auto', currentMode: 'ask' } });
-    const { unmount } = render(<Provider store={store}><ToolsAccessButton /></Provider>);
-    act(() => requestToolsDialog('turn-mcp'));
-    const dialog = await screen.findByRole('dialog', { name: /Tools › MCP server changes/ });
-    expect(within(dialog).getByText('Files: turn off read')).toBeTruthy();
-    expect(within(dialog).getByText('Tools approval: Ask every time → Auto when safe')).toBeTruthy();
-    const apply = within(dialog).getByRole('button', { name: 'Apply changes' });
-    await waitFor(() => expect(apply).toBeEnabled());
-    expect(calls.some(([, init]) => init?.method === 'PUT')).toBe(false);
-    fireEvent.click(apply);
-
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Tools/ })).toBeNull());
-    expect(JSON.parse(calls.find(([url]) => url === '/api/mcp/servers/files')![1].body)).toEqual({ tools: [{ name: 'read', enabled: false }] });
-    expect(JSON.parse(calls.find(([url, init]) => url === POLICY && init?.method === 'PUT')![1].body)).toMatchObject({ mode: 'auto' });
-    expect(store.getState().serverConfig.TOOLS_MODE).toBe('auto');
-    expect(store.getState().textTurns.find(item => item.id === 'turn-mcp')!.answered).toBe(true);
     unmount();
 });
 

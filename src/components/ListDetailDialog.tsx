@@ -1,10 +1,10 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Box, ButtonBase, Dialog, DialogActions, DialogTitle, IconButton, Typography } from '@mui/material';
+import { alpha, Box, ButtonBase, Dialog, DialogActions, DialogTitle, IconButton, Typography, type Theme } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { dialogHeight, dialogWidth, iconVar, textVar } from '../app/layout';
-import { borderColor, ink, weight } from '../app/tokens';
+import { borderColor, weight } from '../app/tokens';
 import { ScrollFadeContainer, ScrollFadeEdge, useScrollFade } from './ScrollFade';
 
 /** Left list column shared by management panels (schedules, workflows, data connectors), with scroll-edge fades. */
@@ -31,15 +31,15 @@ export const ListDetailList: React.FC<{
     </Box>;
 };
 
-/** Navigator items share the sidebar card look so a selection reads as the same object. */
+/** Navigator rows, selected the way catalog rows and Load Data's source types are (a light primary tint), so every
+ *  level of a browser reads alike. */
 export const listDetailItemSx = (selected: boolean) => ({
     display: 'block', flexShrink: 0, width: { xs: 'auto', sm: '100%' }, minWidth: { xs: 'max-content', sm: 0 },
-    textAlign: 'left', px: 1.25, py: 0.75, fontSize: textVar.sm, textTransform: 'none',
-    border: 1, borderRadius: 1, borderColor: selected ? 'primary.main' : 'divider',
-    color: 'text.primary', fontWeight: selected ? weight(500) : weight(400),
-    bgcolor: selected ? 'rgba(25, 118, 210, 0.04)' : 'background.paper',
-    transition: 'border-color 150ms ease, box-shadow 150ms ease',
-    '&:hover': selected ? {} : { borderColor: ink(0.18), boxShadow: '0 2px 8px rgba(32, 33, 36, 0.08)' },
+    textAlign: 'left', px: 1, py: 0.625, fontSize: textVar.md, lineHeight: 1.4, textTransform: 'none', borderRadius: 1.5,
+    color: selected ? 'primary.main' : 'text.primary', fontWeight: selected ? weight(500) : weight(400),
+    bgcolor: selected ? (theme: Theme) => alpha(theme.palette.primary.main, 0.08) : 'transparent',
+    '&:hover': selected ? {} : { bgcolor: 'action.hover' },
+    '& .list-detail-icon': { color: selected ? 'primary.main' : 'text.secondary' },
 } as const);
 
 export interface ListDetailItem {
@@ -52,7 +52,7 @@ export interface ListDetailItem {
     trailing?: React.ReactNode;
 }
 
-/** Card navigator shared by list/detail panels: optional dashed create entry, then one card per item. */
+/** Tab navigator shared by list/detail panels: an optional create entry, then one row per item. */
 export const ListDetailNav: React.FC<{
     listLabel: string;
     items: ListDetailItem[];
@@ -64,20 +64,20 @@ export const ListDetailNav: React.FC<{
     /** Status content (loading, errors, empty state) shown above the items. */
     children?: React.ReactNode;
 }> = ({ listLabel, items, selectedKey, onSelect, createLabel, busy, children }) =>
-    <ListDetailList component="nav" aria-label={listLabel}>
+    <ListDetailList component="nav" aria-label={listLabel} gap={0.25}>
         {createLabel && <ButtonBase aria-current={selectedKey === null || undefined} disabled={busy} onClick={() => onSelect(null)}
             sx={{ ...listDetailItemSx(selectedKey === null), display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 0.75,
-                color: 'primary.main', borderStyle: 'dashed' }}>
+                color: 'primary.main' }}>
             <AddIcon sx={{ fontSize: iconVar.md }} />{createLabel}
         </ButtonBase>}
         {children}
         {items.map(item => <ButtonBase key={item.key} aria-current={item.key === selectedKey || undefined} disabled={busy}
             onClick={() => onSelect(item.key)} sx={{ ...listDetailItemSx(item.key === selectedKey), display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
-            {item.icon && <Box component="span" sx={{ display: 'inline-flex', mt: 0.25, color: 'text.secondary', '& .MuiSvgIcon-root': { fontSize: iconVar.md } }}>{item.icon}</Box>}
+            {item.icon && <Box component="span" className="list-detail-icon" sx={{ display: 'inline-flex', mt: '2px', '& .MuiSvgIcon-root': { fontSize: iconVar.md } }}>{item.icon}</Box>}
             <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
-                <Typography component="span" sx={{ display: 'block', fontSize: 'inherit', fontWeight: 'inherit', overflowWrap: 'anywhere',
+                <Typography component="span" sx={{ display: 'block', fontSize: 'inherit', lineHeight: 'inherit', fontWeight: 'inherit', overflowWrap: 'anywhere',
                     color: item.muted ? 'text.disabled' : 'inherit' }}>{item.primary}</Typography>
-                {item.secondary && <Typography component="span" sx={{ display: 'block', fontSize: textVar.xs, fontWeight: weight(400),
+                {item.secondary && <Typography component="span" sx={{ display: 'block', fontSize: textVar.sm, lineHeight: 1.4, fontWeight: weight(400),
                     color: 'text.secondary', overflowWrap: 'anywhere' }}>{item.secondary}</Typography>}
             </Box>
             {item.trailing && <Box component="span" sx={{ display: 'inline-flex', alignSelf: 'center', flexShrink: 0 }}>{item.trailing}</Box>}

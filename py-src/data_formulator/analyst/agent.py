@@ -279,10 +279,19 @@ _META_SKILL = "meta"
 # emitted match — never the same text pasted by a user or echoed by the model.
 _SKILL_LOADED_BANNER = "[SKILL LOADED: {name}]"
 # Configure-skill tools for managing MCP servers; offered only where MCP is available.
-MCP_SETUP_TOOLS = frozenset({"list_mcp_servers", "propose_mcp_changes"})
+MCP_SETUP_TOOLS = frozenset({"list_mcp_servers"})
 _SKILL_LOADED_RE = re.compile(r"^\[SKILL LOADED: ([^\]]+)\]")
 _SKILL_PRELOADED_PREFIX = "[SKILL: "
 _SKILL_PRELOADED_SUFFIX = " Preloaded for this run"
+
+
+def _setup_file_on_canvas(session_state: dict[str, Any] | None) -> bool:
+    """Whether the canvas shows a setup file (design-docs/82) the request may be about."""
+    from data_formulator.analyst.skills.configure.setup_files import setup_kind
+
+    target = (session_state or {}).get("canvasTarget") if isinstance(session_state, dict) else None
+    return (isinstance(target, dict) and target.get("type") == "file"
+            and setup_kind(str(target.get("fileName") or "")) is not None)
 
 
 def _unavailable_skill_note(name: str, content: str) -> str:
@@ -760,7 +769,7 @@ class AnalystAgent:
     def _initial_loaded_skills(
         self,
         workspace_inputs: WorkspaceInputManifest,
-        connector_form: dict[str, Any] | None = None,
+        session_state: dict[str, Any] | None = None,
     ) -> set[str]:
         """Return the skill gates that must be open before the first LLM call.
 
@@ -769,7 +778,8 @@ class AnalystAgent:
 
         - A session with no data or files preloads ``connected_data``, ``configure`` and, where it exists,
           ``terminal``: such a request starts by acquiring data or setting up a source.
-        - A connector form on the canvas preloads ``configure``, to read and revise that form in place.
+        - A setup file on the canvas (a connection, MCP servers or a workflow, design-docs/82) preloads
+          ``configure``, to revise that file in place.
         - A space's request preloads ``space``, which nearly every question there starts from (design-docs/69).
 
         What else is on the canvas is not used: preloading app guidance while an app was open pulled some chart
@@ -778,7 +788,7 @@ class AnalystAgent:
         wanted: set[str] = set()
         if workspace_inputs is not None and not workspace_inputs.data and not workspace_inputs.files:
             wanted |= {"connected_data", "configure", "terminal"}
-        if connector_form:
+        if _setup_file_on_canvas(session_state):
             wanted.add("configure")
         if self.space:
             wanted.add("space")
@@ -798,7 +808,6 @@ class AnalystAgent:
         charts: list[dict[str, Any]] | None = None,
         scratch_files: list[str] | None = None,
         conversation_id: str = "",
-        connector_form: dict[str, Any] | None = None,
         external_references: list[dict[str, Any]] | None = None,
         session_state: dict[str, Any] | None = None,
         references: list[dict[str, Any]] | None = None,
@@ -837,7 +846,7 @@ class AnalystAgent:
         # skills are added as the model loads them. The payload carries
         # everything a dispatched skill handler needs to build its own context
         # (e.g. the report skill's chart and thread context).
-        preloads = self._initial_loaded_skills(workspace_inputs, connector_form)
+        preloads = self._initial_loaded_skills(workspace_inputs, session_state)
         self._loaded_skills = {_META_SKILL} | (self._system_skills() & preloads)
         self._run_payload = {
             # Artifacts the agent may replace to fix one the user wants fixed, and this run's own
@@ -854,7 +863,6 @@ class AnalystAgent:
             "workspace_inputs": workspace_inputs,
             "scratch_files": self.workspace.list_scratch_files(),
             "charts": charts or [],
-            "connector_form": connector_form,
             "identity_id": self.identity_id,
             "workspace_id": self.workspace_id,
             "conversation_id": conversation_id,

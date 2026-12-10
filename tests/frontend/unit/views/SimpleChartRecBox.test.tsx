@@ -10,6 +10,7 @@ import { SimpleChartRecBox } from '../../../../src/views/SimpleChartRecBox';
 import { buildTableRefChip } from '../../../../src/views/DataThreadCards';
 import { apiRequest, streamRequest } from '../../../../src/app/apiClient';
 import { TASK_WAKE_BATCH_MS } from '../../../../src/app/backgroundTasks';
+import { takeAutoConnect } from '../../../../src/app/setupFiles';
 
 vi.mock('../../../../src/app/apiClient', () => ({
     apiRequest: vi.fn(),
@@ -355,10 +356,8 @@ describe('Analyst landing attachment handoff', () => {
         store.dispatch(dfActions.addTextTurn({ kind: 'text', id: 'paused-run', displayId: 'Paused run', textKind: 'explain',
             content: 'Waiting for inputs', parentNodeId: 'conversation-root:run', createdAt: 1,
             workflow: { runId: 'run', status: 'paused', stepId: 'inspect', calls: 1, steps: [], outputVersions: {} } }));
-        const proposal = { content: 'name: New workflow', definition: { name: 'New workflow' } };
-        const form = { kind: 'workflow', title: 'New workflow', workflow: proposal };
         vi.mocked(streamRequest).mockImplementationOnce(async function* () {
-            yield { type: 'completion', status: 'success', content: { summary: 'A new proposal.', form } };
+            yield { type: 'completion', status: 'success', content: { summary: 'Wrote files/new.workflow.yaml for review.' } };
         });
         store.dispatch(dfActions.setFocused({ type: 'text', textId: 'paused-run' }));
         store.dispatch(dfActions.queueAnalystTask({ text: 'I want to create a workflow from this analysis.',
@@ -372,12 +371,11 @@ describe('Analyst landing attachment handoff', () => {
             workflow: expect.objectContaining({ runId: 'run' }),
         })]));
         expect(apiRequest).not.toHaveBeenCalledWith('/api/workflows/message', expect.anything());
-        await waitFor(() => expect(store.getState().textTurns.find(turn => turn.form?.kind === 'workflow')).toBeDefined());
+        const reply = 'Wrote files/new.workflow.yaml for review.';
+        await waitFor(() => expect(store.getState().textTurns.find(turn => turn.content === reply)).toBeDefined());
         const request = store.getState().textTurns.find(turn => turn.prompt === 'I want to create a workflow from this analysis.');
         expect(request).toMatchObject({ parentNodeId: 'paused-run', content: '' });
-        expect(store.getState().textTurns.find(turn => turn.form?.kind === 'workflow')).toMatchObject({
-            parentNodeId: request!.id, form,
-        });
+        expect(store.getState().textTurns.find(turn => turn.content === reply)).toMatchObject({ parentNodeId: request!.id });
         expect(store.getState().textTurns.find(turn => turn.id === 'paused-run')?.workflow?.status).toBe('paused');
     });
 
@@ -422,43 +420,6 @@ describe('Analyst landing attachment handoff', () => {
         await waitFor(() => expect(streamRequest).toHaveBeenCalledTimes(1));
         expect(requestBody().user_question).toContain('Explain this analysis');
         expect(apiRequest).not.toHaveBeenCalledWith('/api/workflows/message', expect.anything());
-    });
-
-    it('publishes workflow proposals in chat and carries the full definition into refinements', async () => {
-        const proposal = { content: 'version: 1\nname: Daily trip review\noverview: Compare the previous day\ndeliverables: [Hourly chart]',
-            definition: { name: 'Daily trip review', overview: 'Compare the previous day', deliverables: ['Hourly chart'] } };
-        vi.mocked(apiRequest).mockResolvedValue({ data: { result: [], statistics: {} } } as any);
-        const workflowForm = (workflow: typeof proposal) => ({ kind: 'workflow', title: workflow.definition.name, workflow });
-        const workflowOf = (turn: any) => turn.form?.kind === 'workflow' ? turn.form.workflow : undefined;
-        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
-            yield { type: 'completion', status: 'success', content: { summary: 'Review the proposed workflow.', form: workflowForm(proposal) } };
-        });
-        const { store } = mountTask({ text: 'Create a daily trip workflow from this analysis', images: [], attachments: [] });
-        await waitFor(() => expect(store.getState().textTurns.find(workflowOf)).toBeDefined());
-        const turn = store.getState().textTurns.find(workflowOf)!;
-        expect(turn.form).toEqual(workflowForm(proposal));
-        expect(dfSelectors.selectCanvasTarget(store.getState())).toEqual({ type: 'text', textId: turn.id });
-        expect(screen.queryByRole('region', { name: 'Workflow definition' })).toBeNull();
-        expect(store.getState().fileNodes).toHaveLength(0);
-        const revised = { content: `${proposal.content}\nparameters:\n  - name: target_date\n    type: text\n    required: true`,
-            definition: { ...proposal.definition, parameters: [{ name: 'target_date', type: 'text', required: true }] } };
-        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
-            yield { type: 'completion', status: 'success', content: { summary: 'Added the target date parameter.', form: workflowForm(revised) } };
-        });
-        act(() => store.dispatch(dfActions.queueAnalystTask({ text: 'Parameterize the target date', images: [], attachments: [] })));
-        await waitFor(() => expect(streamRequest).toHaveBeenCalledTimes(2));
-        expect(requestBody(1).session_state.textTurns).toEqual(expect.arrayContaining([expect.objectContaining({
-            content: 'Review the proposed workflow.', form: expect.objectContaining({ workflow: expect.objectContaining({ content: proposal.content }) }),
-        })]));
-        await waitFor(() => expect(store.getState().textTurns.filter(workflowOf)).toHaveLength(2));
-        const revisionTurn = store.getState().textTurns.find(item => workflowOf(item)?.content === revised.content)!;
-        expect(dfSelectors.selectCanvasTarget(store.getState())).toEqual({ type: 'text', textId: revisionTurn.id });
-        expect(workflowOf(store.getState().textTurns.find(item => item.id === turn.id))).toEqual(proposal);
-        act(() => store.dispatch(dfActions.queueAnalystTask({ text: 'Now add explicit source loading', images: [], attachments: [] })));
-        await waitFor(() => expect(streamRequest).toHaveBeenCalledTimes(3));
-        expect(requestBody(2).session_state.textTurns.filter((item: any) => item.form?.kind === 'workflow')
-            .map((item: any) => item.form.workflow.content)).toEqual([proposal.content, revised.content]);
-        expect(vi.mocked(streamRequest).mock.calls.every(([url]) => !String(url).includes('/workflows/run'))).toBe(true);
     });
 
     it.each([false, true])('keeps agent loading cards until the published table is registered (source: %s)', async includeSource => {
@@ -1592,32 +1553,26 @@ describe('Analyst landing attachment handoff', () => {
         expect(store.getState().focusedId).toBeUndefined();
     });
 
-    it('opens a persistent form and updates that artifact from a sanitized follow-up snapshot', async () => {
+    it.each([[true], [false]])('opens a setup file the agent wrote as its form, without sending form snapshots (auto_connect: %s, design-docs/82)', async (autoConnect) => {
         vi.mocked(streamRequest).mockImplementationOnce(async function* () {
-            yield { type: 'interact', form: { kind: 'connector', title: 'MySQL connection',
-                response: 'Review the connection form.', connector: { source_type: 'mysql' } } };
+            yield { type: 'tool_result', tool: 'create_file', status: 'ok', stdout: JSON.stringify({
+                path: 'files/nyc.connection.json', name: 'nyc.connection.json', display_name: 'NYC Open Data',
+                content_hash: 'first-hash', available_in_workspace: true,
+                setup: { kind: 'connection', status: { kind: 'connection', state: 'not_connected' },
+                    ...(autoConnect ? { auto_connect: true } : {}) },
+            }) };
+            yield { type: 'completion', status: 'success', content: { summary: 'Review the connection and click Connect.' } };
         });
-        const { store } = mountTask({ text: 'Connect MySQL', images: [], attachments: [] });
-        await waitFor(() => expect(store.getState().textTurns.some(turn => turn.form)).toBe(true));
-        const formId = store.getState().textTurns.find(turn => turn.form)!.id;
-        expect(dfSelectors.selectCanvasTarget(store.getState())).toEqual({ type: 'text', textId: formId });
-        act(() => {
-            store.dispatch(dfActions.initializeConnectorDraft({ id: formId, fields: ['host'] }));
-            store.dispatch(dfActions.updateDataLoaderConnectParams({ dataLoaderType: `connector-form:${formId}`,
-                params: { host: 'user.example', password: 'never-send', unknown: 'hidden' } }));
-        });
-        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
-            yield { type: 'interact', form: { kind: 'connector', form_id: formId, revision: 1,
-                patch: { host: 'agent.example' }, response: 'Review the suggested host.' } };
-        });
-        act(() => store.dispatch(dfActions.queueAnalystTask({ text: 'Change the host', images: [], attachments: [] })));
-        await waitFor(() => expect(store.getState().textTurns.some(turn => turn.content === 'Review the suggested host.')).toBe(true));
-        expect(requestBody(1).connector_form).toEqual({ form_id: formId, source_type: 'mysql',
-            status: 'pending', revision: 1, values: { host: 'user.example' } });
-        expect(JSON.stringify(requestBody(1))).not.toContain('never-send');
-        expect(store.getState().dataLoaderConnectParams[`connector-form:${formId}`].host).toBe('agent.example');
-        expect(store.getState().textTurns.filter(turn => turn.form)).toHaveLength(1);
-        expect(dfSelectors.selectCanvasTarget(store.getState())).toEqual({ type: 'text', textId: formId });
+        const { store } = mountTask({ text: 'Connect to data.cityofnewyork.us', images: [], attachments: [] });
+        await waitFor(() => expect(turnWith(store, turn => turn.content === 'Review the connection and click Connect.')).toBeDefined());
+        expect(store.getState().fileNodes).toMatchObject([{ path: 'nyc.connection.json', displayName: 'NYC Open Data' }]);
+        expect(dfSelectors.selectCanvasTarget(store.getState())).toEqual({ type: 'file', fileName: 'nyc.connection.json' });
+        // The setup lives in the file: nothing about a form rides on the request or the thread.
+        expect(requestBody()).not.toHaveProperty('connector_form');
+        expect(store.getState().textTurns.some(turn => turn.form)).toBe(false);
+        // The connection the agent proposed connects on its own (once, in this page only) when the server says so.
+        expect(takeAutoConnect('nyc.connection.json')).toBe(autoConnect);
+        expect(takeAutoConnect('nyc.connection.json')).toBe(false);
     });
 
     it.each([['approve', false], ['reject', false], ['approve', true], ['reject', true]] as const)('resumes a terminal proposal only after explicit %s (bypass: %s) and records its outcome', async (decision, unsandboxed) => {
@@ -1656,8 +1611,8 @@ describe('Analyst landing attachment handoff', () => {
             }
             yield { type: 'terminal_result', request: proposal,
                 result: decision === 'approve' ? { exit_code: 0, output: '/data/sales.csv' } : { rejected: true } } as any;
-            yield { type: 'interact', form: { kind: 'connector', title: 'Local data',
-                response: 'Review the discovered folder.', connector: { source_type: 'local_folder' } } } as any;
+            yield { type: 'interact', form: { kind: 'sessions', title: 'Local data',
+                response: 'Review the sessions.', sessions: { items: [] } } } as any;
         });
         fireEvent.click(screen.getByRole('button', { name: decision === 'approve' ? unsandboxed ? 'Run outside sandbox' : 'Run once' : 'Reject' }));
         await waitFor(() => expect(streamRequest).toHaveBeenCalledTimes(2));

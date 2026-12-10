@@ -25,7 +25,7 @@ import type { DataFormulatorState } from '../../app/dfSlice';
 import { textVar } from '../../app/layout';
 import { LOOKS, LOOK_NAMES, focusColor, frameColor, inkColor, lineColor, tableHeaderSurface, type Look } from '../../app/look';
 import { createDfTheme } from '../../app/theme';
-import { ambientShadow, borderColor, canvasPattern, cardRadius, identText, metaText, quietText, selectionMark, ink, weight } from '../../app/tokens';
+import { ambientShadow, borderColor, canvasPattern, cardRadius, identText, metaText, quietText, selectionOutline, ink, weight } from '../../app/tokens';
 import { ToolsChipFace } from '../ToolsAccess';
 import type { InteractionEntry } from '../ComponentType';
 import { InteractionEntryCard } from '../../views/InteractionEntryCard';
@@ -72,11 +72,11 @@ const LookColumn: React.FC = () => {
                 <Typography sx={{ fontSize: textVar.xs, color: 'text.secondary' }}>Which stocks gained or lost most from the shared start?</Typography>
                 <ThreadArtifactCard artifactType="table" title="Indexed Stock Performance" selected={false} onClick={() => {}} />
                 <ThreadArtifactCard artifactType="report" title="Equity performance review" notes="Report" selected={false} onClick={() => {}} />
-                <Box sx={{ '& .selected-artifact-card': { ...selectionMark('var(--artifact-selection-color)', 1), borderColor: 'transparent' } }}>
+                <Box sx={{ '& .selected-artifact-card': { ...selectionOutline('var(--artifact-selection-color)', 1), borderColor: 'transparent' } }}>
                     <ThreadArtifactCard artifactType="table" title="Selected artifact" selected onClick={() => {}} />
                 </Box>
                 <Box sx={{ position: 'relative', height: 40, border: `1px solid ${borderColor.component}`, borderRadius: cardRadius('6px'),
-                    ...selectionMark(focusColor(theme, theme.palette.primary), 1), display: 'flex', alignItems: 'center', px: 1, fontSize: textVar.xs }}>
+                    ...selectionOutline(focusColor(theme, theme.palette.primary), 1), display: 'flex', alignItems: 'center', px: 1, fontSize: textVar.xs }}>
                     selected chart card
                 </Box>
             </Box>

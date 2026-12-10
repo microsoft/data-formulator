@@ -58,6 +58,13 @@ def move_of(step: Step | None) -> str:
     if name in ("create_data", "update_data"):
         return "data"
     if name in ("create_file", "edit_file"):
+        # Setup files (design-docs/82): a connection, a workflow (with its schedule), MCP servers.
+        if ".connection.json" in detail:
+            return "connect"
+        if ".workflow.yaml" in detail:
+            return "schedule" if "schedule:" in detail else "workflow"
+        if ".mcp.json" in detail:
+            return "mcp"
         if "notes/" in detail:
             return "note"
         if name == "create_file" and ".py" in detail:

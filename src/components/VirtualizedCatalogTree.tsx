@@ -18,7 +18,7 @@ import React, { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FixedSizeList, ListChildComponentProps } from 'react-window';
 import { Virtuoso } from 'react-virtuoso';
-import { Box, CircularProgress, Tooltip, Typography, useTheme } from '@mui/material';
+import { alpha, Box, CircularProgress, Tooltip, Typography, useTheme } from '@mui/material';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
 import CheckIcon from '@mui/icons-material/Check';
 import CheckBoxIcon from '@mui/icons-material/CheckBox';
@@ -184,7 +184,7 @@ function CatalogRowInner({ row, style, data }: { row: FlatRow; style?: React.CSS
         return (
             <div style={style}>
                 <Box sx={{ pl: placeholderPadLeft, display: 'flex', alignItems: 'center', height: '100%' }}>
-                    <Typography sx={{ fontSize: textVar.xs, color: 'text.disabled', fontStyle: 'italic' }}>Loading…</Typography>
+                    <Typography sx={{ fontSize: textVar.sm, color: 'text.disabled', fontStyle: 'italic' }}>Loading…</Typography>
                 </Box>
             </div>
         );
@@ -291,7 +291,10 @@ function CatalogRowInner({ row, style, data }: { row: FlatRow; style?: React.CSS
                             '&:hover .cat-slot-glyph': { display: 'none' },
                             '&:hover .cat-slot-check': { display: 'flex' },
                         } : {}),
-                        ...(isSelected ? { backgroundColor: theme.palette.action.selected, fontWeight: weight(500) } : {}),
+                        // The selection look of source lists (Load Data's connector types, the source navigator).
+                        ...(isSelected ? { backgroundColor: alpha(theme.palette.primary.main, 0.08), color: 'primary.main', fontWeight: weight(500),
+                            '&:hover': { backgroundColor: alpha(theme.palette.primary.main, 0.08) },
+                            '& .cat-slot-glyph .MuiSvgIcon-root': { color: 'primary.main', opacity: 1 } } : {}),
                     }}
                 >
                     {/* Single leading glyph (slot) — chevron for namespaces,
@@ -344,20 +347,21 @@ function CatalogRowInner({ row, style, data }: { row: FlatRow; style?: React.CSS
                         )}
                     </Box>
                     {/* Label */}
-                    <Typography noWrap component="span" sx={{ flex: 1, minWidth: 0, fontSize: textVar.md }}>
-                        {node.name}
+                    <Typography noWrap component="span" title={node.metadata?.display_name ? `${node.metadata.display_name} (${node.name})` : undefined}
+                        sx={{ flex: 1, minWidth: 0, fontSize: textVar.md }}>
+                        {node.metadata?.display_name || node.name}
                     </Typography>
                     {isPreviewLoading && <CircularProgress size={iconVar.sm} sx={{ flexShrink: 0, color: 'text.disabled' }} />}
                     {/* Loaded check */}
                     {(loaded || groupLoaded) && <CheckIcon sx={{ fontSize: iconVar.sm, color: 'success.main', flexShrink: 0 }} />}
                     {/* Row count */}
                     {isTable && node.metadata?.row_count != null && (
-                        <Typography component="span" sx={{ fontSize: textVar.xs, color: 'text.disabled', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                        <Typography component="span" sx={{ fontSize: textVar.sm, color: 'text.disabled', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                             {Number(node.metadata.row_count).toLocaleString()}
                         </Typography>
                     )}
                     {isTable && node.metadata?.query_model === 'semantic' && (
-                        <Typography component="span" sx={{ fontSize: textVar.xs, color: 'text.disabled', flexShrink: 0 }}>
+                        <Typography component="span" sx={{ fontSize: textVar.sm, color: 'text.disabled', flexShrink: 0 }}>
                             {t('sidebar.semanticTag')}
                         </Typography>
                     )}

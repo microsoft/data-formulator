@@ -323,7 +323,7 @@ it('opens source notes from the footer, apart from legends, and keeps selection 
 
 it('shows source-only maps without an empty legend and preserves source notes in still pictures', async () => {
     const spec = parseMapSpec(JSON.stringify({
-        view: { basemap: 'none' }, source: 'Example source and caveat.',
+        view: { borders: false }, source: 'Example source and caveat.',
         data: { d: { values: pipelineRows } },
         layers: [{ id: 'p', type: 'points', data: 'd', lon: 'lon', lat: 'lat' }],
     })).spec!;
@@ -359,7 +359,7 @@ it('locates a searched place and returns to the whole map when the search is cle
 
 it('draws a flat world without a sea-coloured oval (land on the page, or water filling the frame) and a globe on the page', async () => {
     const world = (style?: string, projection?: string) => parseMapSpec(JSON.stringify({ ...JSON.parse(JSON.stringify(map)),
-        view: { basemap: 'world', fit: 'basemap', ...(style ? { style } : {}), ...(projection ? { projection } : {}) } })).spec!;
+        view: { area: 'world', ...(style ? { style } : {}), ...(projection ? { projection } : {}) } })).spec!;
     for (const [style, projection, ovals, background] of [[undefined, undefined, 0, 'rgb(29, 34, 39)'], ['light', undefined, 0, 'rgb(255, 255, 255)'],
         ['atlas', undefined, 0, 'rgb(219, 233, 242)'], [undefined, 'orthographic', 1, 'rgb(21, 24, 27)'], ['atlas', 'orthographic', 1, 'rgb(255, 255, 255)']] as const) {
         const { container, unmount } = render(<MapView spec={world(style, projection)} data={{ d: rows }} geoSets={{ countries }} />);
@@ -371,7 +371,7 @@ it('draws a flat world without a sea-coloured oval (land on the page, or water f
 });
 
 it('points vector arrows along their heading and shows flow direction', async () => {
-    const wind = parseMapSpec(JSON.stringify({ view: { basemap: 'world', projection: 'equirectangular' }, data: { w: { values: [
+    const wind = parseMapSpec(JSON.stringify({ view: { projection: 'equirectangular' }, data: { w: { values: [
         { lon: 0, lat: 0, u: 5, v: 0 }, { lon: 10, lat: 10, u: 0, v: -5 },
     ] } }, layers: [{ id: 'w', type: 'vectors', data: 'w', lon: 'lon', lat: 'lat', u: 'u', v: 'v' }] })).spec!;
     const { container, unmount } = render(<MapView spec={wind} data={{ w: wind.data.w.values as never }} geoSets={{ countries }} />);
@@ -384,7 +384,7 @@ it('points vector arrows along their heading and shows flow direction', async ()
     expect(arrows[1][3]).toBeGreaterThan(arrows[1][1]);
     unmount();
 
-    const flows = (direction: string) => parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { f: { values: [{ a: 'France', b: 'Brazil', n: 5 }] } },
+    const flows = (direction: string) => parseMapSpec(JSON.stringify({ view: {}, data: { f: { values: [{ a: 'France', b: 'Brazil', n: 5 }] } },
         layers: [{ id: 'f', type: 'flows', data: 'f', from: { key: 'a' }, to: { key: 'b' }, size: { field: 'n' }, direction }] })).spec!;
     for (const [direction, check] of [
         ['arrow', (root: HTMLElement) => {
@@ -417,7 +417,7 @@ it('points vector arrows along their heading and shows flow direction', async ()
 
 it('marks an unnamed flow’s end by its head alone, and lays a point layer beneath the arrows whatever its place in the list', async () => {
     const tracks = [{ x0: -97, y0: 35, x1: -95, y1: 36, n: 5 }, { x0: -90, y0: 33, x1: -87, y1: 34.5, n: 9 }];
-    const spec = parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { t: { values: tracks } },
+    const spec = parseMapSpec(JSON.stringify({ view: {}, data: { t: { values: tracks } },
         layers: [
             { id: 'paths', type: 'flows', data: 't', from: { lon: 'x0', lat: 'y0' }, to: { lon: 'x1', lat: 'y1' }, size: { field: 'n' }, direction: 'arrow' },
             { id: 'lift', type: 'points', data: 't', lon: 'x1', lat: 'y1' },
@@ -432,7 +432,7 @@ it('marks an unnamed flow’s end by its head alone, and lays a point layer bene
     unmount();
 
     // With a touchdown layer too, the flows draw no dot of their own: each end is already marked.
-    const both = parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { t: { values: tracks } },
+    const both = parseMapSpec(JSON.stringify({ view: {}, data: { t: { values: tracks } },
         layers: [...JSON.parse(JSON.stringify(spec.layers)), { id: 'touch', type: 'points', data: 't', lon: 'x0', lat: 'y0' }] })).spec!;
     const marked = render(<MapView spec={both} data={{ t: tracks }} geoSets={{ countries }} />);
     await flush();
@@ -442,7 +442,7 @@ it('marks an unnamed flow’s end by its head alone, and lays a point layer bene
 
 it('checks every value of a checklist once its rows arrive, though it first drew with none', async () => {
     const rows = [{ lon: 0, lat: 0, kind: 'a' }, { lon: 10, lat: 10, kind: 'b' }];
-    const spec = parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { p: { values: rows } },
+    const spec = parseMapSpec(JSON.stringify({ view: {}, data: { p: { values: rows } },
         layers: [{ id: 'p', type: 'points', data: 'p', lon: 'lon', lat: 'lat' }],
         controls: [{ type: 'checkboxes', field: 'kind', data: 'p' }] })).spec!;
     const view = render(<MapView spec={spec} data={{ p: [] }} geoSets={{ countries }} />);
@@ -459,7 +459,7 @@ it('fans the heads of flows arriving at one place round a ring, and keeps heads 
         return { x0: 10 + 25 * Math.cos(angle), y0: 20 + 18 * Math.sin(angle), x1: 10, y1: 20, n: index + 1 };
     });
     const draw = async (rows: Record<string, number>[]) => {
-        const spec = parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { f: { values: rows } },
+        const spec = parseMapSpec(JSON.stringify({ view: {}, data: { f: { values: rows } },
             layers: [{ id: 'f', type: 'flows', data: 'f', from: { lon: 'x0', lat: 'y0' }, to: { lon: 'x1', lat: 'y1' }, size: { field: 'n' }, direction: 'arrow' }] })).spec!;
         const view = render(<MapView spec={spec} data={{ f: rows }} geoSets={{ countries }} />);
         await flush();
@@ -479,7 +479,7 @@ it('names the most salient regions first, within a budget of the plot’s area',
     const names = ['France', 'Brazil', 'China', 'India', 'Canada', 'Australia', 'Mexico', 'Germany', 'Spain', 'Italy', 'Egypt', 'Kenya', 'Japan', 'Peru',
         'Chile', 'Argentina', 'Nigeria', 'Russia', 'Turkey', 'Iran'];
     const rows = names.map((country, index) => ({ country, v: index }));
-    const spec = parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { d: { values: rows } },
+    const spec = parseMapSpec(JSON.stringify({ view: {}, data: { d: { values: rows } },
         layers: [{ id: 'c', type: 'regions', data: 'd', key: 'country', color: { field: 'v' }, text: 'country' }] })).spec!;
     panelSize = { width: 400, height: 300 };
     const { container, unmount } = render(<MapView spec={spec} data={{ d: rows }} geoSets={{ countries }} />);
@@ -493,7 +493,7 @@ it('names the most salient regions first, within a budget of the plot’s area',
 });
 
 it('switches a world map between flat and globe without changing the saved spec', async () => {
-    const world = parseMapSpec(JSON.stringify({ ...JSON.parse(JSON.stringify(map)), view: { basemap: 'world' } })).spec!;
+    const world = parseMapSpec(JSON.stringify({ ...JSON.parse(JSON.stringify(map)), view: {} })).spec!;
     const { container } = render(<MapView spec={world} data={{ d: rows }} geoSets={{ countries }} />);
     await flush();
     expect(container.querySelectorAll('.df-map-ocean path')).toHaveLength(0);
@@ -506,10 +506,10 @@ it('switches a world map between flat and globe without changing the saved spec'
     expect(container.querySelectorAll('.df-map-ocean path')).toHaveLength(0);
 });
 
-it('draws a map on light street tiles in the light look unless it names a style', async () => {
+it('draws a street map in the look of its streets: light streets light, dark streets dark', async () => {
     const places = [{ name: 'Oakland', lon: -122.2, lat: 37.75 }];
-    const titleColor = async (tiles: string) => {
-        const spec = parseMapSpec(JSON.stringify({ title: 'Places', view: { basemap: 'world', tiles },
+    const titleColor = async (streets: string, style?: string) => {
+        const spec = parseMapSpec(JSON.stringify({ title: 'Places', view: { streets, ...(style ? { style } : {}) },
             data: { p: { values: places } }, layers: [{ id: 'p', type: 'points', data: 'p', lon: 'lon', lat: 'lat' }] })).spec!;
         const { unmount } = render(<MapView spec={spec} data={{ p: places }} geoSets={{ countries }} />);
         await flush();
@@ -519,11 +519,13 @@ it('draws a map on light street tiles in the light look unless it names a style'
     };
     expect(await titleColor('dark')).toBe('rgb(232, 234, 236)');
     expect(await titleColor('light')).not.toBe('rgb(232, 234, 236)');
+    // The street map sets the tone: the drawn map's style waits unused.
+    expect(await titleColor('dark', 'light')).toBe('rgb(232, 234, 236)');
 });
 
 it('keeps the street tiles it has under a new zoom level until that level loads', async () => {
-    const places = [{ name: 'Oakland', lon: -122.2, lat: 37.75 }];
-    const spec = parseMapSpec(JSON.stringify({ title: 'Places', view: { basemap: 'world', tiles: 'light' },
+    const places = [{ name: 'Oakland', lon: -122.2, lat: 37.75 }, { name: 'Berkeley', lon: -122.27, lat: 37.87 }];
+    const spec = parseMapSpec(JSON.stringify({ title: 'Places', view: { streets: 'light' },
         data: { p: { values: places } }, layers: [{ id: 'p', type: 'points', data: 'p', lon: 'lon', lat: 'lat' }] })).spec!;
     const { container, unmount } = render(<MapView spec={spec} data={{ p: places }} geoSets={{ countries }} />);
     await flush();
@@ -552,6 +554,77 @@ it('keeps the street tiles it has under a new zoom level until that level loads'
     tiles().filter(image => level(image) === next).forEach(image => image.dispatchEvent(new Event('load')));
     expect(levels()).toEqual([next]);
     unmount();
+});
+
+it('pins a street map round the place it frames: it zooms out to the region round it, no further, and the streets cover the panel', async () => {
+    const places = [{ name: 'Oakland', lon: -122.2, lat: 37.75 }, { name: 'Berkeley', lon: -122.27, lat: 37.87 }];
+    const spec = parseMapSpec(JSON.stringify({ title: 'Places', view: { streets: 'light' },
+        data: { p: { values: places } }, layers: [{ id: 'p', type: 'points', data: 'p', lon: 'lon', lat: 'lat' }] })).spec!;
+    const { container, unmount } = render(<MapView spec={spec} data={{ p: places }} geoSets={{ countries }} />);
+    await flush();
+    const tiles = () => Array.from(container.querySelectorAll<SVGImageElement>('.df-map-tiles > g:last-child image'));
+    const level = () => Number(tiles()[0].getAttribute('href')!.match(/tile\/(\d+)\//)![1]);
+    const opened = level();
+    for (let index = 0; index < 6; index++) {
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+        await act(() => new Promise(resolve => setTimeout(resolve, 300)));
+    }
+    await flush();
+    // Six steps out would reach the world; pinned, it stops at the region round the bay (web-map zoom 8).
+    expect(opened).toBeGreaterThan(9);
+    expect(level()).toBeGreaterThanOrEqual(7);
+    const svg = container.querySelector('svg')!;
+    const [width, height] = [Number(svg.getAttribute('width')), Number(svg.getAttribute('height'))];
+    const edge = (attribute: 'x' | 'y', size: 'width' | 'height') => [Math.min(...tiles().map(image => Number(image.getAttribute(attribute)))),
+        Math.max(...tiles().map(image => Number(image.getAttribute(attribute)) + Number(image.getAttribute(size))))];
+    const [top, bottom] = edge('y', 'height');
+    const [left, right] = edge('x', 'width');
+    expect([top <= 0.5, bottom >= height - 0.5, left <= 0.5, right >= width - 0.5]).toEqual([true, true, true, true]);
+    unmount();
+});
+
+it('stands points firmer over a street map: nearly opaque and ringed, where a drawn map leaves them soft', async () => {
+    const places = [{ lon: -122.33, lat: 47.6 }, { lon: -122.2, lat: 47.61 }];
+    const point = async (view: object) => {
+        const spec = parseMapSpec(JSON.stringify({ view, data: { p: { values: places } }, layers: [{ id: 'p', type: 'points', data: 'p', lon: 'lon', lat: 'lat' }] })).spec!;
+        const { container, unmount } = render(<MapView spec={spec} data={{ p: places }} geoSets={{ countries }} />);
+        await flush();
+        const circle = container.querySelector('circle.df-map-point')!;
+        const look = [circle.getAttribute('fill-opacity'), circle.getAttribute('stroke')];
+        unmount();
+        return look;
+    };
+    expect(await point({ streets: 'lines' })).toEqual(['0.95', '#ffffff']);
+    expect(await point({ style: 'light' })).toEqual(['0.85', 'none']);
+});
+
+it('frames a walk round a campus by itself, at street level', async () => {
+    const stops = [{ lon: -122.1419, lat: 47.6396 }, { lon: -122.1385, lat: 47.6420 }, { lon: -122.1368, lat: 47.6412 }, { lon: -122.1390, lat: 47.6388 }];
+    const spec = parseMapSpec(JSON.stringify({ view: { streets: 'light' }, data: { s: { values: stops } },
+        layers: [{ id: 's', type: 'points', data: 's', lon: 'lon', lat: 'lat' }] })).spec!;
+    const { container, unmount } = render(<MapView spec={spec} data={{ s: stops }} geoSets={{ countries }} />);
+    await flush();
+    const tile = container.querySelector<SVGImageElement>('.df-map-tiles image')!;
+    // About 400 m of campus fills the panel: the tiles are at a street level, not a city's.
+    expect(Number(tile.getAttribute('href')!.match(/tile\/(\d+)\//)![1])).toBeGreaterThanOrEqual(15);
+    unmount();
+});
+
+it('isolates a drawn map\'s places: the outside faded, or left out with its borders', async () => {
+    const land = async (outside?: string) => {
+        const spec = parseMapSpec(JSON.stringify({ view: { area: ['FRA'], ...(outside ? { outside } : {}) }, data: {}, layers: [] })).spec!;
+        const { container, unmount } = render(<MapView spec={spec} data={{}} geoSets={{ countries }} />);
+        await flush();
+        const paths = Array.from(container.querySelectorAll<SVGPathElement>('.df-map-land path'));
+        const result = { drawn: paths.length, faded: paths.filter(path => path.getAttribute('fill-opacity')).length,
+            borders: container.querySelectorAll('.df-map-borders path').length };
+        unmount();
+        return result;
+    };
+    const faded = await land();
+    expect(faded.faded).toBe(faded.drawn - 1);
+    // Hidden: France alone, drawn by its own outline (the world's borders would run on through empty space).
+    expect(await land('hidden')).toEqual({ drawn: 1, faded: 0, borders: 1 });
 });
 
 it('names marks close together that share a name once', async () => {
@@ -690,7 +763,7 @@ it.each([true, false])('shows either overview or detail, restoring the overview 
 it.each(['equalEarth', 'orthographic'] as const)('keeps %s maps naturally sized and nearly centered even under crowded panels', projection => {
     const spec = pipelineMap();
     const geoSets = { countries };
-    const scene: Scene = { view: { ...spec.view, projection }, basemap: countries,
+    const scene: Scene = { view: { ...spec.view, projection }, geography: countries,
         models: spec.layers.map(layer => buildLayer(spec, layer, { d: pipelineRows }, {}, geoSets)),
         selection: null, hidden: {}, highlight: null, interactive: true };
     const renderer = new MapRenderer(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), document.createElement('canvas'),
@@ -886,7 +959,7 @@ it('folds the legend into a chip on a small interactive map, and keeps a compact
 it('keeps a set centre and zoom on a flat web map when it redraws', async () => {
     panelSize = { width: 900, height: 600 };
     const places = [{ name: 'Oakland', lon: -122.2, lat: 37.75 }];
-    const spec = parseMapSpec(JSON.stringify({ view: { basemap: 'world', projection: 'mercator', center: [-122.2, 37.75], zoom: 8 },
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator', center: [-122.2, 37.75], zoom: 8 },
         data: { p: { values: places } }, layers: [{ id: 'p', type: 'points', data: 'p', lon: 'lon', lat: 'lat' }] })).spec!;
     const { container, rerender, unmount } = render(<MapView spec={spec} data={{ p: places }} geoSets={{ countries }} />);
     await flush();
@@ -900,7 +973,7 @@ it('keeps a set centre and zoom on a flat web map when it redraws', async () => 
 
 it('draws bubbles on a globe as circles on the sphere, clipped at the horizon', async () => {
     const places = [{ name: 'Front', lon: 0, lat: 0, n: 10 }, { name: 'Edge', lon: 85, lat: 0, n: 10 }];
-    const globe = parseMapSpec(JSON.stringify({ view: { basemap: 'world', projection: 'orthographic', rotate: [0, 0, 0] }, data: { p: { values: places } },
+    const globe = parseMapSpec(JSON.stringify({ view: { projection: 'orthographic', rotate: [0, 0, 0] }, data: { p: { values: places } },
         layers: [{ id: 'b', type: 'bubbles', data: 'p', lon: 'lon', lat: 'lat', size: { field: 'n', max: 30 } }] })).spec!;
     const { container } = render(<MapView spec={globe} data={{ p: places }} geoSets={{ countries }} />);
     await flush();
@@ -921,7 +994,7 @@ it('draws bubbles on a globe as circles on the sphere, clipped at the horizon', 
 });
 
 it('draws small flows over large ones, each on its own casing, and fades only crowded maps', async () => {
-    const flowsOf = (rows: Record<string, unknown>[]) => parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { f: { values: rows } },
+    const flowsOf = (rows: Record<string, unknown>[]) => parseMapSpec(JSON.stringify({ view: {}, data: { f: { values: rows } },
         layers: [{ id: 'f', type: 'flows', data: 'f', from: { lon: 'x0', lat: 'y0' }, to: { lon: 'x1', lat: 'y1' }, size: { field: 'n' }, direction: 'arrow' }] })).spec!;
     const few = [{ x0: 0, y0: 0, x1: 30, y1: 10, n: 4 }, { x0: 0, y0: 0, x1: 30, y1: -10, n: 10 }, { x0: 5, y0: 5, x1: -30, y1: 20, n: 7 }];
     const { container, unmount } = render(<MapView spec={flowsOf(few)} data={{ f: few }} geoSets={{ countries }} />);
@@ -972,7 +1045,7 @@ it('turns a flat world to the Pacific-centred view when that cuts fewer routes, 
 });
 
 it('uses World Bank boundaries: areas of non-determined status apart from countries, their borders dotted', async () => {
-    const { container } = render(<MapView spec={parseMapSpec(JSON.stringify({ view: { basemap: 'world', style: 'light' }, data: {}, layers: [] })).spec!} data={{}} geoSets={{ countries }} />);
+    const { container } = render(<MapView spec={parseMapSpec(JSON.stringify({ view: { style: 'light' }, data: {}, layers: [] })).spec!} data={{}} geoSets={{ countries }} />);
     await flush();
     // The UN depiction: Taiwan is part of China, Crimea of Ukraine; Jammu and Kashmir and Western Sahara stand apart.
     expect(countries.byId.has('TWN')).toBe(false);
@@ -1017,10 +1090,10 @@ describe('a space\'s own world boundaries (the UN\'s)', () => {
     const un = boundarySet(document as never, 'countries', source);
     beforeAll(() => setWorldBoundaries(source));
     afterAll(() => setWorldBoundaries(null));
-    const view = (extra: object = {}) => parseMapSpec(JSON.stringify({ view: { basemap: 'world', style: 'light', ...extra }, data: {}, layers: [] })).spec!;
+    const view = (extra: object = {}) => parseMapSpec(JSON.stringify({ view: { style: 'light', ...extra }, data: {}, layers: [] })).spec!;
 
     it('draws in its projection, with its undetermined boundaries dashed and the Line of Control dotted', async () => {
-        expect(viewProjection({ basemap: 'world' })).toBe('eckert4');
+        expect(viewProjection({})).toBe('eckert4');
         expect(un.byId.get('FLK')?.properties.name).toMatch(/ \*$/);
         expect(un.byId.get('NDLSA-Jammu-and-Kashmir')?.properties.ndlsa).toBe(true);
         const { container } = render(<MapView spec={view()} data={{}} geoSets={{ countries: un }} />);
@@ -1062,7 +1135,7 @@ it('colours hexagon counts piled into a few cells by their logarithm, so the res
     // One cell of 2,000 finds among cells of a handful each.
     const finds = [...Array.from({ length: 2000 }, () => ({ lon: 0, lat: -80 })),
         ...Array.from({ length: 30 }, (_, index) => Array.from({ length: 1 + (index % 4) }, () => ({ lon: -150 + 10 * index, lat: 30 }))).flat()];
-    const spec = parseMapSpec(JSON.stringify({ view: { basemap: 'world' }, data: { p: { values: finds } },
+    const spec = parseMapSpec(JSON.stringify({ view: {}, data: { p: { values: finds } },
         layers: [{ id: 'h', type: 'hexbin', data: 'p', lon: 'lon', lat: 'lat', radius: 8 }] })).spec!;
     const { container, unmount } = render(<MapView spec={spec} data={{ p: finds }} geoSets={{ countries }} />);
     await flush();
@@ -1089,17 +1162,17 @@ it('draws boundaries in the detail chosen for the scale of each draw, so a world
         .find(path => (path as unknown as { __data__: { regionId?: string } }).__data__.regionId === 'FRA')!.getAttribute('d')!;
     try {
         renderer.setSize(900, 600);
-        const scene = (view: Scene['view']): Scene => ({ view, basemap: countries, models, selection: null, hidden: {}, highlight: null, interactive: true, detail });
+        const scene = (view: Scene['view']): Scene => ({ view, geography: countries, models, selection: null, hidden: {}, highlight: null, interactive: true, detail });
         // The whole world, then framed on France (its data), then the world again.
-        renderer.update(scene({ projection: 'equalEarth', fit: 'basemap' }), false);
+        renderer.update(scene({ projection: 'equalEarth', area: 'world' }), false);
         renderer.drawNow();
         expect(Math.max(...scales)).toBeLessThan(10000);
         expect(france().length).toBeGreaterThan(200);
-        renderer.update(scene({ projection: 'equalEarth', fit: 'data' }), false);
+        renderer.update(scene({ projection: 'equalEarth' }), false);
         renderer.drawNow();
         expect(Math.max(...scales)).toBeGreaterThan(10000);
         expect(france().length).toBeLessThan(80);
-        renderer.update(scene({ projection: 'equalEarth', fit: 'basemap' }), false);
+        renderer.update(scene({ projection: 'equalEarth', area: 'world' }), false);
         renderer.drawNow();
         expect(france().length).toBeGreaterThan(200);
     } finally {
@@ -1130,7 +1203,7 @@ it('keeps a zoomed-in view when a panel resizes, and refits to the panels once t
     try {
         renderer.setSize(900, 600);
         const scene = (obstacles: [number, number, number, number][]): Scene =>
-            ({ view: spec.view, basemap: countries, models, selection: null, hidden: {}, highlight: null, interactive: true, obstacles });
+            ({ view: spec.view, geography: countries, models, selection: null, hidden: {}, highlight: null, interactive: true, obstacles });
         renderer.update(scene([[16, 12, 300, 200]]), false);
         renderer.drawNow();
         // A zoom the viewer made (as d3-zoom stores it on the svg), then a legend grows a line.

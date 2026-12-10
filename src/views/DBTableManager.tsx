@@ -111,6 +111,9 @@ export const DataLoaderForm: React.FC<{
     authInstructions: string,
     connectorId?: string,
     autoConnect?: boolean,
+    /** Connect once, as soon as every required setting is filled and no secret is needed; returns whether to (it may
+     *  consume a one-time request). For a connection the agent proposed (design-docs/82). */
+    takeConnectNow?: () => boolean,
     /** When true, attempt SSO token passthrough on mount (no popup). */
     ssoAutoConnect?: boolean,
     delegatedLogin?: { login_url: string; label?: string; params?: string[] } | null,
@@ -150,7 +153,7 @@ export const DataLoaderForm: React.FC<{
     /** Hands the user to the data agent chat with a seeded question when they
      *  get stuck on setup. Omitted inside the chat card itself. */
     onAskAgent?: (prompt: string) => void,
-}> = ({dataLoaderType, loaderType, paramDefs, authInstructions, connectorId, autoConnect, ssoAutoConnect, delegatedLogin, authMode, authPaths = [], formTitle, formFieldsBefore, onImport, onFinish, onConnected, onStageConnection, actionContainer, initialConnectionParams, configuredParams, onBusyChange, onBeforeConnect, onConnectionFailed, hasStoredCredentials, compact = false, comfortableSpacing = false, hideInstructions = false, initialSensitiveParams, onAskAgent}) => {
+}> = ({dataLoaderType, loaderType, paramDefs, authInstructions, connectorId, autoConnect, takeConnectNow, ssoAutoConnect, delegatedLogin, authMode, authPaths = [], formTitle, formFieldsBefore, onImport, onFinish, onConnected, onStageConnection, actionContainer, initialConnectionParams, configuredParams, onBusyChange, onBeforeConnect, onConnectionFailed, hasStoredCredentials, compact = false, comfortableSpacing = false, hideInstructions = false, initialSensitiveParams, onAskAgent}) => {
     const { t } = useTranslation();
     const reduxDispatch = useDispatch<AppDispatch>();
     const [installationParams, setInstallationParams] = useState<Record<string, string>>(initialConnectionParams || {});
@@ -784,6 +787,18 @@ export const DataLoaderForm: React.FC<{
             }
         })();
     }, [autoConnect, ssoAutoConnect, connectorId]);
+
+    // A proposed connection that needs nothing from the user connects on its own, once.
+    const connectNowTried = useRef(false);
+    useEffect(() => {
+        if (!takeConnectNow || connectNowTried.current || isConnecting) return;
+        const missing = paramDefs.some(param => param.required && param.tier !== 'auth' && !(param.sensitive || param.type === 'password')
+            && !String(params[param.name] ?? '').trim());
+        const needsSecret = paramDefs.some(param => param.required && (param.sensitive || param.type === 'password'));
+        if (missing || needsSecret) return;
+        connectNowTried.current = true;
+        if (takeConnectNow()) void connectAndListTables();
+    }, [takeConnectNow, params, paramDefs, isConnecting, connectAndListTables]);
 
     // Wide surfaces read the guide beside the form; the chat card keeps it collapsed below.
     const showSideGuide = !compact && !!setupDetailsContent;

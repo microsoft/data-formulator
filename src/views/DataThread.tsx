@@ -40,8 +40,6 @@ import { loadTable } from '../app/tableThunks';
 import { AppDispatch } from '../app/store';
 import { WorkflowProgress } from './WorkflowPanel';
 import { formArtifactStatus } from '../app/setupForms';
-import { requestToolsDialog } from '../app/toolsSettings';
-import { mcpFormDone } from '../components/McpProposal';
 import { WorkflowIcon } from '../components/FunComponents';
 import { createExternalTableReference, externalReferenceTitle, loadsAsConnectorReference, isSemanticConnectorTable, deleteWorkspaceFile, importConnectorFile, listWorkspaceFiles, onWorkspaceFilesChanged, type WorkspaceFile } from '../app/workspaceService';
 import dfLogo from '../assets/df-logo.svg';
@@ -84,7 +82,8 @@ import CodeIcon from '@mui/icons-material/Code';
 
 import { alpha } from '@mui/material/styles';
 
-import { buildTableCard, buildTableRefChip, buildChartCards, BuildTableCardProps, ThreadArtifactCard, ArtifactDeleteButton, ThreadChipGroup, ThreadChip } from './DataThreadCards';
+import { buildTableCard, buildTableRefChip, buildChartCards, BuildTableCardProps, ThreadArtifactCard, ArtifactDeleteButton, ThreadChipGroup, ThreadChip, SetupFileTitle } from './DataThreadCards';
+import { setupFileKind } from '../app/setupFiles';
 import { SourceTableShelf, useFittingItems } from './SourceTableShelf';
 import { UnifiedDataUploadDialog } from './UnifiedDataUploadDialog';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
@@ -106,7 +105,7 @@ import SearchIcon from '@mui/icons-material/Search';
 import AutoGraphIcon from '@mui/icons-material/AutoGraph';
 import CallMergeIcon from '@mui/icons-material/CallMerge';
 
-import { transition, radius, borderColor, cardRadius, conversationWidth, iconTone, metaText, quietText, selectionMark, selectionOutline, ink, paper, weight } from '../app/tokens';
+import { transition, radius, borderColor, cardRadius, conversationWidth, iconTone, metaText, quietText, selectionOutline, ink, paper, weight } from '../app/tokens';
 import { focusColor, quietOffChainSteps } from '../app/look';
 import { StepMarker } from '../components/look/StepMarker';
 import { fileGlyphKind, type GlyphKind } from '../components/look/SharpGlyphs';
@@ -597,7 +596,7 @@ const ThreadResponseCard: FC<ThreadResponseCardProps> = ({
                 padding: '4px 8px 4px 6px',
                 width: '100%',
                 borderRadius: cardRadius('6px'),
-                ...(selected ? selectionMark(focusColor(theme, theme.palette.primary)) : { boxShadow: 'none' }),
+                ...(selected ? selectionOutline(focusColor(theme, theme.palette.primary)) : { boxShadow: 'none' }),
                 backgroundColor: 'transparent',
                 '&:hover': {
                     backgroundColor: selected ? 'transparent' : 'action.hover',
@@ -1033,7 +1032,11 @@ let SingleThreadGroupView: FC<{
                         preview={isApp ? <AppMiniature path={file.path} version={file.contentHash} /> : undefined} notes={file.notes}
                         onClick={() => dispatch(dfActions.setFocused({ type: 'file', fileName: file.path }))}
                         actions={<ArtifactDeleteButton label={t('dataThread.deleteFile', { defaultValue: 'Delete file' })}
-                            disabled={deletingFiles.has(file.path)} onClick={() => void deleteFile(file.path)} />} />
+                            disabled={deletingFiles.has(file.path)} onClick={() => void deleteFile(file.path)} />}>
+                        {/* A setup file shows whether it took effect, computed now from the user's setup (design-docs/82). */}
+                        {setupFileKind(file.path)
+                            ? <SetupFileTitle title={file.displayName} fileName={file.path} contentHash={file.contentHash} /> : undefined}
+                    </ThreadArtifactCard>
                 </Box>,
         });
     };
@@ -1125,10 +1128,7 @@ let SingleThreadGroupView: FC<{
         // message it was brought to is the one selected.
         const isFocused = open ? open.selected : !toolSelection && ((focusedId?.type === 'text' && focusedId.textId === turn.id)
             || (focusedId?.type === 'conversation' && focusedId.anchorId === turn.id));
-        const openTurn = open?.onSelect ?? (turn.form?.kind === 'mcp'
-            // MCP setup lives in the Tools dialog: reopen the proposal there (or just the dialog once it is done).
-            ? () => requestToolsDialog(turn.form?.kind === 'mcp' && !mcpFormDone(turn.form.mcp) ? turn.id : undefined)
-            : () => { dispatch(dfActions.setFocused({ type: 'text', textId: turn.id })); });
+        const openTurn = open?.onSelect ?? (() => { dispatch(dfActions.setFocused({ type: 'text', textId: turn.id })); });
         const rowHL = highlighted || isFocused;
         const formStatus = turn.form ? formArtifactStatus(turn.form) : undefined;
         const preview = (formStatus || turn.content || '')
@@ -2147,7 +2147,7 @@ let SingleThreadGroupView: FC<{
                     margin: '1px 0',
                 },
                 '& .selected-artifact-card': {
-                    ...selectionMark('var(--artifact-selection-color)', 1),
+                    ...selectionOutline('var(--artifact-selection-color)', 1),
                     borderColor: 'transparent',
                 },
             } : {}),

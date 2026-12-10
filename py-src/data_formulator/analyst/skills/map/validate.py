@@ -14,19 +14,21 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from collections import Counter
 from typing import Any
 
 from data_formulator.analyst.skills.map.geo import layer_geo_set, normalize_key, region_id
-from data_formulator.analyst.skills.map.templates import colors_ok, compile_template, offered_columns, size_domain_ok, size_range_ok, template_errors
+from data_formulator.analyst.skills.map.geo import country_id, state_id
+from data_formulator.analyst.skills.map.templates import (STYLES, colors_ok, compile_template, map_boundaries, normalize_map, offered_columns,
+                                                           size_domain_ok, size_range_ok, template_errors)
 
 logger = logging.getLogger(__name__)
 
 PROJECTIONS = ("equalEarth", "naturalEarth", "eckert4", "mercator", "equirectangular", "orthographic", "albersUsa",
-               "albers", "conicEqualArea", "azimuthalEqualArea", "stereographic", "transverseMercator")
-BASEMAPS = ("world", "world-detailed", "us-states", "us-counties", "none")
-TILES = ("none", "light", "dark", "streets")
-STYLES = ("light", "muted", "atlas", "dark", "minimal")
+               "albers", "conicEqualArea", "azimuthalEqualArea", "stereographic", "transverseMercator", "planar")
+STREET_LOOKS = ("colour", "lines", "light", "dark")
+OUTSIDES = ("faded", "hidden", "shown")
 # Flint semantic types whose values add up across places (design-docs/70): on a choropleth they favour big regions.
 ADDITIVE_TYPES = ("Count", "Amount", "Quantity", "Profit")
 KEY_TYPES = ("auto", "iso3", "iso2", "iso-numeric", "country-name", "us-state", "fips", "property")
@@ -131,6 +133,20 @@ def _is_param(value: Any) -> bool:
     return isinstance(value, dict) and set(value) == {"param"} and isinstance(value["param"], str)
 
 
+def _geo_file(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith("files/")
+
+
+def _area_place(place: Any) -> bool:
+    """A place an area can name: a country, or a US state as US-XX."""
+    if not isinstance(place, str) or not place.strip():
+        return False
+    text = place.strip()
+    if re.fullmatch(r"US-[A-Za-z]{2}", text):
+        return state_id(text[3:]) is not None
+    return country_id(text) is not None
+
+
 def _quote(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
@@ -145,9 +161,23 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
     if not isinstance(view, dict):
         errors.append("view must be an object.")
         view = {}
-    for key, allowed in (("projection", PROJECTIONS), ("basemap", BASEMAPS), ("tiles", TILES), ("style", STYLES)):
+    for key, allowed in (("projection", PROJECTIONS), ("style", STYLES), ("streets", STREET_LOOKS), ("outside", OUTSIDES)):
         if key in view and view[key] not in allowed:
             errors.append(f"view.{key} must be one of {', '.join(allowed)}.")
+    if "borders" in view and not isinstance(view["borders"], bool):
+        errors.append("view.borders must be true or false.")
+    area = view.get("area")
+    if area is not None and not (area == "world" or _geo_file(area) or (isinstance(area, list) and area)):
+        errors.append('view.area must be "world", a list of places (countries by ISO code or name, US states as US-XX), '
+                      "or a workspace GeoJSON/TopoJSON file (files/…). To centre on a point, leave area unset (the map frames "
+                      "the data) or set view.center [lon, lat] with view.zoom.")
+    elif isinstance(area, list):
+        unknown = [str(place) for place in area if not _area_place(place)]
+        if unknown:
+            errors.append(f"view.area: {', '.join(unknown[:5])} {'is' if len(unknown) == 1 else 'are'} not a country (ISO code or name) "
+                          "or a US state (US-XX, such as US-WA).")
+    if view.get("streets") is not None and area == "world":
+        warnings.append("A street map is a local map (a city, a region, a state or country): for the world, use a drawn map (leave streets unset).")
     for key in ("center", "rotate"):
         value = view.get(key)
         if value is not None and not (isinstance(value, list) and 2 <= len(value) <= 3
@@ -181,8 +211,11 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
                                              and all(_number(value) for value in annotation["domain"])
                                              and annotation["domain"][0] < annotation["domain"][1]):
             errors.append(f"fields.{name}.domain must be [min, max] numbers with min < max.")
-    if view.get("tiles") not in (None, "none") and view.get("projection") not in (None, "mercator"):
-        warnings.append("Street tiles draw only in the Mercator projection; the map uses Mercator.")
+    if view.get("projection") == "planar":
+        if not _geo_file(area):
+            errors.append("view.projection planar draws a plan's own x/y: set view.area to the plan's files/… GeoJSON.")
+        if view.get("streets") is not None:
+            warnings.append("A plan is a drawn map; the street map is left off.")
 
     data = spec.get("data", {})
     if not isinstance(data, dict):
@@ -342,7 +375,7 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
                 check_ref(item.get("field"), f"layers[{index}].filter")
                 check_ref(item.get("value"), f"layers[{index}].filter")
     if not layers and not errors:
-        warnings.append("The map has no layers; it shows only the basemap.")
+        warnings.append("The map has no layers; it shows only its places.")
     return errors, warnings
 
 
@@ -403,28 +436,72 @@ def _fields(layer: dict[str, Any]) -> list[tuple[str, str]]:
     return found
 
 
-def _custom_keys(workspace: Any, path: str, feature_key: str | None) -> tuple[set[str] | None, str | None]:
-    """The normalized keys of a workspace GeoJSON/TopoJSON file, or an error."""
+def _coordinates_box(value: Any, box: list[float]) -> None:
+    """Grow ``box`` ([west, south, east, north]) over nested GeoJSON coordinates."""
+    if isinstance(value, list) and len(value) >= 2 and _number(value[0]) and _number(value[1]):
+        box[0], box[1] = min(box[0], value[0]), min(box[1], value[1])
+        box[2], box[3] = max(box[2], value[0]), max(box[3], value[1])
+    elif isinstance(value, list):
+        for item in value:
+            _coordinates_box(item, box)
+
+
+def _geometry_box(geometry: Any, box: list[float]) -> None:
+    if not isinstance(geometry, dict):
+        return
+    if geometry.get("type") == "GeometryCollection":
+        for item in geometry.get("geometries") or []:
+            _geometry_box(item, box)
+    else:
+        _coordinates_box(geometry.get("coordinates"), box)
+
+
+def _read_geo(workspace: Any, path: str, planar: bool = False) -> tuple[list[dict[str, Any]] | None, tuple[float, ...] | None, str | None]:
+    """A workspace GeoJSON/TopoJSON file's features (id and properties), its bounds, or a problem.
+
+    Coordinates must be longitude/latitude unless the map is a ``planar`` plan, whose x/y are its own units.
+    """
     name = path.removeprefix("files/")
     try:
         if not hasattr(workspace, "read_workspace_file"):
-            return None, None
+            return None, None, None
         _, content = workspace.read_workspace_file(name)
         document = json.loads(content.decode("utf-8"))
     except FileNotFoundError:
-        return None, f"{path} does not exist; save the boundaries as a workspace file first."
+        return None, None, f"{path} does not exist; save the boundaries as a workspace file first (create_file)."
     except Exception as error:  # noqa: BLE001 - any parse problem is reported to the model
-        return None, f"{path} is not readable GeoJSON or TopoJSON ({error})."
-    features: list[dict[str, Any]] = []
+        return None, None, f"{path} is not readable GeoJSON or TopoJSON ({error})."
+    box = [math.inf, math.inf, -math.inf, -math.inf]
     if isinstance(document, dict) and document.get("type") == "Topology" and isinstance(document.get("objects"), dict):
         first = next(iter(document["objects"].values()), {})
         features = [{"id": item.get("id"), "properties": item.get("properties") or {}} for item in first.get("geometries", [])]
-    elif isinstance(document, dict) and document.get("type") == "FeatureCollection":
-        features = [item for item in document.get("features", []) if isinstance(item, dict)]
-    elif isinstance(document, dict) and document.get("type") == "Feature":
-        features = [document]
+        # Quantized arcs only say where they are through the transform; the file's bbox does.
+        bbox = document.get("bbox")
+        if not document.get("transform") and isinstance(document.get("arcs"), list):
+            _coordinates_box(document["arcs"], box)
+        elif isinstance(bbox, list) and len(bbox) >= 4 and all(_number(value) for value in bbox[:4]):
+            box = [float(value) for value in bbox[:4]]
+    elif isinstance(document, dict) and document.get("type") in ("FeatureCollection", "Feature"):
+        features = [item for item in (document.get("features") or [] if document["type"] == "FeatureCollection" else [document])
+                    if isinstance(item, dict)]
+        for item in features:
+            _geometry_box(item.get("geometry"), box)
     else:
-        return None, f"{path} is not GeoJSON or TopoJSON."
+        return None, None, f"{path} is not GeoJSON or TopoJSON (a FeatureCollection, Feature, or Topology)."
+    if not features:
+        return None, None, f"{path} has no features."
+    if not math.isfinite(box[0]):
+        return features, None, None
+    if not planar and (box[0] < -180.5 or box[2] > 360.5 or box[1] < -90.5 or box[3] > 90.5):
+        return None, None, (f"{path} has coordinates up to ({_fmt(box[2])}, {_fmt(box[3])}), which are not longitude/latitude. "
+                            "A place on the earth in a projected coordinate system: get it as WGS84 longitude/latitude "
+                            "(EPSG:4326) — most portals export GeoJSON that way (ArcGIS: f=geojson&outSR=4326). A plan "
+                            "that is not on the earth (floor plan, seating chart): set view.projection to planar.")
+    return features, tuple(box), None
+
+
+def _custom_keys(features: list[dict[str, Any]], path: str, feature_key: str | None) -> tuple[set[str] | None, str | None]:
+    """The normalized keys of a geo file's features, or an error."""
     keys: set[str] = set()
     for index, item in enumerate(features):
         properties = item.get("properties") or {}
@@ -464,16 +541,33 @@ def check_data(spec: dict[str, Any], workspace: Any,
                     errors.append(f"encoding.{channel}: \"{column}\" is not a column of the data (columns: {', '.join(columns[:30])}).")
         if not rows:
             warnings.append(f"data.{name} has no rows.")
-    basemap = (spec.get("view") or {}).get("basemap", "world")
-    custom_cache: dict[tuple[str, str | None], tuple[set[str] | None, str | None]] = {}
+    view = spec.get("view") or {}
+    geography = map_boundaries(view, spec.get("layers") or [])
+    planar = view.get("projection") == "planar"
+    geo_cache: dict[str, tuple[list[dict[str, Any]] | None, tuple[float, ...] | None, str | None]] = {}
+
+    def read_geo(path: str) -> tuple[list[dict[str, Any]] | None, tuple[float, ...] | None, str | None]:
+        if path not in geo_cache:
+            geo_cache[path] = _read_geo(workspace, path, planar)
+        return geo_cache[path]
+
+    def custom_keys(path: str, feature_key: str | None) -> tuple[set[str] | None, str | None]:
+        features, _, problem = read_geo(path)
+        return (None, problem) if problem or features is None else _custom_keys(features, path, feature_key)
+
+    geography_box = None
+    if _geo_file(geography):
+        _, geography_box, problem = read_geo(geography)
+        if problem:
+            errors.append(f"view.area: {problem}")
 
     for index, layer in enumerate(spec.get("layers") or []):
         where = f"layers[{index}]" + (f" ({layer['name']})" if isinstance(layer.get("name"), str) else "")
         source = layer.get("data")
         if layer.get("type") == "shapes":
             geo = layer.get("geo")
-            if isinstance(geo, str) and geo.startswith("files/"):
-                keys, problem = custom_cache.setdefault((geo, layer.get("featureKey")), _custom_keys(workspace, geo, layer.get("featureKey")))
+            if _geo_file(geo):
+                keys, problem = custom_keys(geo, layer.get("featureKey"))
                 if problem:
                     errors.append(f"{where}: {problem}")
             continue
@@ -491,7 +585,7 @@ def check_data(spec: dict[str, Any], workspace: Any,
                 continue
             if location.get("key"):
                 key_field = location["key"]
-                geo = layer_geo_set(location.get("geo"), location.get("keyType"), basemap)
+                geo = layer_geo_set(location.get("geo"), location.get("keyType"), geography)
                 values = list(dict.fromkeys(row.get(key_field) for row in rows if row.get(key_field) not in (None, "")))
                 if not values:
                     warnings.append(f"{where}: {label}key \"{key_field}\" is empty in every row.")
@@ -499,7 +593,7 @@ def check_data(spec: dict[str, Any], workspace: Any,
                 if geo in BUILT_IN_SETS:
                     unmatched = [value for value in values if region_id(value, geo, location.get("keyType", "auto")) is None]
                 elif geo.startswith("files/"):
-                    keys, problem = custom_cache.setdefault((geo, location.get("featureKey")), _custom_keys(workspace, geo, location.get("featureKey")))
+                    keys, problem = custom_keys(geo, location.get("featureKey"))
                     if problem:
                         errors.append(f"{where}: {problem}")
                         continue
@@ -520,17 +614,26 @@ def check_data(spec: dict[str, Any], workspace: Any,
                     warnings.append(message)
             elif location.get("lon") and location.get("lat"):
                 bad = 0
+                outside = 0
                 for row in rows:
                     try:
                         lon, lat = float(row.get(location["lon"])), float(row.get(location["lat"]))
                     except (TypeError, ValueError):
                         bad += 1
                         continue
-                    if abs(lat) > 90 or abs(lon) > 180:
+                    if not planar and (abs(lat) > 90 or abs(lon) > 180):
                         bad += 1
+                    elif geography_box and not (geography_box[0] <= lon <= geography_box[2] and geography_box[1] <= lat <= geography_box[3]):
+                        outside += 1
                 if bad:
                     warnings.append(f"{where}: {bad} of {len(rows)} rows have missing or out-of-range {label}coordinates "
                                     f"({location['lon']}, {location['lat']}); check that lon and lat are not swapped.")
+                if outside > 0.5 * len(rows):
+                    axes = ("x", "y") if planar else ("lon", "lat")
+                    warnings.append(f"{where}: {outside} of {len(rows)} {label}points lie outside {geography}, which spans "
+                                    f"{axes[0]} {_fmt(geography_box[0])} … {_fmt(geography_box[2])}, {axes[1]} {_fmt(geography_box[1])} … "
+                                    f"{_fmt(geography_box[3])}; " + ("check that the data's x/y use the plan's units." if planar
+                                                                   else "use boundaries that cover the data."))
         color = layer.get("color")
         color_field = color.get("field") if isinstance(color, dict) else None
         order = ((spec.get("fields") or {}).get(color_field) or {}) if isinstance(color_field, str) else {}
@@ -606,6 +709,8 @@ def validate_map(spec: Any, workspace: Any | None) -> dict[str, Any]:
             raise ValueError("; ".join(problems[:12]))
         offered = offered_columns(spec)
         spec = compile_template(spec)
+    if isinstance(spec, dict):
+        spec = normalize_map(spec)
     errors, warnings = check_structure(spec)
     if errors:
         raise ValueError("; ".join(errors[:12]))

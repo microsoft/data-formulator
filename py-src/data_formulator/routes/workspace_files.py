@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, request, send_file
 
+from data_formulator.analyst.skills.configure import setup_files
 from data_formulator.auth.identity import get_identity_id
 from data_formulator.datalake.workspace_file_content import (
     extract_workspace_file_text,
@@ -137,6 +138,8 @@ def workspace_text_file(name: str):
             payload = request.get_json(silent=True) or {}
             if not isinstance(payload.get("content"), str) or not isinstance(payload.get("content_hash"), str):
                 raise ValueError("Content and content_hash are required")
+            # A setup file follows the same rules for the user's edits as for the agent's (design-docs/82).
+            setup_files.check(name, payload["content"])
             workspace_file = workspace.save_workspace_text_file(name, payload["content"], payload["content_hash"])
             content = payload["content"]
         return json_ok({**_serialize(workspace_file), "content": content,
@@ -145,6 +148,28 @@ def workspace_text_file(name: str):
         raise AppError(ErrorCode.TABLE_NOT_FOUND, "File not found") from exc
     except (ValueError, UnicodeError) as exc:
         raise AppError(ErrorCode.VALIDATION_ERROR, str(exc)) from exc
+
+
+@workspace_files_bp.route("/setup-status", methods=["POST"])
+def setup_file_status():
+    """Setup files' status (design-docs/82), computed now from the user's connections, MCP servers and
+    workflows. Never stored: it belongs to the user, not the session."""
+    payload = request.get_json(silent=True) or {}
+    names = payload.get("names")
+    if not isinstance(names, list) or len(names) > 50 or any(not isinstance(name, str) for name in names):
+        raise AppError(ErrorCode.INVALID_REQUEST, "names must be a list of at most 50 file names")
+    workspace = _workspace()
+    identity = get_identity_id()
+    statuses = {}
+    for name in names:
+        if setup_files.setup_kind(name) is None:
+            continue
+        try:
+            _, raw = workspace.read_workspace_file(name)
+        except (FileNotFoundError, ValueError):
+            continue
+        statuses[name] = setup_files.status(name, raw.decode("utf-8", errors="replace"), identity)
+    return json_ok({"statuses": statuses})
 
 
 @workspace_files_bp.route("/<path:name>", methods=["GET"])

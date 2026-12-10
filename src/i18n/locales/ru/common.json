@@ -389,21 +389,11 @@
     "showingPreview": "Предварительный просмотр показывает первый {{count}} строки",
     "previewRowsNotice": "В предварительном просмотре показаны только первые {{count}} строк.",
     "maxRows": "Max строки",
-    "addFilter": "Добавить фильтр",
-    "filterColumn": "столбец",
-    "filterValue": "Значение",
-    "filterValueTo": "",
-    "filterValueSearch": "Ввести & поиск",
-    "filterOptionsTruncated": "Список результатов сокращён. Уточните фильтры.",
-    "noValueNeeded": "Нет значение needed",
-    "opBetween": "Между",
-    "opContains": "CONTAINS",
-    "refreshPreview": "Предварительный просмотр",
-    "noMatchingRows": "По текущим фильтрам строки не найдены.",
     "noPreviewAvailable": "Нет предварительный просмотр доступно",
     "loaded": "загружено",
     "unload": "Unload",
     "loadTable": "Загрузить таблицу",
+    "loadFile": "Загрузить файл",
     "sourceMetadata": "Источник метаданные",
     "noSourceMetadata": "Нет источник метаданные",
     "columnsCount": "столбцы",
@@ -415,8 +405,7 @@
       "partial": "Частично",
       "unavailable": "Недоступно",
       "not_synced": "Не синхронизировано"
-    },
-    "loadInNewSession": "загрузить в новый сеанс"
+    }
   },
   "canvas": {
     "close": "закрыть canvas"
@@ -1127,7 +1116,10 @@
     "timeMinutes": "{{count}}m",
     "timeHours": "{{count}}h",
     "timeYesterday": "yesterday",
-    "timeDays": "{{count}}d"
+    "timeDays": "{{count}}d",
+    "addConnectorShort": "Добавить коннектор",
+    "browseAll": "Обзор всех",
+    "openInFullView": "Открыть в полном виде"
   },
   "workflow": {
     "title": "рабочие процессы",
@@ -1501,6 +1493,29 @@
     "delete": "Удалить",
     "scheduleMoved": "Расписания теперь входят в рабочие процессы: чтобы изменить его, используйте кнопку расписания рабочего процесса."
   },
+  "setupFile": {
+    "backToForm": "Назад к форме",
+    "mcpTitle": "MCP-серверы",
+    "connectionFailed": "Не удалось подключиться: {{error}}",
+    "invalid": "Этот файл нужно исправить: {{error}}",
+    "unreadable": "Не удаётся прочитать этот файл настройки ({{error}}). Исправьте его в исходном коде или попросите агента.",
+    "localCommand": "Выполняет команду на вашем компьютере вне песочницы.",
+    "legacyForm": "Эта форма из предыдущей версии Data Formulator. Попросите агента настроить её заново.",
+    "state": {
+      "needsReview": "Ждёт вашей проверки",
+      "connected": "Подключено",
+      "failed": "Не удалось подключиться",
+      "invalid": "Нужно исправить",
+      "applied": "Применено",
+      "pending": "Ещё не применено",
+      "added": "Добавлен",
+      "toAdd": "Ещё не добавлен",
+      "saved": "Сохранено",
+      "unsaved": "Изменения не сохранены",
+      "notSaved": "Ещё не сохранено",
+      "unknownTarget": "{{revises}} нет среди ваших рабочих процессов"
+    }
+  },
   "htmlApp": {
     "askAgentToFix": "Спросить агент  fix",
     "askedAgentToFix": "Отправлен   агент",
@@ -1763,11 +1778,6 @@
       "animate": "Анимация",
       "none": "Нет"
     },
-    "frame": "Кадрирование",
-    "frames": {
-      "data": "По данным",
-      "basemap": "Вся карта"
-    },
     "show": "Показать",
     "selectedCount": "Выбрано: {{count}}",
     "clearSelection": "Снять выделение",
@@ -1802,8 +1812,34 @@
     "closeStyle": "Закрыть панель стиля",
     "titleLabel": "Заголовок",
     "projection": "Проекция",
-    "basemap": "Базовая карта",
-    "streetMap": "Карта улиц",
+    "kind": "Карта",
+    "kinds": {
+      "drawn": "Рисованная",
+      "streets": "Карта улиц"
+    },
+    "where": "Где",
+    "areas": {
+      "data": "По данным",
+      "world": "Мир",
+      "us": "США",
+      "places": "Выбрать места…"
+    },
+    "placesHint": "Добавьте страны или штаты США",
+    "usStates": "Штаты США",
+    "countries": "Страны",
+    "outside": "Снаружи",
+    "outsides": {
+      "faded": "Приглушено",
+      "hidden": "Скрыто",
+      "shown": "Показано"
+    },
+    "streetLook": "Улицы",
+    "streetLooks": {
+      "colour": "Цветная",
+      "lines": "Линии",
+      "light": "Светло-серая",
+      "dark": "Тёмно-серая"
+    },
     "graticule": "Картографическая сетка",
     "automatic": "Автоматически",
     "showLayer": "Показать {{name}}",
@@ -1842,20 +1878,8 @@
       "conicEqualArea": "Коническая равновеликая",
       "azimuthalEqualArea": "Азимутальная равновеликая",
       "stereographic": "Стереографическая",
-      "transverseMercator": "Поперечная Меркатора"
-    },
-    "basemaps": {
-      "world": "Страны мира",
-      "world-detailed": "Страны мира (подробно)",
-      "us-states": "Штаты США",
-      "us-counties": "Округа США",
-      "none": "Нет"
-    },
-    "tiles": {
-      "none": "Нет (офлайн)",
-      "light": "Светлая карта улиц",
-      "dark": "Тёмная карта улиц",
-      "streets": "Улицы"
+      "transverseMercator": "Поперечная Меркатора",
+      "planar": "Плоский план (x/y)"
     },
     "methods": {
       "continuous": "Непрерывная",

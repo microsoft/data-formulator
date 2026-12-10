@@ -1,15 +1,10 @@
-"""Setup-form artifacts shared by every configure action.
+"""Interactive form artifacts: the session panel and sign-in cards.
 
-Each configure action ends in the same artifact: a typed, prefilled form the
-user can review and submit in the canvas. Setup forms pause the turn as an
-``interact`` event; a workflow proposal closes the turn as a ``completion``
-whose content carries the same ``form`` payload.
-The frontend owns submission through the application's existing APIs, so
-credentials, session state, and permissions follow the same path as manual
-setup. A form may ask to be submitted automatically when the agent is certain;
-the frontend still validates it and leaves it open for review on failure.
-A form revising an existing item names it as ``target`` ({id, name}); the user
-chooses to update that item or save a new one.
+Connections, MCP servers and workflows are setup files instead (design-docs/82). These forms act on
+existing things or ask once, so they pause the turn as an ``interact`` event the user answers in the canvas.
+The frontend owns submission through the application's existing APIs, so credentials, session state, and
+permissions follow the same path as manual setup. A form may ask to be submitted automatically when the agent
+is certain; the frontend still validates it and leaves it open for review on failure.
 """
 
 from __future__ import annotations
@@ -18,7 +13,7 @@ from typing import Any
 
 from data_formulator.analyst.skills.base import Event, SkillContext
 
-FORM_KINDS = ("connector", "sessions", "workflow", "mcp", "signin")
+FORM_KINDS = ("sessions", "signin")
 
 
 def identity_of(ctx: SkillContext) -> str:

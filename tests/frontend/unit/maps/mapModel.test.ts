@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import * as d3 from 'd3';
-import { countryDetail, countryId, countyId, customGeoSet, layerGeoSet, loadGeoSet, regionId, stateId } from '../../../../src/maps/geography';
+import { areaMembership, countryDetail, countryId, countyId, customGeoSet, layerGeoSet, loadGeoSet, planarFrame, regionId, stateId } from '../../../../src/maps/geography';
 import { pinJoins } from '../../../../src/maps/MapStylePanel';
 import { buildLayer, controlDomain, sizeRangeFor, initialParams, matchesFilter, requiredGeoSets } from '../../../../src/maps/model';
 import { colorScale, jenksBreaks, sizeScale, skewedBreaks } from '../../../../src/maps/scales';
 import { mapGeoFiles, mapTables, parseMapSpec, type MapSpec } from '../../../../src/maps/spec';
 import { sampleMaps } from '../../../../src/maps/samples';
 import { compileTemplate } from '../../../../src/maps/templates';
+import { viewProjection } from '../../../../src/maps/MapRenderer';
+import { paintLineStreets, placeNameExpression, scaleWidth, PLACE_RANKS, quietPlaceNames, vectorCamera, WATER_NAME_ZOOM, waterNamesWhenNear } from '../../../../src/maps/vectorTiles';
 
 const spec = (body: Record<string, unknown>): MapSpec => {
     const parsed = parseMapSpec(JSON.stringify(body));
@@ -47,6 +49,141 @@ describe('map spec', () => {
         expect(mapTables(parsed)).toEqual(['sales', 'stores']);
         expect(mapGeoFiles(parsed)).toEqual(['files/zones.geojson']);
         expect(requiredGeoSets(parsed)).toEqual(['countries', 'files/zones.geojson', 'files/zones.geojson#NAME']);
+    });
+
+    it('reads earlier views in today\'s terms: places become the area, tiles or a background the street map', () => {
+        expect(spec({ view: { basemap: 'world-detailed', tiles: 'dark', fit: 'basemap' }, data: {}, layers: [] }).view)
+            .toEqual({ area: 'world', streets: 'dark' });
+        expect(spec({ view: { geography: 'none', background: 'plain', style: 'atlas' }, data: {}, layers: [] }).view)
+            .toEqual({ borders: false, style: 'atlas' });
+        // An earlier US-counties map keeps its regions on counties.
+        const counties = spec({ view: { geography: 'us-counties' }, data: { d: { values: [] } }, layers: [{ type: 'regions', data: 'd', key: 'fips' }] });
+        expect(counties.view).toEqual({ area: ['USA'] });
+        expect(counties.layers[0].geo).toBe('us-counties');
+        expect(counties.boundaries).toBe('us-counties');
+    });
+
+    it('isolates a few places: the area picks the boundaries, the projection, and which regions are in it', () => {
+        const kenya = spec({ view: { area: ['Kenya', 'TZA'] }, data: {}, layers: [] });
+        expect([kenya.boundaries, viewProjection(kenya.view)]).toEqual(['world', 'mercator']);
+        const inEastAfrica = areaMembership(kenya.view.area, 'countries')!;
+        expect(['KEN', 'TZA', 'UGA'].map(inEastAfrica)).toEqual([true, true, false]);
+        const west = spec({ view: { area: ['US-WA', 'US-OR'] }, data: {}, layers: [] });
+        expect([west.boundaries, viewProjection(west.view)]).toEqual(['us-states', 'albersUsa']);
+        const inWest = areaMembership(west.view.area, 'us-counties')!;
+        expect(['53033', '41051', '06037'].map(inWest)).toEqual([true, true, false]);
+        expect(areaMembership(['USA'], 'us-states')!('06')).toBe(true);
+        // A street map is Web Mercator, and a local one: the world is a drawn map's.
+        expect(viewProjection(spec({ view: { area: ['USA'], streets: 'colour' }, data: {}, layers: [] }).view)).toBe('mercator');
+        expect(parseMapSpec(JSON.stringify({ view: { area: 'world', streets: 'light' }, layers: [] })).warnings.join(' ')).toMatch(/local map/);
+        expect(parseMapSpec(JSON.stringify({ view: { area: 'Kenya' }, layers: [] })).errors[0]).toMatch(/view.area/);
+    });
+
+    it('draws a workspace geo file as the area: regions join it, and the map is flat', () => {
+        const parsed = spec({
+            view: { area: 'files/hoods.geojson' },
+            data: { a: { table: 'parks' } },
+            layers: [{ type: 'regions', data: 'a', key: 'hood', featureKey: 'S_HOOD' }, { type: 'points', data: 'a', lon: 'lon', lat: 'lat' }],
+        });
+        expect(mapGeoFiles(parsed)).toEqual(['files/hoods.geojson']);
+        expect(requiredGeoSets(parsed)).toEqual(['files/hoods.geojson', 'files/hoods.geojson#S_HOOD']);
+        expect(viewProjection(parsed.view)).toBe('mercator');
+        expect(parseMapSpec(JSON.stringify({ view: { area: 'hoods.geojson' }, layers: [] })).errors[0]).toMatch(/files\//);
+        expect(compileTemplate({ template: 'points', data: { table: 'parks' }, encoding: { lat: 'lat', lon: 'lon' },
+            properties: { geography: 'files/hoods.geojson' } }).view.area).toBe('files/hoods.geojson');
+        // The file's own shapes frame it; places are named only when the file names them.
+        const square = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]];
+        const named = customGeoSet('files/hoods.geojson', { type: 'FeatureCollection', features: [
+            { type: 'Feature', properties: { name: 'Ballard' }, geometry: { type: 'Polygon', coordinates: [square] } }] });
+        const unnamed = customGeoSet('files/lots.geojson', { type: 'FeatureCollection', features: [
+            { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [square] } }] });
+        expect(named.outline).toEqual({ type: 'FeatureCollection', features: named.features });
+        expect([named.named, unnamed.named]).toEqual([true, false]);
+    });
+
+    it('draws a plan in its own x/y: the file and the data share one flat frame', () => {
+        const room = (name: string, x: number) => ({ type: 'Feature', properties: { name },
+            geometry: { type: 'Polygon', coordinates: [[[x, 0], [x + 400, 0], [x + 400, 400], [x, 400], [x, 0]]] } });
+        const document = { type: 'FeatureCollection', features: [room('Lobby', 0), room('Lab', 400)] };
+        const frame = planarFrame(document);
+        expect(frame).toEqual({ x: 400, y: 200, k: 1 / 800 });
+        const plan = customGeoSet('files/plan.geojson', document, undefined, frame);
+        const map = spec({ view: { area: 'files/plan.geojson', projection: 'planar' }, data: { s: { table: 'sensors' } },
+            layers: [{ type: 'regions', data: 's', key: 'room' }, { type: 'points', data: 's', lon: 'x', lat: 'y' }] });
+        expect(viewProjection(map.view)).toBe('planar');
+        const rows = [{ room: 'Lab', x: 600, y: 200 }];
+        // The room's centre and the point at the same x/y land on the same spot, in the plan's degree round 0°, 0°.
+        const regions = buildLayer(map, map.layers[0], { s: rows }, {}, { 'files/plan.geojson': plan });
+        const points = buildLayer(map, map.layers[1], { s: rows }, {}, { 'files/plan.geojson': plan });
+        expect(points.marks[0].at).toEqual([0.25, 0]);
+        expect(regions.marks[0].at![0]).toBeCloseTo(0.25, 6);
+        expect(regions.marks[0].at![1]).toBeCloseTo(0, 6);
+        expect(parseMapSpec(JSON.stringify({ view: { projection: 'planar' }, layers: [] })).errors[0]).toMatch(/plan's files/);
+    });
+});
+
+describe('vector street maps', () => {
+    it('put MapLibre\'s camera where the d3 Mercator view is: the panel\'s centre, and a world as wide', () => {
+        for (const rotate of [0, -160]) {
+            const projection = d3.geoMercator().rotate([rotate, 0]).scale(83443).translate([178589, 79458]);
+            const camera = vectorCamera(projection.scale(), projection.translate() as [number, number], rotate, 805, 775);
+            const [lon, lat] = projection.invert!([402.5, 387.5])!;
+            expect(camera.center[0]).toBeCloseTo(((lon + 540) % 360) - 180, 6);
+            expect(camera.center[1]).toBeCloseTo(lat, 6);
+            expect(512 * 2 ** camera.zoom).toBeCloseTo(2 * Math.PI * 83443, 3);
+        }
+    });
+
+    it('letter the street map\'s own place names quietly, each level only at the zooms it is about, cities by importance', () => {
+        const layers = [{ id: 'label_country_1', 'source-layer': 'place', maxzoom: 9, layout: { 'text-field': '{name}', 'text-font': ['Noto Sans Bold'] } },
+            { id: 'label_state', 'source-layer': 'place', minzoom: 5, maxzoom: 8, layout: { 'text-field': '{name}' } },
+            { id: 'label_city', 'source-layer': 'place', minzoom: 3, filter: ['==', ['get', 'class'], 'city'], layout: { 'text-field': '{name}' } },
+            { id: 'label_village', 'source-layer': 'place', minzoom: 9, layout: { 'text-field': '{name}' } },
+            { id: 'label_other', 'source-layer': 'place', minzoom: 8, layout: { 'text-field': '{name}' } },
+            { id: 'water', 'source-layer': 'water' }];
+        const ranges: [string, number, number][] = [];
+        const layout: Record<string, Record<string, unknown>> = {};
+        const filters: Record<string, unknown> = {};
+        quietPlaceNames({ getStyle: () => ({ layers }), setPaintProperty: () => undefined,
+            setLayoutProperty: (id, name, value) => { (layout[id] ??= {})[name] = value; },
+            setLayerZoomRange: (id, min, max) => ranges.push([id, min, max]), setFilter: (id, filter) => { filters[id] = filter; } }, false);
+        // Levels overlap (cities join the countries); states, cities and towns start at the map's own thresholds.
+        expect(ranges).toEqual([['label_country_1', 0, 7], ['label_state', 3.5, 8], ['label_city', 2.5, 24], ['label_village', 2, 24], ['label_other', 12, 24]]);
+        // Cities come in by rank as the map closes in: the style's filter, then the rank allowed at each zoom.
+        expect(filters.label_city).toEqual(['all', ['==', ['get', 'class'], 'city'], ['<=', ['coalesce', ['get', 'rank'], 99],
+            ['step', ['zoom'], ...PLACE_RANKS.city!.flatMap(([zoom, rank], index) => index ? [zoom, rank] : [rank])]]]);
+        expect(layout.label_city['symbol-sort-key']).toEqual(['coalesce', ['get', 'rank'], 99]);
+        expect([layout.label_country_1['text-transform'], layout.label_city['text-transform']]).toEqual(['uppercase', 'none']);
+        expect(layout.label_country_1['text-font']).toEqual(['Noto Sans Regular']);
+        expect(layout.water).toBeUndefined();
+    });
+
+    it('turn Positron into a line map: no land use or casings, each road one grey line', () => {
+        const layers = [{ id: 'background', type: 'background' }, { id: 'park', type: 'fill' }, { id: 'landuse_residential', type: 'fill' },
+            { id: 'water', type: 'fill' }, { id: 'highway_major_casing', type: 'line' }, { id: 'highway_major_inner', type: 'line', paint: { 'line-width': 2 } }];
+        const hidden: string[] = [];
+        const paint: Record<string, Record<string, unknown>> = {};
+        paintLineStreets({ getStyle: () => ({ layers }), setLayoutProperty: (id, name, value) => { if (name === 'visibility' && value === 'none') hidden.push(id); },
+            setPaintProperty: (id, name, value) => { (paint[id] ??= {})[name] = value; } });
+        expect(hidden).toEqual(['park', 'landuse_residential', 'highway_major_casing']);
+        expect([paint.background['background-color'], paint.water['fill-color']]).toEqual(['#ffffff', '#e4e4e4']);
+        expect([paint.highway_major_inner['line-color'], paint.highway_major_inner['line-width']]).toEqual(['#d9d9d9', 1.1]);
+        // Roads finer than Positron's, along the same zoom curve.
+        expect(scaleWidth(['interpolate', ['exponential', 1.3], ['zoom'], 10, 2, 20, 20], 0.5)).toEqual(['interpolate', ['exponential', 1.3], ['zoom'], 10, 1, 20, 10]);
+        // Never finer than a line that still reads as one; a zero width (a line not yet drawn) stays zero.
+        expect(scaleWidth(['interpolate', ['linear'], ['zoom'], 5.8, 0, 6, 1.2], 0.5)).toEqual(['interpolate', ['linear'], ['zoom'], 5.8, 0, 6, 0.8]);
+        expect(scaleWidth(['step', ['zoom'], 2, 10, 4], 0.5)).toEqual(['step', ['zoom'], 1, 10, 2]);
+        expect(scaleWidth(3, 0.5)).toBe(1.5);
+    });
+
+    it('name seas only once the map is on them, and each place once, in the app\'s language', () => {
+        const ranges: [string, number, number][] = [];
+        waterNamesWhenNear({ getStyle: () => ({ layers: [{ id: 'water_name_point_label', 'source-layer': 'water_name' },
+            { id: 'lake', 'source-layer': 'water_name', minzoom: 8 }, { id: 'waterway_label', 'source-layer': 'waterway' }] }),
+            setLayerZoomRange: (id, min, max) => ranges.push([id, min, max]) });
+        expect(ranges).toEqual([['water_name_point_label', WATER_NAME_ZOOM, 24], ['lake', 8, 24]]);
+        expect(placeNameExpression('zh')).toEqual(['coalesce', ['get', 'name:zh-Hans'], ['get', 'name:zh'], ['get', 'name'], ['get', 'name:latin']]);
+        expect(placeNameExpression('en-US').slice(0, 3)).toEqual(['coalesce', ['get', 'name:en'], ['get', 'name_en']]);
     });
 });
 
@@ -361,26 +498,25 @@ describe('layer model', () => {
     });
 });
 
-describe('boundaries across basemaps and zoom', () => {
-    it('keeps a layer joined to US states when the basemap becomes the world', () => {
-        const draft = { view: { basemap: 'us-states' }, layers: [
+describe('boundaries across areas and zoom', () => {
+    it('keeps a layer joined to US states when the area becomes the world', () => {
+        const draft = { view: { area: ['USA'] }, layers: [
             { type: 'regions', key: 'state' }, { type: 'regions', key: 'iso3', keyType: 'iso3' },
             { type: 'flows', from: { key: 'a' }, to: { lon: 'x', lat: 'y' } }, { type: 'points', lon: 'x', lat: 'y' }] };
         pinJoins(draft, 'us-states', 'world');
         expect(draft.layers.map(layer => (layer as { geo?: string }).geo)).toEqual(['us-states', undefined, undefined, undefined]);
         expect((draft.layers[2] as { from: { geo?: string } }).from.geo).toBe('us-states');
-        // Between world basemaps the countries join needs no pin.
+        // Between world areas the countries join needs no pin.
         const world = { layers: [{ type: 'regions', key: 'country' }] };
-        pinJoins(world, 'world', 'world-detailed');
+        pinJoins(world, 'world', 'world');
         expect((world.layers[0] as { geo?: string }).geo).toBeUndefined();
-        expect(layerGeoSet('countries', undefined, 'world-detailed')).toBe('countries-detailed');
+        expect(layerGeoSet(undefined, 'fips', 'world')).toBe('us-counties');
     });
 
     it('picks finer world boundaries as the map zooms in', () => {
-        expect(countryDetail(1200, 'world')).toBe(0);
-        expect(countryDetail(1200, 'world-detailed')).toBe(1);
-        expect(countryDetail(6000, 'world')).toBe(1);
-        expect(countryDetail(40000, 'world')).toBe(2);
+        expect(countryDetail(1200)).toBe(0);
+        expect(countryDetail(6000)).toBe(1);
+        expect(countryDetail(40000)).toBe(2);
     });
 });
 

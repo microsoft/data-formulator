@@ -2,9 +2,9 @@
 // Licensed under the MIT License.
 
 /**
- * Setup form artifacts proposed by the agent's configure skill. The backend
- * emits every kind through one `interact` event shape; this module converts it
- * into the persisted `FormArtifact` and summarizes a form for thread labels.
+ * Form artifacts the agent opens: the session panel and sign-in cards, through one `interact` event shape. This
+ * module converts the event into the persisted `FormArtifact` and summarizes a form for thread labels, including
+ * the connector, MCP and workflow forms of threads from before those became setup files (design-docs/82).
  */
 
 import type { FormArtifact } from '../components/ComponentType';
@@ -12,8 +12,6 @@ import type { SignInSpec } from './accounts';
 
 type FormEvent = Record<string, any>;
 
-const targetOf = (target: FormEvent | undefined) => target?.id
-    ? { target: { id: String(target.id), name: String(target.name ?? target.id) } } : {};
 
 // Direct-apply requests are honored only for forms created by a live agent
 // stream in this page. They are never persisted, so a reloaded or imported
@@ -30,21 +28,11 @@ export function takeAutoSubmit(turnId: string): boolean {
     return liveAutoSubmit.delete(turnId);
 }
 
-/** Convert a form event (an `interact` setup form, or a workflow proposal's
- *  completion) into the artifact stored on its text turn. Its `auto_submit`
- *  request is registered separately with `requestAutoSubmit`. */
+/** Convert an `interact` form event into the artifact stored on its text turn. Its `auto_submit` request is
+ *  registered separately with `requestAutoSubmit`. */
 export function formArtifactFromEvent(form: FormEvent): FormArtifact {
     const title = String(form.title || '');
     switch (form.kind) {
-        case 'connector': {
-            const sourceType = String(form.connector?.source_type ?? '').trim();
-            return {
-                kind: 'connector',
-                title: title || `Connect to ${sourceType}`,
-                draft: { revision: 0, fields: [], changedByAgent: [], conflict: false },
-                connector: { sourceType, prefilled: form.connector?.prefilled || {}, status: 'pending' },
-            };
-        }
         case 'sessions': {
             const sessions = form.sessions || {};
             return {
@@ -62,46 +50,6 @@ export function formArtifactFromEvent(form: FormEvent): FormArtifact {
                     ...(sessions.open ? { open: {
                         sessionId: String(sessions.open.session_id), displayName: String(sessions.open.display_name ?? ''),
                     } } : {}),
-                },
-            };
-        }
-        case 'workflow': {
-            const workflow = form.workflow || {};
-            return {
-                kind: 'workflow', title: title || String(workflow.definition?.name || 'Workflow'),
-                workflow: { content: String(workflow.content ?? ''), definition: workflow.definition,
-                    ...(workflow.target?.id ? { target: { ...targetOf(workflow.target).target!,
-                        ...(workflow.target.schedule ? { schedule: workflow.target.schedule } : {}) } } : {}),
-                    ...(Array.isArray(workflow.schedule_issues) && workflow.schedule_issues.length
-                        ? { scheduleIssues: workflow.schedule_issues.map(String) } : {}) },
-            };
-        }
-        case 'mcp': {
-            const mcp = form.mcp || {};
-            const modes = ['off', 'ask', 'auto'];
-            const modeOf = (value: unknown) => modes.includes(String(value)) ? value as 'off' | 'ask' | 'auto' : undefined;
-            return {
-                kind: 'mcp', title: title || 'MCP servers',
-                mcp: {
-                    add: (mcp.add || []).map((item: FormEvent) => ({
-                        name: String(item.name ?? ''), transport: item.transport === 'stdio' || item.transport === 'sse' ? item.transport : 'http',
-                        ...(item.url ? { url: String(item.url) } : {}),
-                        ...(item.auth?.type ? { auth: { type: item.auth.type,
-                            ...(item.auth.header ? { header: String(item.auth.header) } : {}),
-                            ...(item.auth.client_id ? { client_id: String(item.auth.client_id) } : {}),
-                            ...(item.auth.scope ? { scope: String(item.auth.scope) } : {}) } } : {}),
-                        ...(item.command ? { command: String(item.command), args: (item.args || []).map(String) } : {}),
-                        ...(item.cwd ? { cwd: String(item.cwd) } : {}),
-                        ...(item.env_names?.length ? { envNames: item.env_names.map(String) } : {}),
-                        ...(item.reason ? { reason: String(item.reason) } : {}),
-                    })),
-                    changes: (mcp.changes || []).map((item: FormEvent) => ({
-                        serverId: String(item.server_id), serverName: String(item.server_name ?? item.server_id),
-                        ...(typeof item.enabled === 'boolean' ? { enabled: item.enabled } : {}),
-                        ...(item.tools?.length ? { tools: item.tools.map((tool: FormEvent) => ({ name: String(tool.name), enabled: tool.enabled === true })) } : {}),
-                        ...(item.reason ? { reason: String(item.reason) } : {}),
-                    })),
-                    ...(modeOf(mcp.mode) ? { mode: modeOf(mcp.mode), currentMode: modeOf(mcp.current_mode) } : {}),
                 },
             };
         }

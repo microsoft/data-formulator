@@ -414,35 +414,49 @@ def test_the_agent_sees_servers_without_their_secrets(tmp_path):
     assert next(item for item in listing["servers"] if item["id"] == keyed["id"])["needs"] == ["the X-Api-Key value"]
 
 
-def test_proposals_are_validated_forms_that_never_carry_secrets(tmp_path):
+def test_mcp_setup_files_are_checked_never_carry_secrets_and_report_live_status(tmp_path):
+    from data_formulator.analyst.skills.configure import setup_files
+
     server = connected_server()
-    events, observation = _configure("propose_mcp_changes", {
-        "add": [{"url": "https://api.githubcopilot.com/mcp/", "auth": {"type": "oauth"}, "reason": "GitHub issues"},
-                {"name": "Files", "command": "npx", "args": ["-y", "@scope/files", "/tmp/my dir"], "env_names": ["ROOT", "ROOT"]}],
-        "changes": [{"server_id": server["id"], "tools": [{"name": "fail", "enabled": False}, {"name": "add", "enabled": True}]}],
-        "mode": "auto"}, tmp_path)
-    assert observation is None
-    form = events[0]["form"]
-    assert form["kind"] == "mcp" and form["auto_submit"] is False
-    github, files = form["mcp"]["add"]
-    assert github == {"name": "api.githubcopilot.com", "transport": "http", "url": "https://api.githubcopilot.com/mcp/",
-                      "auth": {"type": "oauth"}, "reason": "GitHub issues"}
-    assert files["transport"] == "stdio" and files["env_names"] == ["ROOT"] and files["args"][-1] == "/tmp/my dir"
-    assert form["mcp"]["changes"] == [{"server_id": server["id"], "server_name": "Fake", "tools": [{"name": "fail", "enabled": False}]}]
-    assert form["mcp"]["mode"] == "auto" and form["mcp"]["current_mode"] == "ask"
+    content = json.dumps({"mcpServers": {
+        "GitHub": {"url": "https://api.githubcopilot.com/mcp/", "oauth": {}},
+        "Files": {"command": "npx", "args": ["-y", "@scope/files", "/tmp/my dir"], "env": {"ROOT": ""}},
+        "Fake": {"tools": {"fail": False, "add": True}}},
+        "approval": "auto"})
+    checked = setup_files.check("tools.mcp.json", content)
+    assert checked["title"] == "MCP servers"
+    assert checked["warnings"] == ["Files runs a local command on the user's machine, outside any sandbox."]
+    status = setup_files.status("tools.mcp.json", content, "local:me")
+    assert {item["name"]: item["state"] for item in status["servers"]} == {"GitHub": "to_add", "Files": "to_add", "Fake": "pending"}
+    assert status["approval"] == {"wanted": "auto", "current": "ask", "state": "pending"} and status["state"] == "pending"
+    # Writing the file changes nothing: the user applies it.
     assert mcp_config.mcp_mode() == "ask" and len(mcp_config.read_config()["servers"]) == 1
 
+    # Once the user applies the changes, the same file reports them, without being rewritten.
+    added = mcp_config.add_server({"name": "GitHub", "url": "https://api.githubcopilot.com/mcp/", "auth": {"type": "oauth"}})
+    mcp_config.update_server(server["id"], lambda item: [tool.update(enabled=False) for tool in item["tools"] if tool["name"] == "fail"])
+    set_tools_mode("auto")
+    status = setup_files.status("tools.mcp.json", content, "local:me")
+    states = {item["name"]: item for item in status["servers"]}
+    assert states["GitHub"]["state"] == "added" and states["GitHub"]["server_id"] == added["id"]
+    assert states["Fake"]["state"] == "applied" and states["Files"]["state"] == "to_add"
+    assert status["approval"]["state"] == "applied" and status["state"] == "pending"
+
     for spec, message in [
-        ({"add": [{"url": "https://x.example/mcp", "headers": {"Authorization": "Bearer abc"}}]}, "never put secret values"),
-        ({"add": [{"command": "npx", "env": {"KEY": "v"}}]}, "never put secret values"),
-        ({"add": [{"url": "http://remote.example/mcp"}]}, "https://"),
-        ({"add": [{"command": sys.executable, "args": [FAKE]}]}, "already uses"),
-        ({"changes": [{"server_id": "nope", "enabled": False}]}, "Unknown MCP server"),
-        ({"changes": [{"server_id": server["id"], "tools": [{"name": "nope", "enabled": False}]}]}, "no tool"),
-        ({"mode": "ask"}, "Nothing to propose"),
+        ({"mcpServers": {"x": {"url": "https://x.example/mcp", "headers": {"Authorization": "Bearer abc"}}}}, "Leave headers values empty"),
+        ({"mcpServers": {"x": {"command": "npx", "env": {"KEY": "v"}}}}, "Leave env values empty"),
+        ({"mcpServers": {"x": {"url": "http://remote.example/mcp"}}}, "https://"),
+        ({"mcpServers": {"x": {"enabled": "no"}}}, "enabled must be true or false"),
+        ({"mcpServers": {"x": {"oauth": {}}}}, "needs url or command"),
+        ({"approval": "always"}, "approval must be one of"),
+        ({}, "Name a server"),
     ]:
-        events, observation = _configure("propose_mcp_changes", spec, tmp_path)
-        assert not events and message in observation, (spec, observation)
+        with pytest.raises(ValueError, match=message):
+            setup_files.check("tools.mcp.json", json.dumps(spec))
+    # A change naming a server or tool that does not exist is reported, not refused.
+    unknown = setup_files.status("tools.mcp.json", json.dumps({"mcpServers": {"nope": {"enabled": False},
+                                                                              "Fake": {"tools": {"nope": False}}}}), "local:me")
+    assert unknown["servers"][0]["state"] == "unknown" and unknown["servers"][1]["unknown_tools"] == ["nope"]
 
 
 def test_mcp_setup_is_offered_only_where_mcp_is_available(monkeypatch):
@@ -454,13 +468,13 @@ def test_mcp_setup_is_offered_only_where_mcp_is_available(monkeypatch):
         return set(meta.tool_names + meta.action_names), agent.registry.load_body("configure")
 
     names, body = configure_view(mcp=True)
-    assert {"list_mcp_servers", "propose_mcp_changes"} <= names and "## MCP servers" in body
+    assert "list_mcp_servers" in names and "## MCP servers" in body and ".mcp.json" in body
     for kwargs in ({"mcp": False}, {"mcp": True}):
         if kwargs["mcp"]:
             monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
         names, body = configure_view(**kwargs)
-        assert not {"list_mcp_servers", "propose_mcp_changes"} & names
-        assert "MCP" not in body and "propose_session_changes" in body
+        assert "list_mcp_servers" not in names
+        assert "MCP" not in body and ".mcp.json" not in body and "propose_session_changes" in body
 
 
 def test_import_needs_filled_secrets_and_reads_an_oauth_block(client):

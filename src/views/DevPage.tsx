@@ -11,7 +11,7 @@ import {
 } from '../icons';
 import { CHART_ICONS } from '../components/ChartTemplates';
 import { CONNECTOR_BRANDS } from '../connectorBrands';
-import { ConnectorFormCard } from '../components/ConnectorFormCard';
+import { ConnectionFileForm } from '../components/ConnectionFileForm';
 import { ArtifactDeleteButton, ThreadArtifactCard } from './DataThreadCards';
 import { MiniPage, MiniWindow } from '../components/ArtifactMiniatures';
 import { ThreadDeck, ThreadOutput } from '../components/ThreadDeck';
@@ -146,7 +146,7 @@ export default function DevPage() {
         </Section>
         <Section title="connector form · canvas">
             {['mssql', 'azure_blob'].map(type => <Box key={type} sx={{ width: 560, p: 2, border: 1, borderColor: 'divider' }}>
-                <ConnectorFormCard messageId={`dev-${type}`} prompt={{ sourceType: type }} variant="bare" onResolved={() => {}} />
+                <ConnectionFileForm fileName={`dev-${type}.connection.json`} spec={{ type }} onChange={() => {}} />
             </Box>)}
         </Section>
         <Section title="charts · rest, reserved colour" id="icons">

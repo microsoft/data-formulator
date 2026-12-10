@@ -232,6 +232,10 @@
       "requirements": "Python 3.11+ और आवश्यक है ",
       "requirementsTail": "। pip, conda, या Docker पसंद है? देखें ",
       "otherInstallMethods": "अन्य इंस्टॉल विधियां"
-    }
+    },
+    "dataSources": "डेटा स्रोत",
+    "switchDataSource": "डेटा स्रोत बदलें",
+    "askAgentTip": "डेटा खोजने और लोड करने के लिए एजेंट से कहें",
+    "askAgentPrompt": "मुझे डेटा खोजने और लोड करने में मदद चाहिए।"
   }
 }

@@ -394,6 +394,8 @@ export interface TextTurn {
             dangerouslyDisableSandbox?: boolean; sandboxDisablingReason?: string; sandboxFilesystem?: TerminalFilesystemPolicy };
         dataOperation?: DataOperation;
         interactionId?: string;
+        /** A connection setup file the paused run waits for the user to connect (design-docs/82). */
+        setupFile?: { path: string; title: string };
         questions?: ClarificationQuestion[];
         steps: { id: string; description?: string; instructions: string; status: 'pending' | 'current' | 'reviewing' | 'passed' | 'failed' | 'visited' | 'completed'; checkIds?: string[];
             elapsedSeconds?: number;
@@ -476,12 +478,11 @@ export interface DataCleanBlock {
 }
 
 /**
- * Agent-proposed connection form. The user can enter credentials and connect without
- * leaving the conversation. One prompt === one form card === one new connection.
+ * A connection form stored on a thread turn, from before connections were `.connection.json` setup files
+ * (design-docs/82). Old threads still show what it connected.
  */
 export interface ConnectorFormPrompt {
     sourceType: string;                 // loader registry key, e.g. "postgresql"
-    prefilled?: Record<string, string>; // seed values the user gave the agent (incl. shared credentials); never persisted
     status?: 'pending' | 'connected';   // pending = awaiting connect; connected = done
     connectorId?: string;               // set once connected
     connectionName?: string;            // display name of the created connection
@@ -506,12 +507,6 @@ export interface SetupFormTarget {
 export interface ConnectorFormArtifact extends SetupFormBase {
     kind: 'connector';
     connector: ConnectorFormPrompt;
-    draft?: {
-        revision: number;
-        fields: string[];
-        changedByAgent: string[];
-        conflict: boolean;
-    };
 }
 
 /** A workflow's `schedule:` block (design-docs/78): when and how the local scheduler runs it unattended. */
