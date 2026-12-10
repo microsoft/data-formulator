@@ -520,6 +520,7 @@ export const ClarificationPanel: FC<ClarificationPanelProps> = ({
                         value={freeTexts[idx] || ''}
                         onChange={(e) => recordFreeText(idx, e.target.value)}
                         onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             if (e.key === 'Enter' && !e.shiftKey) {
                                 e.preventDefault();
                                 if (canSubmit) handlePanelSubmit();
@@ -624,6 +625,7 @@ export const ClarificationPanel: FC<ClarificationPanelProps> = ({
             value={freeTexts[-1] || ''}
             onChange={(e) => setFreeText(-1, e.target.value)}
             onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
                     if (canSubmit) handlePanelSubmit();
