@@ -19,7 +19,7 @@ review translation files, and for anyone adding support for a new language.
 src/i18n/
 ├── index.ts                          # i18next init
 └── locales/
-    ├── index.ts                      # { en, zh, hi, id, ja, de, fr, ko }
+    ├── index.ts                      # { en, zh, hi, id, ja, de, fr, ko, es, pt, ru }
     ├── en/
     │   ├── index.ts                  # spread-merge all *.json → one object
     │   ├── common.json               # app-wide UI strings
@@ -32,7 +32,7 @@ src/i18n/
     │   ├── model.json                # LLM model configuration
     │   ├── navigation.json           # nav / routing labels
     │   └── upload.json               # data upload & import
-    └── zh/, hi/, id/, ja/, de/, fr/, ko/
+    └── zh/, hi/, id/, ja/, de/, fr/, ko/, es/, pt/, ru/
         └── (same structure as en/)
 ```
 
@@ -411,15 +411,18 @@ import ja from './ja';
 import de from './de';
 import fr from './fr';
 import ko from './ko';
+import es from './es';
+import pt from './pt';
+import ru from './ru';
 
-export { en, zh, hi, id, ja, de, fr, ko };
+export { en, zh, hi, id, ja, de, fr, ko, es, pt, ru };
 ```
 
 **`src/i18n/index.ts`** — add the language to the `resources` map (the
 exported `SUPPORTED_UI_LANGUAGES` list is derived from its keys):
 
 ```ts
-import { en, zh, hi, id, ja, de, fr, ko } from './locales';
+import { en, zh, hi, id, ja, de, fr, ko, es, pt, ru } from './locales';
 
 const resources = {
   en: { translation: en },
@@ -430,6 +433,9 @@ const resources = {
   de: { translation: de },
   fr: { translation: fr },
   ko: { translation: ko },
+  es: { translation: es },
+  pt: { translation: pt },
+  ru: { translation: ru },
 };
 ```
 
