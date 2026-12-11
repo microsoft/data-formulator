@@ -1553,6 +1553,20 @@ describe('Analyst landing attachment handoff', () => {
         expect(store.getState().focusedId).toBeUndefined();
     });
 
+    it('opens no agent panel for a shown source, which has nothing to say beyond its canvas', async () => {
+        const { store } = mountTask();
+        act(() => {
+            store.dispatch(dfActions.addTextTurn({
+                kind: 'text', id: 'shown-source', displayId: 'shown-source', textKind: 'explain', answered: true,
+                content: '', createdAt: 1, parentNodeId: 'conversation-root:test',
+                form: { kind: 'source', title: 'Kusto', source: { connectorId: 'kusto', name: 'Kusto', tableCount: 114 } },
+            }));
+            store.dispatch(dfActions.setFocused({ type: 'text', textId: 'shown-source' }));
+        });
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+        expect(screen.queryByTestId('explanation-panel')).toBeNull();
+    });
+
     it.each([[true], [false]])('opens a setup file the agent wrote as its form, without sending form snapshots (auto_connect: %s, design-docs/82)', async (autoConnect) => {
         vi.mocked(streamRequest).mockImplementationOnce(async function* () {
             yield { type: 'tool_result', tool: 'create_file', status: 'ok', stdout: JSON.stringify({

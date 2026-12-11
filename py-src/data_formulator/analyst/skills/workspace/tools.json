@@ -648,5 +648,25 @@
         "additionalProperties": false
       }
     }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "show_source",
+      "description": "Put a connected source in the conversation as a card the user clicks to browse its catalog, preview tables and load them, as in the data dialog. Use it when the user asks what a source holds or to see its tables, and when pointing them to the table you recommend; not for lookups during analysis. The run continues: answer in text as usual.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The source (sources://<source_id>/) or one of its tables (sources://<source_id>/<table path>), as list_files and search show them; a table opens selected."
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    }
   }
 ]

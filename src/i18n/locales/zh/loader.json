@@ -66,6 +66,9 @@
     "socrata": {
       "authInstructions": "**示例**\n\ndomain: `data.cityofnewyork.us` · dataset_id: `erm2-nwe9`\n\n**查找域名**\n\nSocrata（Tyler Data & Insights）运营着许多开放数据门户，例如 `data.cityofnewyork.us`（纽约市）、`data.cityofchicago.org`（芝加哥）、`data.seattle.gov`（西雅图）、`data.ny.gov`（纽约州）和 `data.cdc.gov`（CDC）。域名就是门户目录页地址栏中的主机名，不含 `https://` 和路径。\n\n**应用令牌（可选）**\n\n已发布的数据集无需令牌即可加载。令牌可以提高请求配额：登录任意一个 Socrata 门户，打开个人资料菜单，依次选择 **Developer Settings** 和 **Create New App Token**，然后粘贴令牌。同一个令牌适用于所有 Socrata 门户，访问仍为只读。\n\n**数据**\n\n每个已发布的数据集按其四四格式的 ID 列出，例如 `erm2-nwe9`，描述中包含门户上的显示名称。列名是数据集的 API 字段名（`created_date`、`borough`）；门户上的可读标签显示在列描述中。日期加载为时间戳，`point` 或 `location` 列加载为 `latitude, longitude` 文本。\n\n**限制**\n\n筛选、分组、聚合、排序和行数限制都在门户上执行，因此结果覆盖整个数据集。对非常大的数据集分组可能会超时；请先筛选，例如限定日期范围。没有应用令牌时，连续大量请求可能会被限流；请稍候重试，或添加令牌。"
     },
+    "ckan": {
+      "authInstructions": "**示例**\n\nurl: `https://data.boston.gov` · dataset: `cityscore`\n\n**查找门户网址**\n\nCKAN 运营着许多开放数据门户，例如 `https://data.gov.au/data`（澳大利亚）、`https://open.canada.ca/data`（加拿大）、`https://data.boston.gov`（波士顿）、`https://data.wprdc.org`（匹兹堡）和 `https://data.stadt-zuerich.ch`（苏黎世）。使用门户首页的地址。有些门户把 CKAN 放在 `/data` 之类的路径下，请保留该路径。粘贴的数据集页面地址会自动截回门户地址。\n\n**API 令牌（可选）**\n\n已发布的数据集无需令牌即可加载。只有私有数据集，或要求登录才能访问数据的门户，才需要令牌：登录门户，打开你的用户页面，选择 **API Tokens**，创建令牌并粘贴。令牌只发送给该门户，不会发送给资源所链接的其他网站。\n\n**缩小目录范围（可选）**\n\n大型门户只列出最近更新的 2,000 个数据集；其他数据集可通过搜索找到。输入组织的 URL 名称（`city-of-boston`）可只列出该组织的数据集，输入数据集的 URL 名称可只打开该数据集。\n\n**数据**\n\n每个数据集列出应用可读取的资源：门户 DataStore 中的表，以及 CSV、TSV、Excel、JSON 和 Parquet 文件。资源按其 ID 寻址，并以门户上的资源名称作为标题。列名是 DataStore 的字段名；标签和说明显示在列描述中。Excel 文件加载第一个工作表。\n\n**限制**\n\n对于 DataStore 表，当门户允许 SQL 搜索时，筛选、分组、聚合、排序和行数限制都在门户上执行，因此结果覆盖整张表。其他门户在门户上按相等条件筛选，其余部分在应用中对最多 500,000 行匹配数据计算。许多 DataStore 表把每一列都存为文本；求和与平均值需要数值列。文件在每个连接中只下载一次，每个最大 512 MB。"
+    },
     "athena": {
       "aws_profile": "default",
       "aws_access_key_id": "访问密钥 ID",

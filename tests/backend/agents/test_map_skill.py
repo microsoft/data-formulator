@@ -148,6 +148,29 @@ def test_validation_warns_about_swapped_coordinates_and_constant_controls(worksp
     assert validate_map(spec, workspace)["warnings"] == []
 
 
+def test_validation_warns_when_a_time_slider_opens_on_a_nearly_empty_frame(workspace) -> None:
+    months = [1] * 3 + [2] * 40 + [3] * 50 + [4] * 45 + [5] * 2
+    workspace.write_parquet(pd.DataFrame({"month": months, "lon": [-97.0] * len(months), "lat": [31.0] * len(months),
+                                          "damage": [1.0] * len(months)}), "hail")
+    template = {"template": "bubbles", "data": {"table": "hail"},
+                "encoding": {"lat": "lat", "lon": "lon", "size": "damage", "time": "month"}}
+    warnings = validate_map(template, workspace)["warnings"]
+    assert any("opens on its last frame, 5" in warning and '"value": 3' in warning for warning in warnings)
+    # Opened on a fuller frame: no warning.
+    started = {**template, "controls": [{"type": "slider", "field": "month", "value": 3}]}
+    assert not any("last frame" in warning for warning in validate_map(started, workspace)["warnings"])
+
+
+def test_validation_warns_when_a_set_view_frames_far_more_than_the_points_or_crops_them(workspace) -> None:
+    # Seattle and Austin span about 25° of longitude.
+    spec = {"data": {"c": {"table": "cities"}}, "layers": [{"type": "points", "data": "c", "lon": "lon", "lat": "lat"}]}
+    world = validate_map({**spec, "view": {"center": [-110, 40], "zoom": 1}}, workspace)["warnings"]
+    assert any("show small" in warning and "1 = the whole world" in warning for warning in world)
+    cropped = validate_map({**spec, "view": {"center": [-110, 40], "zoom": 200}}, workspace)["warnings"]
+    assert any("crops them" in warning for warning in cropped)
+    assert validate_map({**spec, "view": {"center": [-110, 40], "zoom": 11}}, workspace)["warnings"] == []
+
+
 def _square(name, west, south, size=1.0):
     ring = [[west, south], [west + size, south], [west + size, south + size], [west, south + size], [west, south]]
     return {"type": "Feature", "properties": {"name": name}, "geometry": {"type": "Polygon", "coordinates": [ring]}}

@@ -236,6 +236,13 @@ Use structured queries, not generated source-specific SQL.
 Catalogs are cached and can be stale: refresh before telling the user something is
 missing. When a load fails, relay the source's quoted reason rather than guessing a cause.
 
+When the user asks what a connected source holds or to see its tables, answer
+from discovery and also call `show_source` with the source's path: the
+conversation gets a card that opens the source's catalog browser, where the user
+previews and loads tables themselves. Give a table's path instead to open it at
+the table you recommend. Show each source once per answer; a lookup made while
+analyzing a request does not need a card.
+
 Reconcile discoveries with workspace inputs to avoid duplicate imports, then
 continue along the Data Access Paths.
 

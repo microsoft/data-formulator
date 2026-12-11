@@ -6,7 +6,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { ThemeProvider, createTheme } from '@mui/material';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { dataFormulatorReducer, dfActions, dfSelectors } from '../../../../src/app/dfSlice';
+import { canvasBehindMessage, dataFormulatorReducer, dfActions, dfSelectors, type FocusedId } from '../../../../src/app/dfSlice';
 import { DataThread } from '../../../../src/views/DataThread';
 import { THREAD_PART_HEIGHT, wrapThreadBlocks } from '../../../../src/views/threadLayout';
 import { FreeDataViewFC } from '../../../../src/views/DataView';
@@ -1336,6 +1336,46 @@ it('keeps the result a message asked about in view until its run brings a new it
   store.dispatch(agentMessage('summary', 'Made a table', 'made', 5));
   store.dispatch(dfActions.setFocused({ type: 'text', textId: 'summary' }));
   expect(canvas()).toEqual({ type: 'table', tableId: 'made' });
+});
+
+it('returns, on closing or deleting a message, to exactly what the canvas showed for it', () => {
+  const store = configureStore({ reducer: dataFormulatorReducer });
+  // Kusto: a connected source the agent showed, then its answer.
+  store.dispatch(userMessage('ask-source', 'What is in Kusto?', CONVERSATION_ROOT_ID, 1));
+  store.dispatch(agentMessage('kusto', '', 'ask-source', 2, { answered: true,
+    form: { kind: 'source', title: 'Kusto', source: { connectorId: 'kusto', name: 'Kusto' } } }));
+  store.dispatch(agentMessage('about-kusto', 'Kusto has 114 tables.', 'kusto', 3));
+  // A table with a real chart and a later placeholder, and a run that brought a particular chart into view.
+  store.dispatch(dfActions.addTableToStore(derivedTable('sales', 'Sales', 'about-kusto')));
+  store.dispatch(dfActions.addChart({ id: 'table-view', chartType: 'Line Chart', tableRef: 'sales', source: 'user', encodingMap: {} } as any));
+  store.dispatch(dfActions.addChart({ id: 'shown', chartType: 'Bar Chart', tableRef: 'sales', source: 'user', encodingMap: {} } as any));
+  store.dispatch(agentMessage('run-answer', 'Here is the bar chart.', 'sales', 5, { canvasTarget: { type: 'chart', chartId: 'shown' } }));
+  // A message with a view of its own: closing it shows what was behind that view.
+  store.dispatch(agentMessage('long', 'A long write-up', 'run-answer', 6, { presentation: 'long_response' }));
+  // A message about an earlier result, and a failed step after it.
+  store.dispatch(userMessage('ask-shown', 'Why this bar?', 'long', 7, { references: [{ kind: 'chart', id: 'shown', label: 'Shown' }] }));
+  store.dispatch(dfActions.createDraftNode({ id: 'failed', displayId: 'failed', parentNodeId: 'ask-shown', parentTableId: 'sales', source: [], interaction: [] }));
+  store.dispatch(dfActions.updateDeriveStatus({ nodeId: 'failed', status: 'error' }));
+
+  const behind = (id: string) => canvasBehindMessage(store.getState(), id);
+  const shownFor = (focus: NonNullable<FocusedId>) => {
+    store.dispatch(dfActions.setFocused(focus));
+    return dfSelectors.selectCanvasTarget(store.getState());
+  };
+  expect(behind('about-kusto')).toEqual({ type: 'text', textId: 'kusto' });
+  expect(behind('about-kusto')).toEqual(shownFor({ type: 'text', textId: 'about-kusto' }));
+  expect(behind('run-answer')).toEqual({ type: 'chart', chartId: 'shown' });
+  expect(behind('run-answer')).toEqual(shownFor({ type: 'text', textId: 'run-answer' }));
+  expect(shownFor({ type: 'text', textId: 'long' })).toEqual({ type: 'text', textId: 'long' });
+  expect(behind('long')).toEqual({ type: 'chart', chartId: 'table-view' });
+  expect(behind('failed')).toEqual({ type: 'chart', chartId: 'shown' });
+  expect(behind('failed')).toEqual(shownFor({ type: 'draft', draftId: 'failed' }));
+  // The shown source itself closes to what came before it: nothing, at the start of the conversation.
+  expect(behind('kusto')).toBeUndefined();
+
+  store.dispatch(dfActions.setFocused({ type: 'text', textId: 'about-kusto' }));
+  store.dispatch(dfActions.removeTextTurn('about-kusto'));
+  expect(store.getState().focusedId).toEqual({ type: 'text', textId: 'kusto' });
 });
 
 it('wraps a thread into sub-threads by what its blocks made, keeping breaks already made', () => {

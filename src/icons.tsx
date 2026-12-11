@@ -328,6 +328,7 @@ export const CONNECTOR_ICON_MAP: Record<string, React.FC<SvgIconProps>> = {
     powerbi: glyphIcon('Power BI', 'report'),
     // Open data portals
     socrata: glyphIcon('Socrata', 'table'),
+    ckan: glyphIcon('CKAN', 'table'),
     // Local
     local_folder: glyphIcon('Local folder', 'folder'),
 };
@@ -371,6 +372,7 @@ const CONNECTOR_CATEGORY_ORDER: Record<string, number> = {
     google_analytics: 4, GoogleAnalyticsDataLoader: 4,
     // Open data portals
     socrata: 5, SocrataDataLoader: 5,
+    ckan: 5, CkanDataLoader: 5,
 };
 
 /** Sort comparator: group by category, then alphabetical within each group. */

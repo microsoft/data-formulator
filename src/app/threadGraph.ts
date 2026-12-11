@@ -3,7 +3,7 @@
 
 /**
  * The thread as one graph (design-docs/58). Items (tables, loaded and virtual
- * tables, files and apps, reports, workflow definitions, artifact sets) and
+ * tables, files and apps, reports, workflow definitions, connected sources shown, artifact sets) and
  * messages (turns, and the draft at the open end of a run) are all nodes with
  * one parent link, `parentNodeId`. Edges between items are a view: the run of
  * messages from one item to the next.
@@ -14,7 +14,7 @@
 
 import { createConversationRootId, isConversationRootId } from '../components/ComponentType';
 
-export type ThreadItemKind = 'table' | 'loaded-table' | 'file' | 'report' | 'workflow-definition' | 'artifact-set';
+export type ThreadItemKind = 'table' | 'loaded-table' | 'file' | 'report' | 'workflow-definition' | 'connected-source' | 'artifact-set';
 export type ThreadMessageKind = 'turn' | 'draft';
 export type ThreadNodeKind = ThreadItemKind | ThreadMessageKind;
 
@@ -42,7 +42,7 @@ export interface ThreadGraphInput {
 }
 
 const ITEM_KINDS: ReadonlySet<ThreadNodeKind> = new Set<ThreadNodeKind>(
-    ['table', 'loaded-table', 'file', 'report', 'workflow-definition', 'artifact-set']);
+    ['table', 'loaded-table', 'file', 'report', 'workflow-definition', 'connected-source', 'artifact-set']);
 
 export class ThreadGraph {
     readonly nodes: ReadonlyMap<string, ThreadGraphNode>;
@@ -59,7 +59,7 @@ export class ThreadGraph {
         };
         // A derived table without an authored edge predates design-docs/42; its trigger stands in.
         for (const table of input.tables) add('table', table, table.parentNodeId || table.derive?.trigger.tableId);
-        for (const turn of input.turns || []) add(turn.form?.kind === 'workflow' ? 'workflow-definition' : 'turn', turn);
+        for (const turn of input.turns || []) add(turn.form?.kind === 'workflow' ? 'workflow-definition' : turn.form?.kind === 'source' ? 'connected-source' : 'turn', turn);
         for (const draft of input.drafts || []) add('draft', draft);
         for (const node of input.loadedNodes || []) add('loaded-table', node, node.parentNodeId, { tableId: node.tableId });
         for (const file of input.fileNodes || []) add('file', file);

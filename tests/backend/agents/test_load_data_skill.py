@@ -86,7 +86,7 @@ def test_workspace_owns_discovery_and_loading_without_an_extra_skill_gate() -> N
     assert "delegate" not in registry.metas["meta"].action_names
     meta = registry.metas["workspace"]
     assert meta.always_on is False
-    assert meta.action_names == ("propose_data_operation", "view")
+    assert meta.action_names == ("propose_data_operation", "view", "show_source")
     assert set(meta.tool_names) == {
         "create_file", "edit_file", "delete_items", "list_files", "read_file", "search", "move_file",
         "create_data", "update_data",

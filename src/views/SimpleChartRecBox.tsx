@@ -29,7 +29,7 @@ import {
 } from '@mui/material';
 
 import { useDispatch, useSelector, useStore } from 'react-redux';
-import { DataFormulatorState, dfActions, dfSelectors, type FocusedId, explanationContent, fetchCodeExpl, fetchColumnStats, fetchFieldSemanticType, generateFreshChart, generateStarterQuestions, GeneratedReport } from '../app/dfSlice';
+import { canvasBehindMessage, DataFormulatorState, dfActions, dfSelectors, type FocusedId, explanationContent, fetchCodeExpl, fetchColumnStats, fetchFieldSemanticType, generateFreshChart, generateStarterQuestions, GeneratedReport } from '../app/dfSlice';
 import { AppDispatch } from '../app/store';
 import { resolveRecommendedChart, getUrls, translateBackend } from '../app/utils';
 import { authoredFieldSemantics } from '../app/fieldSemantics';
@@ -85,7 +85,7 @@ import { MCP_CALL_TOOL, McpApprovalDialog, McpDecision, McpProposal, mcpCallArgs
 import { VIEW_TOOL, viewCallRecord, viewItemName, type ViewRequest, type ViewResult } from './agentView';
 const AgentViewHost = React.lazy(() => import('./AgentViewHost'));
 import { selectChatWorkflow, WorkflowProgress, WORKFLOW_AUTHORING_PROMPT } from './WorkflowPanel';
-import { formArtifactFromEvent, requestAutoSubmit } from '../app/setupForms';
+import { formArtifactFromEvent, requestAutoSubmit, sourceArtifactFromEvent } from '../app/setupForms';
 import { requestAutoConnect } from '../app/setupFiles';
 import { threadChatNodeIds, threadOfNode } from '../app/threadGraph';
 import { handleApiError } from '../app/errorHandler';
@@ -150,7 +150,7 @@ const STILL_WAITING_SECONDS = 30;
 /** How often the streaming answer re-renders (ms): smooth, without re-parsing markdown on every token. */
 const ANSWER_FLUSH_MS = 80;
 const CLEARS_LIVE_STATUS = new Set(['tool_start', 'action', 'result', 'text_delta', 'completion', 'interact', 'clarify',
-    'explain', 'agent_action', 'terminal_started', 'mcp_started', 'data_operation_result']);
+    'explain', 'agent_action', 'terminal_started', 'mcp_started', 'data_operation_result', 'source_shown']);
 /** What the agent is writing, by the tool whose call is streaming (fast reads keep "deciding"). */
 const WRITING_STATUS: Record<string, string> = {
     visualize: 'designingChart', execute_python_script: 'writingCode', edit_file: 'writingEdit', create_file: 'writingFile',
@@ -1632,6 +1632,21 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     execution_id: clarificationContext.terminalResponse.request_id });
                 return;
             }
+            // The agent showed a connected source (`show_source`): a card in the thread that opens the source's
+            // catalog browser on the canvas. Nothing to answer, so the run goes on after it.
+            if (result.type === 'source_shown') {
+                const form = sourceArtifactFromEvent(result.source);
+                if (!form) return;
+                settleStep();
+                const turnId = `textTurn_${runKey}_source_${String(Date.now())}`;
+                dispatch(dfActions.addTextTurn({
+                    kind: 'text', id: turnId, displayId: turnId, textKind: 'explain', externalReferenceId, content: '',
+                    form, answered: true, parentNodeId: chainHead(), actionId, createdAt: Date.now(),
+                    ...(runSourceChartIdRef.current ? { sourceChartId: runSourceChartIdRef.current } : {}),
+                }));
+                itemProduced(turnId);
+                return;
+            }
             // The agent asked to see what it made: the browser draws it and the run resumes with the pictures.
             // Looking is one of the run's tool calls, not something it says: a tool line on the step, which
             // leaves the thread once the run goes on, as reads and searches do.
@@ -2836,20 +2851,6 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             taskIds: running.map(task => task.id), parentNodeId: runThreadEnd(running.at(-1)?.conversation_id) }));
     }, [isChatFormulating, backgroundTasks, runThreadEnd, dispatch, t]);
 
-    // A text panel can open over a file the canvas is already showing (an app or
-    // document the turn follows); closing the panel should leave that file in focus.
-    // Closing a message keeps the result the canvas shows for it (a file or report) in view.
-    const keepCanvasFile = useCallback(() => {
-        if (canvasTarget?.type === 'file') {
-            dispatch(dfActions.setFocused({ type: 'file', fileName: canvasTarget.fileName }));
-            return true;
-        }
-        if (canvasTarget?.type === 'report') {
-            dispatch(dfActions.setFocused({ type: 'report', reportId: canvasTarget.reportId }));
-            return true;
-        }
-        return false;
-    }, [canvasTarget, dispatch]);
 
     // ── Focused text turn (design-docs/41) ──────────────────────────────────
     // A clarify / explain / delegate node the user has focused (by clicking its
@@ -2871,6 +2872,10 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     const focusedTextTurnUsesCanvas = !!focusedTextTurn && (focusedTextTurn.textKind === 'explain' || focusedTextTurn.answered)
         && !focusedTextTurn.form && !focusedTextTurn.dataOperation
         && canvasTarget?.type === 'text' && canvasTarget.textId === focusedTextTurn.id;
+    // A form turn with nothing to say (a connected source the agent showed) is all on the canvas: no empty panel.
+    const focusedTextTurnHasPanel = !!focusedTextTurn && !focusedTextTurnUsesCanvas
+        && (!!focusedTextTurnContent.trim() || focusedTextTurn.form?.kind === 'signin'
+            || (focusedTextTurn.textKind === 'clarify' && !focusedTextTurn.answered && !!focusedTextTurn.options?.length));
     const focusedDraft = focusedId?.type === 'draft'
         ? draftNodes.find(draft => draft.id === focusedId.draftId
             && (draft.derive?.status === 'error' || draft.derive?.status === 'interrupted'))
@@ -2920,58 +2925,23 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         if (focusedTextTurn) { setClarifyAnswers({}); textTurnSubmittedRef.current = null; }
     }, [focusedTextTurn?.id]);
 
-    // Close a focused turn without deleting it: return to its source chart or
-    // nearest parent artifact. Root-level turns explicitly clear focus so the
-    // canvas returns to its empty state.
     // A message read in full: its thread's chat view, brought to that message.
     const openTurnInChat = (turnId: string) => {
         const thread = threadOfNode(threadGraph, turnId);
         dispatch(dfActions.setFocused({ type: 'conversation', tableId: thread?.key ?? turnId, anchorId: turnId,
             ...(thread ? { nodeIds: threadChatNodeIds(threadGraph, thread) } : {}) }));
     };
+    // Closing a message or a stopped step returns to what the canvas showed for it: the item it follows,
+    // or the chart or app its run brought into view (design-docs/58, rule 2).
     const closeTextTurn = useCallback(() => {
         if (!focusedTextTurn) return;
-        if (keepCanvasFile()) return;
-        // Else the report or file it follows in its thread.
-        const result = threadGraph.resultAbove(focusedTextTurn.parentNodeId);
-        if (result?.kind === 'report') {
-            dispatch(dfActions.setFocused({ type: 'report', reportId: result.id }));
-            return;
-        }
-        if (focusedTextTurn.sourceChartId && charts.some(chart => chart.id === focusedTextTurn.sourceChartId)) {
-            dispatch(dfActions.setFocused({ type: 'chart', chartId: focusedTextTurn.sourceChartId }));
-            return;
-        }
-        const parentTableId = threadGraph.tableOf(focusedTextTurn.parentNodeId);
-        if (parentTableId) {
-            const tableCharts = charts.filter(chart => chart.tableRef === parentTableId);
-            const nearestChart = tableCharts[tableCharts.length - 1];
-            dispatch(dfActions.setFocused(nearestChart
-                ? { type: 'chart', chartId: nearestChart.id }
-                : { type: 'table', tableId: parentTableId }));
-            return;
-        }
-        dispatch(dfActions.setFocused(undefined));
-    }, [charts, dispatch, focusedTextTurn, keepCanvasFile, tables, textTurns, threadGraph]);
+        dispatch(dfActions.setFocused(canvasBehindMessage(currentStore.getState() as DataFormulatorState, focusedTextTurn.id)));
+    }, [currentStore, dispatch, focusedTextTurn]);
 
     const closeFocusedDraft = useCallback(() => {
         if (!focusedDraft) return;
-        const parentTurn = textTurns.find(turn => turn.id === focusedDraft.parentNodeId);
-        if (parentTurn) {
-            dispatch(dfActions.setFocused({ type: 'text', textId: parentTurn.id }));
-            return;
-        }
-        const parentTableId = threadGraph.tableOf(focusedDraft.parentNodeId);
-        if (parentTableId) {
-            const tableCharts = charts.filter(chart => chart.tableRef === parentTableId);
-            const nearestChart = tableCharts[tableCharts.length - 1];
-            dispatch(dfActions.setFocused(nearestChart
-                ? { type: 'chart', chartId: nearestChart.id }
-                : { type: 'table', tableId: parentTableId }));
-            return;
-        }
-        dispatch(dfActions.setFocused(undefined));
-    }, [charts, dispatch, focusedDraft, tables, textTurns, threadGraph]);
+        dispatch(dfActions.setFocused(canvasBehindMessage(currentStore.getState() as DataFormulatorState, focusedDraft.id)));
+    }, [currentStore, dispatch, focusedDraft]);
 
     // Answer a focused clarify turn. Resumes the run iff the turn carries the
     // backend's opaque resume token (§12); otherwise a fresh turn. The turn stays
@@ -3098,7 +3068,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 <ExplanationPanel key="streaming-answer" content={streamingAnswer}
                     onClose={() => streamingAnswerDismissRef.current()} />
             )}
-            {!viewingToolActivity && !chatWorkflow && streamingAnswer === null && focusedTextTurn && focusedId !== submittedPanelFocus && !focusedTextTurnUsesCanvas && (
+            {!viewingToolActivity && !chatWorkflow && streamingAnswer === null && focusedTextTurn && focusedId !== submittedPanelFocus && focusedTextTurnHasPanel && (
                 (focusedTextTurn.textKind === 'clarify' && !focusedTextTurn.answered && focusedTextTurn.options && focusedTextTurn.options.length > 0) ? (
                     // Desaturated rather than dimmed — opacity would blend it
                     // toward the background and just read as dark.
@@ -3494,7 +3464,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                         left: -10, right: -10, bottom: -4, borderRadius: 0,
                         // With nothing above it, cover the card's top padding too
                         // so the veil fills the card exactly as it used to.
-                        ...((focusedTextTurn || focusedDraft || viewingToolActivity)
+                        ...((focusedTextTurnHasPanel || focusedDraft || viewingToolActivity)
                             ? {}
                             : { top: -8 }),
                     }}

@@ -143,5 +143,23 @@ export function formArtifactStatus(form: FormArtifact): string {
             if (signin.status === 'declined') return `Continued without signing in to ${signin.providerName}`;
             return signin.status === 'replied' ? `Not signed in to ${signin.providerName} (replied in chat)` : form.title;
         }
+        case 'source':
+            return form.source.tableName ? `${form.source.name} · ${form.source.tableName}` : form.source.name;
     }
+}
+
+/** The artifact for a `source_shown` event: a connected source the agent put in the conversation. */
+export function sourceArtifactFromEvent(source: FormEvent): FormArtifact | undefined {
+    if (!source?.source_id) return undefined;
+    const name = String(source.name || source.source_id);
+    const tablePath = Array.isArray(source.table_path) && source.table_path.length ? source.table_path.map(String) : undefined;
+    return {
+        kind: 'source', title: name,
+        source: {
+            connectorId: String(source.source_id), name,
+            ...(source.source_type ? { sourceType: String(source.source_type) } : {}),
+            ...(tablePath ? { tablePath, tableName: String(source.table_name || tablePath[tablePath.length - 1]) } : {}),
+            ...(typeof source.table_count === 'number' ? { tableCount: source.table_count } : {}),
+        },
+    };
 }

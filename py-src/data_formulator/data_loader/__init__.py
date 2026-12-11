@@ -82,6 +82,7 @@ _LOADER_SPECS: list[tuple[str, str, str, str]] = [
     ("local_folder", "data_formulator.data_loader.local_folder_data_loader", "LocalFolderDataLoader", "pyarrow"),
     ("sample_datasets", "data_formulator.data_loader.sample_datasets_loader", "SampleDatasetsLoader", "requests"),
     ("socrata",    "data_formulator.data_loader.socrata_data_loader",    "SocrataDataLoader",    "requests"),
+    ("ckan",       "data_formulator.data_loader.ckan_data_loader",       "CkanDataLoader",       "requests"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -135,7 +136,7 @@ _BUILTIN_CATALOG_POLICIES: dict[str, CatalogCachePolicy] = {
             refresh_cost="moderate",
             automatic_refresh="while_connected",
         )
-        for key in ("databricks", "bigquery", "athena", "powerbi", "snowflake", "dataverse")
+        for key in ("databricks", "bigquery", "athena", "powerbi", "snowflake", "dataverse", "ckan")
     },
     **{
         key: CatalogCachePolicy(

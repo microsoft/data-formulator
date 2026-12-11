@@ -16,7 +16,7 @@ import { currentWorldBoundaries } from './worldBoundaries';
 import { featureAnchor } from './model';
 import { frameBackground, viewStyle, type MapStyle } from './styles';
 import type { LayerModel, LonLat, Mark } from './model';
-import { arrowPath, CATEGORICAL_SCHEMES, DIVERGING_SCHEMES, SEQUENTIAL_SCHEMES, formatter, rampOnSurface, type LegendModel } from './scales';
+import { arrowPath, CATEGORICAL_SCHEMES, DIVERGING_SCHEMES, SEQUENTIAL_SCHEMES, formatter, rampOnSurface, toNumber, type LegendModel } from './scales';
 import { areaOutside, isGeoFile, isUsArea, streetTiles, type Layer, type MapView, type ProjectionName } from './spec';
 import { localizeLabels, paintDarkStreets, paintLineStreets, quietPlaceNames, vectorAvailable, waterNamesWhenNear, vectorCamera, vectorStyleUrl } from './vectorTiles';
 
@@ -58,6 +58,8 @@ export interface RendererCallbacks {
     onClick: (hit: Hit | null, event: MouseEvent) => void;
     /** Legends that depend on the zoom (hexbin, density). */
     onDynamicLegends?: (legends: Record<string, LegendModel | null>) => void;
+    /** How much points and bubbles are drawn larger than at the opening view (markZoomFactor), when it changes. */
+    onMarkScale?: (factor: number) => void;
     onInteract?: () => void;
     /** After a full draw: the projected width of 360° in pixels (picks the boundary detail). */
     onScale?: (worldWidth: number) => void;
@@ -660,6 +662,33 @@ export function cullShape(shape: unknown, view: LonLatBox): unknown {
 }
 
 /** A fitted map's collision outline and bounds, in units of its projection's scale from its translate. */
+/**
+ * Points and bubbles grow as the map zooms in, more slowly than the map (about twice as large for eight times the
+ * zoom, as ArcGIS's scale-dependent sizes do), so crowds part and single places grow easier to point at without
+ * turning into blots; they shrink a little zoomed out. Sizes stay screen sizes (a size legend shows them at this factor).
+ */
+const MARK_ZOOM_EXPONENT = 1 / 3;
+const MARK_ZOOM_RANGE: [number, number] = [0.7, 3];
+export const markZoomFactor = (zoom: number) =>
+    Math.round(100 * Math.min(MARK_ZOOM_RANGE[1], Math.max(MARK_ZOOM_RANGE[0], Math.max(1e-6, zoom) ** MARK_ZOOM_EXPONENT))) / 100;
+/**
+ * Hexagons are bins on the map (not on the screen): they grow with it as it zooms in, and each time the zoom grows by
+ * HEX_LEVEL_STEP past the opening view they are binned again that much smaller on the ground (as tools that switch H3
+ * resolutions by zoom do), so on screen a hexagon stays between its radius and that much more, and the bins keep still
+ * while the map pans. Two levels to a doubling of the zoom, so detail comes in steps rather than all at once.
+ */
+export const HEX_LEVEL_STEP = Math.SQRT2;
+export const hexLevel = (zoom: number) => Math.max(0, Math.floor(Math.log(Math.max(1e-6, zoom)) / Math.log(HEX_LEVEL_STEP) + 1e-9));
+
+/** A bubble sized by zero is drawn as a hollow ring this large (px), so the place shows without claiming an area. */
+const ZERO_RING = 2.5;
+
+/** What placing a map among its panels charges for shrinking it (per share of its size) and for moving it (per share of the panel). */
+const PLACE_SHRINK_COST = 0.5;
+const PLACE_MOVE_COST = 0.25;
+/** Data cropped past the panel's edge, per share of it, against data under a panel (1). */
+const PLACE_CROP_COST = 3;
+
 interface FitShape { outline: [number, number][]; bounds: [number, number, number, number]; scale: number; translate: [number, number] }
 
 /** Text the renderer draws (legends, tooltips), translated by the host. */
@@ -1105,7 +1134,7 @@ export class MapRenderer {
 
     reset() {
         this.stopSpin();
-        this.svg.transition().duration(400).call(this.zoom.transform, d3.zoomIdentity);
+        this.svg.transition().duration(400).call(this.zoom.transform, this.openedTransform);
     }
 
     /** Zoom to a feature or a point, as when a region is double-clicked or found by search. */
@@ -1190,7 +1219,9 @@ export class MapRenderer {
         const key = JSON.stringify([framing, obstacles]);
         // Panels that resize (a legend gaining a line as a slider steps) move a map the viewer has not touched; once
         // they have zoomed or panned, their view stays, and the panels' new places count at the next refit.
-        const moved = this.transform.k !== 1 || this.transform.x !== 0 || this.transform.y !== 0;
+        // Moved by the viewer: away from where the fit itself left it (a tiled map opens zoomed in, which is not a move).
+        const opened = this.openedTransform;
+        const moved = this.transform.k !== opened.k || this.transform.x !== opened.x || this.transform.y !== opened.y;
         if (key === this.fitKey || (moved && framing === this.fitFraming)) {
             const projection = makeProjection(name);
             projection.scale(this.base.scale).translate(this.base.translate);
@@ -1199,12 +1230,11 @@ export class MapRenderer {
         }
         const { projection, fitted, collision } = this.prepareFit();
         this.fitted = fitted;
-        if (fitted && collision && obstacles.length) {
-            const shape = this.fitShape(projection, fitted, collision);
-            const placed = shape && this.placeAround(shape, obstacles);
-            if (placed) projection.scale(placed.scale).translate([placed.tx, placed.ty]);
-        }
-        if (fitted && name === 'mercator' && streetTiles(view)) this.snapFitToTileLevel(projection, fitted);
+        const tiled = name === 'mercator' && !!streetTiles(view);
+        const shape = fitted && collision && (obstacles.length || tiled) ? this.fitShape(projection, fitted, collision) : null;
+        const placed = shape && this.placeAround(shape, obstacles, tiled);
+        if (placed) projection.scale(placed.scale).translate([placed.tx, placed.ty]);
+        else if (fitted && tiled) this.snapFitToTileLevel(projection, fitted);
         this.base = {
             scale: projection.scale(), translate: projection.translate() as [number, number],
             rotate: name === 'albersUsa' ? [0, 0, 0] : projection.rotate() as [number, number, number],
@@ -1220,6 +1250,7 @@ export class MapRenderer {
             ? d3.zoomIdentity.translate(this.width / 2, this.height / 2).scale(lowest).translate(-this.width / 2, -this.height / 2) : d3.zoomIdentity;
         const held = this.keepTiledWorld(opening);
         if (held !== d3.zoomIdentity) { this.transform = held; this.svg.property('__zoom', held); }
+        this.openedTransform = this.transform;
         if (name === 'orthographic' && view.spin && this.scene?.interactive) this.startSpin();
         return projection;
     }
@@ -1242,7 +1273,8 @@ export class MapRenderer {
             const shape = fitted && collision ? this.fitShape(projection, fitted, collision) : null;
             const places = this.dataPlaces(projection);
             return arrangements.map(boxes => {
-                const placed = shape && boxes.length ? this.placeAround(shape, boxes) : null;
+                const tiled = viewProjection(scene.view) === 'mercator' && !!streetTiles(scene.view);
+                const placed = shape && (boxes.length || tiled) ? this.placeAround(shape, boxes, tiled) : null;
                 const { scale, tx, ty } = placed ?? { scale: scale0, tx: tx0, ty: ty0 };
                 const k = scale / scale0;
                 const inside = ([x, y]: [number, number]) => {
@@ -1250,7 +1282,13 @@ export class MapRenderer {
                     const py = (y - ty0) * k + ty;
                     return boxes.some(([x0, y0, x1, y1]) => px >= x0 && px <= x1 && py >= y0 && py <= y1);
                 };
-                const covered = places.length ? places.filter(inside).length / places.length : 0;
+                const offScreen = ([x, y]: [number, number]) => {
+                    const px = (x - tx0) * k + tx;
+                    const py = (y - ty0) * k + ty;
+                    return px < 0 || px > width || py < 0 || py > height;
+                };
+                // Hidden: under a panel, or past the panel's edge.
+                const covered = places.length ? places.filter(place => inside(place) || offScreen(place)).length / places.length : 0;
                 let offset = 0;
                 if (shape) {
                     const [bx0, by0, bx1, by1] = shape.bounds;
@@ -1269,9 +1307,8 @@ export class MapRenderer {
         const rotate = globe ? projection.rotate() : [0, 0];
         const facing: LonLat = [-rotate[0], -rotate[1]];
         const points: [number, number][] = [];
-        for (const model of this.scene!.models) {
-            if (model.layer.visible === false) continue;
-            for (const mark of model.marks.slice(0, 1500)) {
+        for (const { model, marks } of this.framedMarks(1500)) {
+            for (const mark of marks) {
                 for (const place of [mark.at ?? (mark.feature ? featureAnchor(mark.feature) : mark.line?.[0]), mark.to]) {
                     // The globe's far side is out of view.
                     if (!place || (globe && d3.geoDistance(place, facing) > Math.PI / 2)) continue;
@@ -1363,11 +1400,11 @@ export class MapRenderer {
         // Region edges, sampled as drawn (and clipped to the globe's near side).
         const edges = d3.geoPath(projection, { moveTo: collect, lineTo: collect, arc: collect, closePath: () => {} } as never);
         const steps = d3.range(0, 1.0001, 1 / 16);
-        for (const model of this.scene!.models) {
+        for (const { model, marks } of this.framedMarks(3000)) {
             const type = model.layer.type;
-            if (model.layer.visible === false || type === 'labels') continue;
+            if (type === 'labels') continue;
             const curve = asFlows(model.layer) ? model.layer.curve ?? (globe ? 'great-circle' : 'arc') : null;
-            for (const mark of model.marks.slice(0, 3000)) {
+            for (const mark of marks) {
                 if (mark.feature && (type === 'regions' || type === 'shapes')) {
                     edges(mark.feature);
                     // A panel inside a large region touches none of its edges: its middle counts too.
@@ -1397,6 +1434,21 @@ export class MapRenderer {
     }
 
     /**
+     * The marks the map is framed on, as chooseFitTarget takes them: the visible layers' (every layer's when all are
+     * hidden), across all of a timeline's frames, so the panels keep clear of the data the frame was made for (not
+     * just the frame showing). At most `limit` per layer, spread through them.
+     */
+    private framedMarks(limit: number): { model: LayerModel; marks: Mark[] }[] {
+        const models = this.scene!.models;
+        const shown = models.filter(model => model.layer.visible !== false);
+        return (shown.length ? shown : models).map(model => {
+            const all = model.fitMarks ?? model.marks;
+            const step = Math.max(1, Math.ceil(all.length / limit));
+            return { model, marks: step > 1 ? all.filter((_, index) => index % step === 0) : all };
+        });
+    }
+
+    /**
      * The fitted map's outline (where panels collide) and bounds, in units of the projection's scale from its
      * translate: candidate fits differ only in scale and offset, so the outline is projected once and moved linearly.
      */
@@ -1413,28 +1465,53 @@ export class MapRenderer {
     }
 
     /**
-     * Keep the natural fit, allowing a nudge of at most 4% along each axis when it exposes enough data.
-     * Overlap is preferable to shrinking the map or pushing it into a free corner.
+     * Where the fitted map sits among the floating panels: its zoom and its middle chosen together. Each choice is
+     * charged for the data it hides (under a panel or past the panel's edge), for shrinking the map, and for moving
+     * it off its natural place: a map shrinks a little or slides aside to clear a panel when that shows data, and
+     * keeps its natural fit when the panels only cover empty land. A tiled map (street tiles) takes the whole tile level
+     * below its natural zoom, so its data stays framed; it slides to clear the panels.
      */
-    private placeAround(shape: FitShape, obstacles: [number, number, number, number][]): { scale: number; tx: number; ty: number } {
-        const { outline, scale, translate: [tx, ty] } = shape;
+    private placeAround(shape: FitShape, obstacles: [number, number, number, number][], tiled = false): { scale: number; tx: number; ty: number } {
+        const { scale, translate: [tx, ty] } = shape;
         const [bx0, by0, bx1, by1] = shape.bounds;
+        // The data's middle on screen: the map shrinks about it.
+        const cx = (bx0 + bx1) / 2 * scale + tx;
+        const cy = (by0 + by1) / 2 * scale + ty;
+        // A sample is enough to compare choices.
+        const step = Math.max(1, Math.floor(shape.outline.length / 1200));
+        const outline = shape.outline.filter((_, index) => index % step === 0).map(([ux, uy]) => [ux * scale + tx - cx, uy * scale + ty - cy] as const);
         const margin = 6;
-        const coverage = (dx: number, dy: number) => outline.length ? outline.filter(([ux, uy]) => {
-            const x = ux * scale + tx + dx;
-            const y = uy * scale + ty + dy;
-            return obstacles.some(([x0, y0, x1, y1]) => x >= x0 - margin && x <= x1 + margin && y >= y0 - margin && y <= y1 + margin);
-        }).length / outline.length : 0;
+        // Data under a panel, and (counting for more: out of reach until panned) past the panel's edge.
+        const hidden = (factor: number, dx: number, dy: number) => {
+            if (!outline.length) return 0;
+            let covered = 0;
+            let cropped = 0;
+            for (const [ox, oy] of outline) {
+                const x = cx + ox * factor + dx;
+                const y = cy + oy * factor + dy;
+                if (x < 2 || x > this.width - 2 || y < 2 || y > this.height - 2) cropped++;
+                else if (obstacles.some(([x0, y0, x1, y1]) => x >= x0 - margin && x <= x1 + margin && y >= y0 - margin && y <= y1 + margin)) covered++;
+            }
+            return (covered + PLACE_CROP_COST * cropped) / outline.length;
+        };
+        // A tiled map takes the whole tile level below its natural zoom, so its data stays framed; others keep the
+        // natural zoom or shrink by up to a fifth.
+        const level = tiled ? 256 * 2 ** Math.floor(Math.log2(2 * Math.PI * scale / 256) + 1e-6) / (2 * Math.PI) : 0;
+        const factors = tiled && level > 0 ? [level / scale] : [1, 0.95, 0.9, 0.85, 0.8];
+        const shifts = [0, -0.03, 0.03, -0.06, 0.06, -0.1, 0.1, -0.15, 0.15];
         let best = { scale, tx, ty };
-        let bestCost = coverage(0, 0);
-        for (const x of [0, -0.02, 0.02, -0.04, 0.04]) {
-            for (const y of [0, -0.02, 0.02, -0.04, 0.04]) {
-                const dx = x * this.width;
-                const dy = y * this.height;
-                if (bx0 * scale + tx + dx < 4 || bx1 * scale + tx + dx > this.width - 4
-                    || by0 * scale + ty + dy < 4 || by1 * scale + ty + dy > this.height - 4) continue;
-                const cost = coverage(dx, dy) + Math.hypot(x, y) * 1.5;
-                if (cost < bestCost) { best = { scale, tx: tx + dx, ty: ty + dy }; bestCost = cost; }
+        let bestCost = Infinity;
+        for (const factor of factors) {
+            for (const x of shifts) {
+                for (const y of shifts) {
+                    const dx = x * this.width;
+                    const dy = y * this.height;
+                    const cost = hidden(factor, dx, dy) + PLACE_SHRINK_COST * Math.max(0, 1 - factor) + PLACE_MOVE_COST * Math.hypot(x, y);
+                    if (cost < bestCost - 1e-9) {
+                        bestCost = cost;
+                        best = { scale: scale * factor, tx: cx + (tx - cx) * factor + dx, ty: cy + (ty - cy) * factor + dy };
+                    }
+                }
             }
         }
         return best;
@@ -1488,6 +1565,14 @@ export class MapRenderer {
         this.zoom.scaleExtent([Math.max(0.05, pinnedK || minK), 4096]).translateExtent(extent);
     }
 
+    /** The view the last fit opened at (zoomed in on a tiled map), so only the viewer's own zoom or pan counts as a move. */
+    private openedTransform: d3.ZoomTransform = d3.zoomIdentity;
+    /** The marks' size factor last drawn (markZoomFactor). */
+    private markScale = 1;
+    /** How far the viewer has zoomed from the opening view (1 there; 2 at twice its scale). */
+    private zoomRatio(): number {
+        return this.transform.k / (this.openedTransform.k || 1);
+    }
     /** The tiled world's edges (one turn of longitude, Web Mercator's ±85.05°) in the fitted projection's pixels: [x0, y0, x1, y1]. */
     private tiledWorld: [number, number, number, number] | null = null;
     /** Where a street map may be panned, in the fitted projection's pixels: [x0, y0, x1, y1]. */
@@ -1666,8 +1751,9 @@ export class MapRenderer {
         if (listed?.features.length) return listed.collection;
         const features: Feature[] = [];
         const points: LonLat[] = [];
-        for (const model of scene.models) {
-            if (model.layer.visible === false) continue;
+        // The visible layers frame the map; with every layer hidden, all of them do (the frame stays on the data, not the world).
+        const shown = scene.models.filter(model => model.layer.visible !== false);
+        for (const model of shown.length ? shown : scene.models) {
             for (const mark of model.fitMarks ?? model.marks) {
                 // Marks keyed to a region (choropleths, and bubbles or spikes at a state's or country's centre) frame the
                 // whole region, not just its centre, so the places stay whole on the map.
@@ -1929,10 +2015,15 @@ export class MapRenderer {
         this.lineTraces = [];
         const dynamicLegends: Record<string, LegendModel | null> = {};
         const labelCandidates: Label[] = [];
+        // Points and bubbles drawn at the zoom's size (their size function scaled for this drawing only).
+        const markScale = markZoomFactor(this.zoomRatio());
+        if (markScale !== this.markScale) { this.markScale = markScale; this.callbacks.onMarkScale?.(markScale); }
+        const sized = (model: LayerModel): LayerModel => markScale === 1 || (model.layer.type !== 'points' && model.layer.type !== 'bubbles') ? model
+            : { ...model, size: { ...model.size, size: (value: unknown) => model.size.size(value) * markScale } };
         for (const groups of [areaGroups, markGroups]) {
             groups.each((model, index, nodes) => {
                 const group = d3.select<SVGGElement, LayerModel>(nodes[index]) as unknown as d3.Selection<SVGGElement, LayerModel, null, undefined>;
-                const legend = this.drawLayer(group, model, path, duration, labelCandidates);
+                const legend = this.drawLayer(group, sized(model), path, duration, labelCandidates);
                 if (legend !== undefined) dynamicLegends[model.layer.id] = legend;
             });
         }
@@ -2415,6 +2506,13 @@ export class MapRenderer {
 
         // Point-like marks: bubbles, points, spikes, labels, vectors.
         const placed = model.marks.map(mark => ({ mark, point: project(mark.at) })).filter(item => item.point && !this.markState(model, item.mark).hidden) as { mark: Mark; point: [number, number] }[];
+        // Coloured by category, the common ones go down first and the rare ones on top, so a few Cs among thousands of
+        // As still show (a stable sort: bubbles then order by size, these within a size).
+        if (model.color.categorical && placed.length > 1) {
+            const counts = new Map<string, number>();
+            for (const item of placed) { const key = String(item.mark.colorValue); counts.set(key, (counts.get(key) ?? 0) + 1); }
+            if (counts.size > 1) placed.sort((a, b) => counts.get(String(b.mark.colorValue))! - counts.get(String(a.mark.colorValue))!);
+        }
         if (type === 'vectors') {
             // Coloured by a column, the colour fills the area as a smooth field and the arrows only show the way (as Windy draws wind).
             const field = !!model.colorField && placed.length >= 3;
@@ -2490,7 +2588,10 @@ export class MapRenderer {
             for (let tick = 0; tick < 120; tick++) simulation.tick();
             for (const node of nodes) node.item.point = [node.x, node.y];
         }
-        const sorted = placed.sort((a, b) => model.size.size(b.mark.sizeValue) - model.size.size(a.mark.sizeValue));
+        // A bubble sized by zero (a report with no damage) has no area, but it is still there: a small hollow ring.
+        const zero = (mark: Mark) => bubbles && !!model.sizeField && toNumber(mark.sizeValue) === 0;
+        const radiusOf = (mark: Mark) => zero(mark) ? ZERO_RING : model.size.size(mark.sizeValue);
+        const sorted = placed.sort((a, b) => radiusOf(b.mark) - radiusOf(a.mark));
         // A bubble's edge is a darker shade of its own fill: overlaps read as overlaps, without a web of white rings.
         const outline = (mark: Mark) => d3.color(model.color.color(mark.colorValue))?.darker(0.9).formatHex() ?? this.style.border;
         // Over a street map, marks stand firmer off the roads and names under them: nearly opaque, points ringed in the
@@ -2509,28 +2610,31 @@ export class MapRenderer {
             // A pixel radius at the globe's centre, as degrees of arc.
             const degreesPerPixel = 180 / Math.PI / projection.scale();
             const circle = d3.geoCircle().precision(4);
-            discs.attr('d', mark => path(circle.center(mark.at!).radius(Math.max(0.01, model.size.size(mark.sizeValue) * degreesPerPixel))()) ?? '')
-                .attr('fill', mark => model.color.color(mark.colorValue))
+            discs.attr('d', mark => path(circle.center(mark.at!).radius(Math.max(0.01, radiusOf(mark) * degreesPerPixel))()) ?? '')
+                .attr('fill', mark => zero(mark) ? 'none' : model.color.color(mark.colorValue))
                 .attr('fill-opacity', mark => this.markState(model, mark).dim ? 0.25 : bubbles ? markOpacity.bubbles : markOpacity.points)
-                .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : stroke ?? (bubbles ? outline(mark) : streets ? ring : 'none'))
-                .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : bubbles ? (streets ? 1 : 0.75) : streets ? 1 : 0);
+                .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : zero(mark) ? model.color.color(mark.colorValue)
+                    : stroke ?? (bubbles ? outline(mark) : streets ? ring : 'none'))
+                .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : zero(mark) ? 1.2 : bubbles ? (streets ? 1 : 0.75) : streets ? 1 : 0);
             discs.order();
             this.bindMarkEvents(discs, model);
         }
         const points = new Map(sorted.map(item => [item.mark.key, item.point]));
         this.positions.set(layer.id, points);
         for (const item of sorted) {
-            const radius = model.size.size(item.mark.sizeValue);
+            const radius = radiusOf(item.mark);
             if (radius >= 3) this.circleBoxes.push([item.point[0] - radius, item.point[1] - radius, item.point[0] + radius, item.point[1] + radius]);
         }
         circles.attr('cx', mark => points.get(mark.key)![0]).attr('cy', mark => points.get(mark.key)![1]);
         (duration ? circles.transition().duration(duration) as unknown as typeof circles : circles)
-            .attr('r', mark => model.size.size(mark.sizeValue))
-            .attr('fill', mark => model.color.color(mark.colorValue));
+            .attr('r', mark => radiusOf(mark))
+            .attr('fill', mark => zero(mark) ? 'none' : model.color.color(mark.colorValue));
         circles
             .attr('fill-opacity', mark => this.markState(model, mark).dim ? 0.25 : bubbles ? markOpacity.bubbles : markOpacity.points)
-            .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : stroke ?? (bubbles ? outline(mark) : streets ? ring : 'none'))
-            .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : bubbles ? (streets ? 1 : 0.75) : streets ? 1 : 0);
+            .attr('stroke', mark => this.markState(model, mark).selected ? this.style.selection : zero(mark) ? model.color.color(mark.colorValue)
+                : stroke ?? (bubbles ? outline(mark) : streets ? ring : 'none'))
+            .attr('stroke-width', mark => this.markState(model, mark).selected ? 1.6 : zero(mark) ? 1.2 : bubbles ? (streets ? 1 : 0.75) : streets ? 1 : 0)
+            .attr('stroke-opacity', mark => zero(mark) && this.markState(model, mark).dim ? 0.25 : null);
         circles.order();
         this.bindMarkEvents(circles, model);
         if (layer.text) {
@@ -2594,15 +2698,28 @@ export class MapRenderer {
             format: value => value === 0 ? this.strings.low : this.strings.high } : null;
     }
 
+    /** Where hexagon grids are pinned: the middle of the fitted view, as a place on the map. */
+    private hexAnchor(): LonLat {
+        const base = makeProjection(viewProjection(this.scene!.view));
+        base.scale(this.base.scale).translate(this.base.translate);
+        if (viewProjection(this.scene!.view) !== 'albersUsa') base.rotate(this.base.rotate);
+        return (base.invert?.([this.width / 2, this.height / 2]) as LonLat | null) ?? [0, 0];
+    }
+
     private drawHexbin(group: d3.Selection<SVGGElement, LayerModel, null, undefined>, model: LayerModel,
         project: (point: LonLat | undefined) => [number, number] | null): LegendModel | null {
-        const radius = model.layer.radius ?? 12;
+        // On screen, the level's hexagons at this zoom: between the layer's radius and HEX_LEVEL_STEP times that.
+        const zoom = this.zoomRatio();
+        const radius = (model.layer.radius ?? 12) * zoom / HEX_LEVEL_STEP ** hexLevel(zoom);
         const dx = radius * Math.sqrt(3);
         const dy = radius * 1.5;
+        // The grid is pinned to a place on the map, so it moves with the map rather than the screen.
+        const [ox, oy] = project(this.hexAnchor()) ?? [0, 0];
         const bins = new Map<string, { x: number; y: number; marks: Mark[] }>();
         for (const mark of model.marks) {
-            const point = project(mark.at);
-            if (!point) continue;
+            const projected = project(mark.at);
+            if (!projected) continue;
+            const point = [projected[0] - ox, projected[1] - oy];
             const py = point[1] / dy;
             let pj = Math.round(py);
             const px = point[0] / dx - (pj & 1) / 2;
@@ -2618,7 +2735,7 @@ export class MapRenderer {
             }
             const key = `${pi},${pj}`;
             let bin = bins.get(key);
-            if (!bin) { bin = { x: (pi + (pj & 1) / 2) * dx, y: pj * dy, marks: [] }; bins.set(key, bin); }
+            if (!bin) { bin = { x: ox + (pi + (pj & 1) / 2) * dx, y: oy + pj * dy, marks: [] }; bins.set(key, bin); }
             bin.marks.push(mark);
         }
         const colorField = model.colorField;
@@ -2642,7 +2759,8 @@ export class MapRenderer {
             const previous = corners[(index + 5) % 6];
             return index === 0 ? `${corner[0]},${corner[1]}` : `${corner[0] - previous[0]},${corner[1] - previous[1]}`;
         }).join('l')}z`;
-        const binList = Array.from(bins.values()).map((bin, index) => ({ ...bin, value: values[index], key: `${Math.round(bin.x)},${Math.round(bin.y)}` }));
+        // Keyed by cell, so a pan moves the hexagons rather than replacing them.
+        const binList = Array.from(bins.entries()).map(([cell, bin], index) => ({ ...bin, value: values[index], key: cell }));
         const hexes = group.selectAll<SVGPathElement, typeof binList[number]>('path').data(binList, bin => bin.key)
             .join('path').attr('d', bin => `M${bin.x},${bin.y}${hexagon}`)
             .attr('fill', bin => scheme(0.1 + 0.9 * share(bin.value))).attr('fill-opacity', 0.85).attr('stroke', '#fff').attr('stroke-width', 0.4);

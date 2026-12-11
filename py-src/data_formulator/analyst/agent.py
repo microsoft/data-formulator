@@ -650,9 +650,10 @@ class AnalystAgent:
         from data_formulator.mcp_servers.config import mcp_available
         if not (mcp and mcp_available()):
             self.registry = self.registry.without_tools(MCP_SETUP_TOOLS)
-        # view draws in the user's browser: runs without one (workflows) do not get it.
+        # view draws in the user's browser and show_source puts a card in their conversation: runs without one
+        # (workflows) do not get them.
         if not mcp:
-            self.registry = self.registry.without_tools(frozenset({"view"}))
+            self.registry = self.registry.without_tools(frozenset({"view", "show_source"}))
         # Sign-ins to data providers need a person at hand, like MCP tools (design-docs/72).
         from data_formulator.accounts import accounts_available
         from data_formulator.configuration import tools_mode

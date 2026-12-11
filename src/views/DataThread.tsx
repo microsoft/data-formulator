@@ -53,7 +53,7 @@ import { AppMiniature, ReportMiniature } from '../components/ArtifactMiniatures'
 import { ArtifactDraftCard } from './ArtifactDraft';
 import { THREAD_DECK_HEIGHT, ThreadDeck, ThreadOutput } from '../components/ThreadDeck';
 import { keyframes } from '@mui/system';
-import { TableIcon, InsightIcon, StreamIcon, AgentIcon, chartFamilyIcon, FileTypeIcon, FormIcon, isAppFile } from '../icons';
+import { TableIcon, InsightIcon, StreamIcon, AgentIcon, chartFamilyIcon, FileTypeIcon, FormIcon, isAppFile, getConnectorIcon } from '../icons';
 
 
 import _ from 'lodash';
@@ -1147,6 +1147,8 @@ let SingleThreadGroupView: FC<{
                 ? theme.palette.warning.main : rowHL ? theme.palette.primary.main : theme.palette.text.secondary} />
             : turn.form?.kind === 'workflow'
             ? <WorkflowIcon running={false} color={iconColor} />
+            : turn.form?.kind === 'source'
+            ? getConnectorIcon(turn.form.source.sourceType || '', { sx: { width: 14, height: 14, color: iconColor } })
             : turn.form
             ? <FormIcon sx={{ width: 14, height: 14, color: iconColor }} />
             : quietReply
@@ -1162,6 +1164,16 @@ let SingleThreadGroupView: FC<{
             <ThreadArtifactCard artifactType="workflow" title={turn.form.workflow.definition.name}
                 notes={turn.form.workflow.saved ? formStatus : 'Workflow definition'} selected={isFocused} onClick={openTurn}
                 actions={hasDependents ? undefined : <ArtifactDeleteButton label="Delete workflow definition"
+                    onClick={() => dispatch(dfActions.removeTextTurn(turn.id))} />} />
+        ) : turn.form?.kind === 'source' ? (
+            // A connected source the agent showed: opening it browses the source's catalog on the canvas.
+            <ThreadArtifactCard artifactType="file" title={turn.form.source.name} selected={isFocused} onClick={openTurn}
+                notes={turn.form.source.tableName
+                    ? t('dataThread.sourceAtTable', { defaultValue: 'Connected source · {{table}}', table: turn.form.source.tableName })
+                    : turn.form.source.tableCount
+                    ? t('dataThread.sourceTables', { defaultValue: 'Connected source · {{count}} tables', count: turn.form.source.tableCount })
+                    : t('dataThread.source', { defaultValue: 'Connected source' })}
+                actions={hasDependents ? undefined : <ArtifactDeleteButton label="Remove"
                     onClick={() => dispatch(dfActions.removeTextTurn(turn.id))} />} />
         ) : (
             <ThreadResponseCard
@@ -1497,7 +1509,8 @@ let SingleThreadGroupView: FC<{
                 }
                 return;
             }
-            case 'workflow-definition': {
+            case 'workflow-definition':
+            case 'connected-source': {
                 const turn = turnById.get(id);
                 if (!turn) return;
                 if (turn.prompt) pushUserMessage(turn, highlighted);
@@ -3014,6 +3027,10 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
                 case 'workflow-definition': {
                     const form = turnByIdTop.get(id)?.form;
                     return form?.kind === 'workflow' ? form.workflow.definition.name : '';
+                }
+                case 'connected-source': {
+                    const form = turnByIdTop.get(id)?.form;
+                    return form?.kind === 'source' ? form.source.name : '';
                 }
                 case 'artifact-set': return threadGraph.membersOf(id).map(nameOf).filter(Boolean).join(', ');
                 default: return '';

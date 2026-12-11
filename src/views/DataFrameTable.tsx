@@ -16,7 +16,7 @@ import React from 'react';
 import { Box, Tooltip, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { textVar } from '../app/layout';
-import { ink, paper, sunkSurface, weight } from '../app/tokens';
+import { borderColor, ink, paper, sunkSurface, weight } from '../app/tokens';
 
 const CODE_FONT = 'var(--df-font-mono)';
 
@@ -135,6 +135,8 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                 borderSpacing: 0,
                 fontSize,
                 fontFamily: CODE_FONT,
+                // On the table, not each cell, so a cell's own quieter colour (index, null, ellipsis) wins.
+                color: 'text.primary',
                 width: autoWidth ? 'max-content' : '100%',
                 minWidth: autoWidth ? '100%' : undefined,
                 tableLayout: autoWidth ? 'auto' : 'fixed',
@@ -157,11 +159,9 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                     bgcolor: simple
                         ? 'background.paper'
                         : theme.palette.mode === 'dark' ? paper(0.06) : sunkSurface,
-                    borderBottom: simple ? '1px solid' : '2px solid',
-                    borderColor: 'divider',
+                    borderBottom: `1px solid ${borderColor.card}`,
                     zIndex: 2,
                 },
-                '& td': { color: 'text.primary' },
                 '& tr:last-child td': { borderBottom: 'none' },
                 '& tbody tr:nth-of-type(even)': {
                     bgcolor: simple

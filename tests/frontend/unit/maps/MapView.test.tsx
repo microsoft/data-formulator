@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import '../../../../src/i18n';
 import { boundarySet, loadGeoSet, type GeoSet } from '../../../../src/maps/geography';
 import { cullShape, MapRenderer, textWidth, viewProjection, type Scene } from '../../../../src/maps/MapRenderer';
-import { MapView } from '../../../../src/maps/MapView';
+import { controlWidth, MapView } from '../../../../src/maps/MapView';
 import { buildLayer } from '../../../../src/maps/model';
 import { parseMapSpec } from '../../../../src/maps/spec';
 import { setWorldBoundaries, type WorldBoundaries } from '../../../../src/maps/worldBoundaries';
@@ -45,6 +45,33 @@ const map = parseMapSpec(JSON.stringify({
 })).spec!;
 
 const flush = () => act(() => new Promise(resolve => requestAnimationFrame(() => resolve(undefined))));
+
+it('keeps the viewer\'s choices for their next visit, and resets them to the map\'s own', async () => {
+    const spec = { ...map, layers: [...map.layers, { ...map.layers[0], id: 'c2', name: 'Second' }], controls: [...map.controls, { type: 'layers' as const }] };
+    localStorage.clear();
+    const first = render(<MapView spec={spec} data={{ d: rows }} geoSets={{ countries }} viewKey="w:indicators" />);
+    await flush();
+    expect(first.container.querySelector('[data-map-reset]')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Life' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Second' }));
+    await flush();
+    expect(first.container.querySelector('[data-map-reset]')).not.toBeNull();
+    first.unmount();
+
+    // Back again: as they left it.
+    const second = render(<MapView spec={spec} data={{ d: rows }} geoSets={{ countries }} viewKey="w:indicators" />);
+    await flush();
+    expect(screen.getByRole('button', { name: 'Life' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Second' })).not.toBeChecked();
+    fireEvent.click(second.container.querySelector('[data-map-reset]') as HTMLElement);
+    await flush();
+    expect(screen.getByRole('button', { name: 'GDP' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('checkbox', { name: 'Second' })).toBeChecked();
+    expect(second.container.querySelector('[data-map-reset]')).toBeNull();
+    // Nothing differs from the map's own: nothing kept.
+    expect(Object.keys(localStorage).filter(key => key.startsWith('df_map_view:'))).toHaveLength(0);
+    second.unmount();
+});
 
 it('draws regions with a legend, a timeline, and controls that re-encode the map', async () => {
     const { container } = render(<MapView spec={map} data={{ d: rows }} geoSets={{ countries }} />);
@@ -132,14 +159,16 @@ it('minimises the controls to their values, each opening the whole control, and 
     await flush();
     expect(await within(widgets()).findByRole('button', { name: 'Measure: Life' })).toBeInTheDocument();
     expect(within(container.querySelector('[data-map-legends]') as HTMLElement).getByText('Life')).toBeInTheDocument();
-    fireEvent.click(within(widgets()).getByRole('button', { name: 'Show all controls' }));
+    // The corner button that minimised them shows them again.
+    fireEvent.click(screen.getByRole('button', { name: 'Show all controls' }));
     expect(widgets()).not.toHaveAttribute('data-map-minimized');
     expect(within(widgets()).getByText('Measure')).toBeInTheDocument();
     unmount();
 });
 
 it('keeps every control in the row usable: a long-labelled range stacks, and long lists show the first few', async () => {
-    panelSize = { width: 600, height: 700 };
+    // Too narrow for all three controls even shrunk to their least, so the layers fold behind "1 more".
+    panelSize = { width: 420, height: 700 };
     const many = Array.from({ length: 12 }, (_, index) => ({ label: `Option ${index + 1}`, value: index + 1 }));
     const crowded = parseMapSpec(JSON.stringify({
         view: { layout: 'top' },
@@ -176,11 +205,18 @@ it('keeps every control in the row usable: a long-labelled range stacks, and lon
     expect(within(picks).getByTitle(selectedNames)).toBeInTheDocument();
     fireEvent.keyDown(list, { key: 'Escape' });
 
-    // The layers wrap past the first row: open the row, then seven layers show four, the rest on request.
+    // The layers wrap past the first row: open the row; seven layers are one multi-select, not a list down the panel.
     fireEvent.click(within(widgets).getByRole('button', { name: /^1 more/ }));
-    expect(within(widgets).getAllByRole('checkbox')).toHaveLength(4);
-    fireEvent.click(within(widgets).getByRole('button', { name: '3 more' }));
-    expect(within(widgets).getAllByRole('checkbox')).toHaveLength(7);
+    expect(within(widgets).queryAllByRole('checkbox')).toHaveLength(0);
+    const layers = within(widgets).getByRole('combobox', { name: 'Layers' });
+    expect(layers).toHaveTextContent('All');
+    fireEvent.mouseDown(layers);
+    const layerList = await screen.findByRole('listbox');
+    expect(within(layerList).getAllByRole('option')).toHaveLength(7);
+    fireEvent.click(within(layerList).getByRole('option', { name: 'A long layer name number 7' }));
+    expect(layers).toHaveTextContent('A long layer name number 1');
+    expect(layers).not.toHaveTextContent('number 7');
+    fireEvent.keyDown(layerList, { key: 'Escape' });
     panelSize = { width: 900, height: 600 };
 });
 
@@ -254,8 +290,8 @@ it.each([2, 3])('uses a dropdown for small chip sets only when they exceed two r
 });
 
 it('shows the first row of controls in the row under the title, the rest on request, and flags a changed one it hides', async () => {
-    // Narrow enough that the timeline and the measure switch do not fit side by side.
-    panelSize = { width: 400, height: 700 };
+    // Narrow enough that the timeline and the measure switch do not fit side by side, even shrunk to their least.
+    panelSize = { width: 300, height: 700 };
     const top = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!;
     const height = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!;
     // jsdom has no layout: the first row's height, for the cut.
@@ -760,7 +796,7 @@ it.each([true, false])('shows either overview or detail, restoring the overview 
     unmount();
 });
 
-it.each(['equalEarth', 'orthographic'] as const)('keeps %s maps naturally sized and nearly centered even under crowded panels', projection => {
+it.each(['equalEarth', 'orthographic'] as const)('keeps %s maps near their natural size and place under crowded panels, shrinking at most a fifth', projection => {
     const spec = pipelineMap();
     const geoSets = { countries };
     const scene: Scene = { view: { ...spec.view, projection }, geography: countries,
@@ -774,11 +810,33 @@ it.each(['equalEarth', 'orthographic'] as const)('keeps %s maps naturally sized 
             [[16, 12, 884, 60], [630, 70, 884, 270], [16, 300, 350, 570]],
             [[0, 0, 900, 600]],
         ]);
-        expect(crowded!.scale).toBeCloseTo(natural!.scale);
-        expect(crowded!.offset).toBeLessThanOrEqual(natural!.offset + Math.hypot(0.04, 0.04));
-        expect(covered!.scale).toBeCloseTo(natural!.scale);
+        // Shrunk or slid aside to clear the panels where that shows data, but never by more than a fifth, or far off its place.
+        expect(crowded!.scale).toBeLessThanOrEqual(natural!.scale + 1e-6);
+        expect(crowded!.scale).toBeGreaterThanOrEqual(natural!.scale * 0.8 - 1e-6);
+        expect(crowded!.offset).toBeLessThanOrEqual(natural!.offset + Math.hypot(0.15, 0.15));
+        // Under a panel covering everything nothing is gained but keeping big bubbles inside the frame: still within a fifth.
+        expect(covered!.scale).toBeLessThanOrEqual(natural!.scale + 1e-6);
+        expect(covered!.scale).toBeGreaterThanOrEqual(natural!.scale * 0.8 - 1e-6);
         expect(covered!.offset).toBeCloseTo(natural!.offset);
         expect(covered!.covered).toBe(1);
+    } finally {
+        renderer.destroy();
+    }
+});
+
+it('slides or shrinks the map off data a panel would hide, rather than drawing under it', () => {
+    const line = Array.from({ length: 21 }, (_, index) => ({ lon: -125 + index * 3, lat: 38 + (index % 3) }));
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator' }, data: { d: { values: line } },
+        layers: [{ id: 'p', type: 'points', data: 'd', lon: 'lon', lat: 'lat' }] })).spec!;
+    const scene: Scene = { view: spec.view, geography: null, models: spec.layers.map(layer => buildLayer(spec, layer, { d: line }, {}, {})),
+        selection: null, hidden: {}, highlight: null, interactive: true };
+    const renderer = new MapRenderer(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), document.createElement('canvas'),
+        { onHover: () => {}, onClick: () => {} });
+    try {
+        // A column over the left fifth: at the natural fit (edge to edge) it would hide about a fifth of the points.
+        const [natural, column] = renderer.measureLayouts(scene, 900, 600, [[], [[0, 0, 180, 600]]]);
+        expect(column!.covered).toBeLessThan(0.1);
+        expect(column!.scale).toBeGreaterThanOrEqual(natural!.scale * 0.8 - 1e-6);
     } finally {
         renderer.destroy();
     }
@@ -1220,6 +1278,91 @@ it('keeps a zoomed-in view when a panel resizes, and refits to the panels once t
     }
 });
 
+it('grows points with the zoom more slowly than the map, and re-bins hexagons twice for each doubling of it', () => {
+    const rows = Array.from({ length: 40 }, (_, index) => ({ lon: -100 + (index % 8) * 2, lat: 35 + Math.floor(index / 8) * 2, n: index + 1 }));
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator' }, data: { d: { values: rows } }, layers: [
+        { id: 'h', type: 'hexbin', data: 'd', lon: 'lon', lat: 'lat', radius: 10 },
+        { id: 'b', type: 'bubbles', data: 'd', lon: 'lon', lat: 'lat', size: { field: 'n' } },
+    ] })).spec!;
+    const models = spec.layers.map(layer => buildLayer(spec, layer, { d: rows }, {}, {}));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const scales: number[] = [];
+    const renderer = new MapRenderer(svg, document.createElement('canvas'), { onHover: () => {}, onClick: () => {}, onMarkScale: factor => scales.push(factor) });
+    const scene: Scene = { view: spec.view, geography: null, models, selection: null, hidden: {}, highlight: null, interactive: true };
+    // The hexagon's radius, from its first corner (straight up from its middle), and the largest bubble's.
+    const hexRadius = () => -Number(svg.querySelector('[data-layer="h"] path')!.getAttribute('d')!.match(/m(-?[\d.]+),(-?[\d.]+)/)![2]) / 0.96;
+    const bubble = () => Math.max(...Array.from(svg.querySelectorAll('[data-layer="b"] circle'), circle => Number(circle.getAttribute('r'))));
+    const zoomTo = (k: number) => {
+        (renderer as unknown as { transform: d3.ZoomTransform }).transform = d3.zoomIdentity.translate(450 * (1 - k), 300 * (1 - k)).scale(k);
+        renderer.update(scene, false);
+        renderer.drawNow();
+    };
+    try {
+        renderer.setSize(900, 600);
+        renderer.update(scene, false);
+        renderer.drawNow();
+        const hex = hexRadius();
+        const size = bubble();
+        expect(hex).toBeCloseTo(10, 1);
+        // Short of a level: the hexagons grow with the map; at each √2 of zoom they are binned again, back to their radius.
+        zoomTo(1.3);
+        expect(hexRadius()).toBeCloseTo(13, 1);
+        zoomTo(Math.SQRT2);
+        expect(hexRadius()).toBeCloseTo(10, 1);
+        zoomTo(1.7);
+        expect(hexRadius()).toBeCloseTo(17 / Math.SQRT2, 1);
+        zoomTo(2);
+        expect(hexRadius()).toBeCloseTo(10, 1);
+        // Eight times the zoom: bubbles twice as large, and the size legend told.
+        zoomTo(8);
+        expect(bubble()).toBeCloseTo(size * 2, 1);
+        expect(scales.at(-1)).toBe(2);
+    } finally {
+        renderer.destroy();
+    }
+});
+
+it('draws a bubble sized by zero as a small hollow ring, and leaves a blank one out', () => {
+    const rows = [{ lon: 0, lat: 0, damage: 100 }, { lon: 1, lat: 0, damage: 0 }, { lon: 2, lat: 0, damage: null }];
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator' }, data: { d: { values: rows } },
+        layers: [{ id: 'b', type: 'bubbles', data: 'd', lon: 'lon', lat: 'lat', size: { field: 'damage' } }] })).spec!;
+    const models = spec.layers.map(layer => buildLayer(spec, layer, { d: rows }, {}, {}));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const renderer = new MapRenderer(svg, document.createElement('canvas'), { onHover: () => {}, onClick: () => {} });
+    try {
+        renderer.setSize(900, 600);
+        renderer.update({ view: spec.view, geography: null, models, selection: null, hidden: {}, highlight: null, interactive: true }, false);
+        renderer.drawNow();
+        const circles = Array.from(svg.querySelectorAll('[data-layer="b"] circle'));
+        const ring = circles.filter(circle => circle.getAttribute('fill') === 'none');
+        expect(ring).toHaveLength(1);
+        expect(Number(ring[0].getAttribute('r'))).toBeGreaterThan(1);
+        expect(ring[0].getAttribute('stroke')).not.toBe('none');
+        expect(circles.filter(circle => Number(circle.getAttribute('r')) > 0)).toHaveLength(2);
+    } finally {
+        renderer.destroy();
+    }
+});
+
+it('draws a rare category over a common one, so a few Cs among many As still show', () => {
+    const rows = [...Array.from({ length: 30 }, (_, index) => ({ lon: index * 0.01, lat: 0, grade: 'A' })), { lon: 0.15, lat: 0, grade: 'C' }];
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator' }, data: { d: { values: rows } },
+        layers: [{ id: 'p', type: 'points', data: 'd', lon: 'lon', lat: 'lat', color: { field: 'grade' } }] })).spec!;
+    const models = spec.layers.map(layer => buildLayer(spec, layer, { d: rows }, {}, {}));
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    const renderer = new MapRenderer(svg, document.createElement('canvas'), { onHover: () => {}, onClick: () => {} });
+    try {
+        renderer.setSize(900, 600);
+        renderer.update({ view: spec.view, geography: null, models, selection: null, hidden: {}, highlight: null, interactive: true }, false);
+        renderer.drawNow();
+        const fills = Array.from(svg.querySelectorAll('[data-layer="p"] circle'), circle => circle.getAttribute('fill'));
+        expect(fills).toHaveLength(31);
+        expect(fills.at(-1)).toBe(models[0].color.color('C'));
+    } finally {
+        renderer.destroy();
+    }
+});
+
 it('points a negative spike down from its place, as tall as a positive one of the same size', async () => {
     panelSize = { width: 900, height: 600 };
     const rows = [{ city: 'Gain', lon: -100, lat: 40, change: 20 }, { city: 'Loss', lon: -80, lat: 35, change: -20 }];
@@ -1236,4 +1379,15 @@ it('points a negative spike down from its place, as tall as a positive one of th
     expect(spikes.filter(rise => rise > 0)).toHaveLength(1);
     expect(Math.abs(spikes[0])).toBeCloseTo(Math.abs(spikes[1]), 3);
     unmount();
+});
+
+it('sizes each control in the row to what it shows', () => {
+    const t = (key: string) => key;
+    const short = controlWidth({ type: 'select', param: 'p', label: 'Mode', options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }, { value: 'd', label: 'D' }] }, [], [], t);
+    const long = controlWidth({ type: 'select', param: 'p', label: 'Mode', options: [{ value: 'a', label: 'A rather long option name' }, { value: 'b', label: 'B' }, { value: 'c', label: 'C' }, { value: 'd', label: 'D' }] }, [], [], t);
+    expect(short.preferred).toBeLessThan(long.preferred);
+    expect(short.min).toBeLessThanOrEqual(short.preferred);
+    // A timeline of a few steps needs a shorter slider than one of many.
+    const timeline = (steps: number) => controlWidth({ type: 'slider', field: 'month' }, Array.from({ length: steps }, (_, index) => `m${index}`), [], t, true).preferred;
+    expect(timeline(6)).toBeLessThan(timeline(30));
 });

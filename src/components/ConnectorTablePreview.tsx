@@ -71,9 +71,9 @@ export const LoadButton: React.FC<{ label: string; loading?: boolean; disabled?:
     </Button>;
 };
 
-/** The pane's action row: right-aligned, clear of the floating help button at the corner. */
-export const loadActionRowSx = { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1, flexWrap: 'wrap',
-    mt: 1, pt: 1, pr: 6, flexShrink: 0 } as const;
+/** The pane's action row: centred under what it loads (so also clear of the floating help button at the corner). */
+export const loadActionRowSx = { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1, flexWrap: 'wrap',
+    mt: 1.5, pt: 0.5, flexShrink: 0 } as const;
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
@@ -109,7 +109,8 @@ export const ConnectorTablePreview: React.FC<ConnectorTablePreviewProps> = ({
     return (
         <Box sx={{ display: 'flex', flexDirection: 'column', height: dockActions ? undefined : '100%', flex: dockActions ? 1 : undefined, minHeight: 0 }}>
             <Box sx={dockActions
-                ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'auto' }
+                // Sized to its table (scrolling past the pane's height), so the load action follows right after it.
+                ? { display: 'flex', flexDirection: 'column', flex: '0 1 auto', minHeight: 0, overflow: 'auto' }
                 : { display: 'contents' }}>
             {/* Header — name + row count */}
             {!hideHeader && <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, mb: 0.5, flexShrink: 0 }}>
@@ -206,9 +207,9 @@ export const ConnectorTablePreview: React.FC<ConnectorTablePreviewProps> = ({
             {isLoading && sampleRows.length > 0 && <InlineLoadingStatus
                 label={t('connectorPreview.refreshingPreview', { defaultValue: 'Refreshing preview...' })} sx={{ py: 1 }} />}
             <Box aria-busy={isLoading} sx={{
-                flex: dockActions ? '1 1 0' : '0 0 auto',
+                flex: dockActions ? '0 1 auto' : '0 0 auto',
                 height: dockActions ? undefined : 290,
-                minHeight: dockActions ? 120 : undefined,
+                minHeight: dockActions ? (sampleRows.length ? 0 : 120) : undefined,
                 position: 'relative',
                 overflowX: 'auto',
                 overflowY: dockActions ? 'auto' : 'hidden',
@@ -223,6 +224,8 @@ export const ConnectorTablePreview: React.FC<ConnectorTablePreviewProps> = ({
                         totalRows={rowCount ?? undefined}
                         maxColumns={20}
                         maxRows={previewRowLimit}
+                        // The preview pane is wide: show more of each value (JSON, text) than the compact default.
+                        maxCellLength={80}
                         fontSize={12}
                         headerFontSize={12}
                         showIndex
@@ -245,7 +248,7 @@ export const ConnectorTablePreview: React.FC<ConnectorTablePreviewProps> = ({
             <Box sx={dockActions ? loadActionRowSx : { mt: 1, pt: 1, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 1,
                 borderTop: '1px solid', borderColor: 'divider', bgcolor: 'background.paper' }}>
                 {alreadyLoaded ? (
-                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: dockActions ? 'flex-end' : undefined, gap: 0.5 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: dockActions ? 'center' : undefined, gap: 0.5 }}>
                         <Button
                             variant="outlined" size="small" disabled
                             startIcon={<CheckIcon sx={{ fontSize: iconVar.sm }} />}
@@ -271,7 +274,7 @@ export const ConnectorTablePreview: React.FC<ConnectorTablePreviewProps> = ({
                     </Box>
                 ) : (
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                        <Box sx={{ flex: 1 }} />
+                        {!dockActions && <Box sx={{ flex: 1 }} />}
                         <LoadButton loading={isLoading} onClick={() => onLoad?.()}
                             label={loadLabel || t('connectorPreview.loadTable', { defaultValue: 'Load Table' })} />
                     </Box>

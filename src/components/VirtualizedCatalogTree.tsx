@@ -356,7 +356,7 @@ function CatalogRowInner({ row, style, data }: { row: FlatRow; style?: React.CSS
                     {(loaded || groupLoaded) && <CheckIcon sx={{ fontSize: iconVar.sm, color: 'success.main', flexShrink: 0 }} />}
                     {/* Row count */}
                     {isTable && node.metadata?.row_count != null && (
-                        <Typography component="span" sx={{ fontSize: textVar.sm, color: 'text.disabled', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
+                        <Typography component="span" sx={{ fontSize: textVar.xs, color: 'text.disabled', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
                             {Number(node.metadata.row_count).toLocaleString()}
                         </Typography>
                     )}

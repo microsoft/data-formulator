@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { chooseLayout, layoutCandidates, topRightPanelTop, type Box, type LayoutFit, type LayoutInput } from '../../../../src/maps/layout';
+import { chooseLayout, fitWidths, layoutCandidates, topRightPanelTop, type Box, type LayoutFit, type LayoutInput } from '../../../../src/maps/layout';
 import { parseMapSpec } from '../../../../src/maps/spec';
 
 const base: LayoutInput = {
@@ -86,4 +86,18 @@ it('checks the spec\'s layout choice', () => {
     const spec = (layout: string) => JSON.stringify({ view: { layout }, data: { d: { values: [] } }, layers: [], controls: [] });
     expect(parseMapSpec(spec('bottom')).errors).toEqual([]);
     expect(parseMapSpec(spec('diagonal')).errors).toContain('view.layout must be one of auto, top, bottom, side.');
+});
+
+it('shrinks a row toward its controls\' least before folding, each giving up the same share', () => {
+    expect(fitWidths([150, 170], [100, 140], 400)).toEqual([150, 170]);
+    // 150 + 170 + 12 = 332 in 282: 50 to give up of 80 to spare, five eighths each.
+    expect(fitWidths([150, 170], [100, 140], 282)).toEqual([118, 151]);
+    expect(fitWidths([150, 170], [100, 140], 100)).toEqual([100, 140]);
+});
+
+it('lets a legend join a row that fits only once its controls shrink', () => {
+    const wide = { ...base, items: Array.from({ length: 3 }, () => ({ width: 300, height: 50 })) };
+    const joins = (input: LayoutInput) => layoutCandidates(input).some(candidate => candidate.layout.controls === 'top' && candidate.layout.legend === 'controls');
+    expect(joins(wide)).toBe(false);
+    expect(joins({ ...wide, items: wide.items.map(item => ({ ...item, minWidth: 120 })) })).toBe(true);
 });

@@ -686,6 +686,93 @@ const threadGraphOf = (state: DataFormulatorState) => buildThreadGraph({
     artifactSets: state.artifactSets,
 });
 
+type MessageCanvasInputs = {
+    textTurns: TextTurn[]; userCharts: Chart[]; triggerCharts: Chart[]; tables: DictTable[];
+    loadedTableNodes: DataFormulatorState['loadedTableNodes']; fileNodes: FileNode[]; graph: ReturnType<typeof buildThreadGraph>;
+};
+
+/**
+ * What the canvas shows for a message or run step (design-docs/58, rule 2): its own view, else what its run last
+ * brought into view, else the result it is about, else the nearest earlier item. With `ownView: false` it is what
+ * closing or deleting the message returns to: the same view minus the message's own, and for an item kept as a
+ * message (a shown source, a workflow definition) the item before it.
+ */
+const messageCanvas = (inputs: MessageCanvasInputs, startId: string, { ownView = true } = {}): FocusedId => {
+    const { textTurns, userCharts, triggerCharts, tables, loadedTableNodes, fileNodes, graph } = inputs;
+    const turn = textTurns.find(item => item.id === startId);
+    if (ownView && turn && textTurnOwnsCanvas(turn)) return { type: 'text', textId: turn.id };
+    const from = !ownView && graph.isItem(startId) ? graph.parentOf(startId) : startId;
+    // A run's answer shows what the run last brought into view, while it still exists: an app or map
+    // changed in place adds nothing to the thread, so the nearest item could be an older table.
+    const allCharts = [...userCharts, ...triggerCharts];
+    const shown = turn?.canvasTarget;
+    if (shown?.type === 'chart' && allCharts.some(chart => chart.id === shown.chartId)) return shown;
+    if (shown?.type === 'file' && fileNodes.some(file => file.path === shown.fileName)) return shown;
+    // Anything else shows the nearest earlier item; a chart the user was on stays in view within its table.
+    const tableCanvas = (tableId: string): FocusedId => {
+        const sourceChart = turn?.sourceChartId ? allCharts.find(chart => chart.id === turn.sourceChartId) : undefined;
+        if (sourceChart?.tableRef === tableId) return { type: 'chart', chartId: sourceChart.id };
+        // The table's own latest chart, else a chart a derivation was asked from; an empty
+        // placeholder ("Auto") shows nothing, so the table itself is the better view.
+        const onTable = (charts: Chart[]) => charts.filter(chart => chart.tableRef === tableId && chart.chartType !== 'Auto');
+        const nearest = onTable(userCharts).at(-1) ?? onTable(triggerCharts).at(-1);
+        return nearest ? { type: 'chart', chartId: nearest.id } : { type: 'table', tableId };
+    };
+    const itemCanvas = (itemId: string | undefined, seen = new Set<string>()): FocusedId => {
+        if (!itemId || seen.has(itemId)) return undefined;
+        seen.add(itemId);
+        switch (graph.kindOf(itemId)) {
+            case 'table':
+                return tables.some(table => table.id === itemId) ? tableCanvas(itemId) : undefined;
+            case 'loaded-table': {
+                const node = loadedTableNodes.find(item => item.id === itemId);
+                if (!node) return undefined;
+                return node.external ? { type: 'external-table', referenceId: node.tableId } : tableCanvas(node.tableId);
+            }
+            case 'file': {
+                const file = fileNodes.find(item => item.id === itemId);
+                return file ? { type: 'file', fileName: file.path } : undefined;
+            }
+            case 'workflow-definition':
+            case 'connected-source':
+                return { type: 'text', textId: itemId };
+            case 'artifact-set':
+                return itemCanvas(graph.membersOf(itemId)[0], seen);
+            case 'report':
+                return { type: 'report', reportId: itemId };
+            default:
+                return undefined;
+        }
+    };
+    // A message about an earlier result adds the request at its thread's end, so the nearest item is
+    // whatever came last. Until the run brings a new item, its answer or failure keeps the result asked
+    // about in view.
+    const referenceCanvas = (reference: ThreadReference): FocusedId => {
+        if (reference.kind === 'chart') return allCharts.some(chart => chart.id === reference.id) ? { type: 'chart', chartId: reference.id } : undefined;
+        if (reference.kind === 'table') return tables.some(table => table.id === reference.id) ? { type: 'table', tableId: reference.id } : undefined;
+        return itemCanvas(reference.id);
+    };
+    for (const id of graph.ancestors(from, { includeSelf: true })) {
+        if (graph.isItem(id)) break;
+        const reference = textTurns.find(item => item.id === id)?.references?.[0];
+        if (!reference) continue;
+        const referenced = referenceCanvas(reference);
+        if (referenced) return referenced;
+        break;
+    }
+    const canvas = itemCanvas(graph.nearestItem(from));
+    if (canvas || !turn?.sourceChartId) return canvas;
+    // A conversation with no item before it keeps the chart it was asked from.
+    return allCharts.some(chart => chart.id === turn.sourceChartId) ? { type: 'chart', chartId: turn.sourceChartId } : undefined;
+};
+
+/** Where focus goes when a message or run step is closed or deleted: what the canvas showed for it, minus its own view. */
+export const canvasBehindMessage = (state: DataFormulatorState, id: string): FocusedId => {
+    const triggerCharts = collectAllCharts(state).slice(state.charts.length);
+    return messageCanvas({ textTurns: state.textTurns, userCharts: state.charts, triggerCharts, tables: collectAllTables(state),
+        loadedTableNodes: state.loadedTableNodes, fileNodes: state.fileNodes, graph: threadGraphOf(state) }, id, { ownView: false });
+};
+
 /** Move every thread node that follows `fromId`, whatever its kind, to follow `toId`. */
 /**
  * After thread nodes are removed, whatever followed them follows their nearest
@@ -2534,34 +2621,15 @@ export const dataFormulatorSlice = createSlice({
             const hasSiblingTurns = !!turn && state.textTurns.some(candidate =>
                 candidate.id !== turnId && candidate.parentNodeId === turn.parentNodeId);
             const hasProducedArtifacts = !!turn && threadGraphOf(state).childrenOf(turnId).length > 0;
+            // Focus goes where closing it would: what the canvas showed for it (design-docs/58, rule 2).
+            const behind = wasFocused && turn ? canvasBehindMessage(state, turnId) : undefined;
             state.textTurns = state.textTurns.filter(a => a.id !== turnId);
             // Removing the only reply to a question reopens it.
             if (turn?.prompt && parentTurn?.answered && !hasSiblingTurns && !hasProducedArtifacts) {
                 parentTurn.answered = false;
             }
             if (turn) repairThreadEdges(state, [turn]);
-            // Fallback focus (design-docs/42): the nearest report or file above it in its
-            // thread (a summary after a report goes back to the report), else the source
-            // chart it came from, else its thread-parent table, else nothing.
-            if (wasFocused && turn) {
-                const allCharts = collectAllCharts(state);
-                const result = threadGraphOf(state).resultAbove(turn.parentNodeId);
-                const resultFile = result?.kind === 'file' ? state.fileNodes.find(item => item.id === result.id) : undefined;
-                const above: DataFormulatorState['focusedId'] = result?.kind === 'report' ? { type: 'report', reportId: result.id }
-                    : resultFile ? { type: 'file', fileName: resultFile.path } : undefined;
-                if (above) {
-                    state.focusedId = above;
-                } else if (turn.sourceChartId && allCharts.some(c => c.id === turn.sourceChartId)) {
-                    state.focusedId = { type: 'chart', chartId: turn.sourceChartId };
-                } else {
-                    const parentTableId = threadGraphOf(state).tableOf(turn.parentNodeId);
-                    if (parentTableId) {
-                        state.focusedId = { type: 'table', tableId: parentTableId };
-                    } else {
-                        state.focusedId = undefined;
-                    }
-                }
-            }
+            if (wasFocused && turn) state.focusedId = behind;
         },
         // Generated reports actions
         saveGeneratedReport: (state, action: PayloadAction<GeneratedReport>) => {
@@ -3160,70 +3228,7 @@ export const dfSelectors = {
             if (focusedId?.type !== 'text' && focusedId?.type !== 'draft') return focusedId;
             if (focusedId.type === 'draft' && draftOwnsCanvas(draftNodes.find(draft => draft.id === focusedId.draftId))) return focusedId;
             const startId = focusedId.type === 'text' ? focusedId.textId : focusedId.draftId;
-            const turn = textTurns.find(item => item.id === startId);
-            // A message with its own view shows it while focused (design-docs/58, rule 2).
-            if (turn && textTurnOwnsCanvas(turn)) return { type: 'text', textId: turn.id };
-            // A run's answer shows what the run last brought into view, while it still exists: an app or map
-            // changed in place adds nothing to the thread, so the nearest item could be an older table.
-            const allCharts = [...userCharts, ...triggerCharts];
-            const shown = turn?.canvasTarget;
-            if (shown?.type === 'chart' && allCharts.some(chart => chart.id === shown.chartId)) return shown;
-            if (shown?.type === 'file' && fileNodes.some(file => file.path === shown.fileName)) return shown;
-            // Anything else shows the nearest earlier item; a chart the user was on stays in view within its table.
-            const tableCanvas = (tableId: string): FocusedId => {
-                const sourceChart = turn?.sourceChartId ? allCharts.find(chart => chart.id === turn.sourceChartId) : undefined;
-                if (sourceChart?.tableRef === tableId) return { type: 'chart', chartId: sourceChart.id };
-                // The table's own latest chart, else a chart a derivation was asked from; an empty
-                // placeholder ("Auto") shows nothing, so the table itself is the better view.
-                const onTable = (charts: Chart[]) => charts.filter(chart => chart.tableRef === tableId && chart.chartType !== 'Auto');
-                const nearest = onTable(userCharts).at(-1) ?? onTable(triggerCharts).at(-1);
-                return nearest ? { type: 'chart', chartId: nearest.id } : { type: 'table', tableId };
-            };
-            const itemCanvas = (itemId: string | undefined, seen = new Set<string>()): FocusedId => {
-                if (!itemId || seen.has(itemId)) return undefined;
-                seen.add(itemId);
-                switch (graph.kindOf(itemId)) {
-                    case 'table':
-                        return tables.some(table => table.id === itemId) ? tableCanvas(itemId) : undefined;
-                    case 'loaded-table': {
-                        const node = loadedTableNodes.find(item => item.id === itemId);
-                        if (!node) return undefined;
-                        return node.external ? { type: 'external-table', referenceId: node.tableId } : tableCanvas(node.tableId);
-                    }
-                    case 'file': {
-                        const file = fileNodes.find(item => item.id === itemId);
-                        return file ? { type: 'file', fileName: file.path } : undefined;
-                    }
-                    case 'workflow-definition':
-                        return { type: 'text', textId: itemId };
-                    case 'artifact-set':
-                        return itemCanvas(graph.membersOf(itemId)[0], seen);
-                    case 'report':
-                        return { type: 'report', reportId: itemId };
-                    default:
-                        return undefined;
-                }
-            };
-            // A message about an earlier result adds the request at its thread's end, so the nearest item is
-            // whatever came last. Until the run brings a new item, its answer or failure keeps the result asked
-            // about in view.
-            const referenceCanvas = (reference: ThreadReference): FocusedId => {
-                if (reference.kind === 'chart') return allCharts.some(chart => chart.id === reference.id) ? { type: 'chart', chartId: reference.id } : undefined;
-                if (reference.kind === 'table') return tables.some(table => table.id === reference.id) ? { type: 'table', tableId: reference.id } : undefined;
-                return itemCanvas(reference.id);
-            };
-            for (const id of graph.ancestors(startId, { includeSelf: true })) {
-                if (graph.isItem(id)) break;
-                const reference = textTurns.find(item => item.id === id)?.references?.[0];
-                if (!reference) continue;
-                const referenced = referenceCanvas(reference);
-                if (referenced) return referenced;
-                break;
-            }
-            const canvas = itemCanvas(graph.nearestItem(startId));
-            if (canvas || !turn?.sourceChartId) return canvas;
-            // A conversation with no item before it keeps the chart it was asked from.
-            return allCharts.some(chart => chart.id === turn.sourceChartId) ? { type: 'chart', chartId: turn.sourceChartId } : undefined;
+            return messageCanvas({ textTurns, userCharts, triggerCharts, tables, loadedTableNodes, fileNodes, graph }, startId);
         },
     ),
     getFocusedChartId: (state: DataFormulatorState): string | undefined => {

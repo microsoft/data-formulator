@@ -1751,6 +1751,7 @@
     "changedCount": "{{count}}개 변경됨",
     "showLess": "접기",
     "minimizeControls": "컨트롤 최소화",
+    "resetChoices": "지도 기본값으로 재설정",
     "showControls": "모든 컨트롤 표시",
     "summary": "요약",
     "selection": "선택",

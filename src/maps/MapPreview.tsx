@@ -123,7 +123,9 @@ export const MapPreview: FC<{
     /** Save-able edits from the style panel; absent when read-only. */
     onSourceChange?: (source: string) => void;
     onAskFix?: (errors: string[]) => void;
-}> = ({ source, reloadKey = 0, styleOpen = false, onStyleClose, onSourceChange, onAskFix }) => {
+    /** Where the viewer's choices on the map are kept between visits (MapView viewKey). */
+    viewKey?: string;
+}> = ({ source, reloadKey = 0, styleOpen = false, onStyleClose, onSourceChange, onAskFix, viewKey }) => {
     const { t } = useTranslation();
     const parsed = useMemo(() => parseMapSpec(source), [source]);
     const inputs = useMapInputs(parsed.spec, reloadKey);
@@ -157,7 +159,7 @@ export const MapPreview: FC<{
             {inputs.loading && !Object.keys(inputs.geoSets).length
                 ? <Box sx={{ height: '100%', display: 'grid', placeItems: 'center' }}><Typography sx={{ fontSize: '0.8rem', color: 'text.secondary' }}>{t('map.loading')}</Typography></Box>
                 : <MapView spec={spec} data={inputs.data} geoSets={inputs.geoSets} reserveTopRight={styleOpen ? 0 : HOST_BUTTONS_WIDTH} reserveBottomRight={styleOpen ? 0 : 28} footer={footer}
-                    annotations={annotations} defaultTheme={defaultTheme} categoryColors={categoryColors} />}
+                    annotations={annotations} defaultTheme={defaultTheme} categoryColors={categoryColors} viewKey={viewKey} />}
             {parsed.warnings.length > 0 && !inputs.loading && <Alert severity="info" sx={{ position: 'absolute', top: 56, right: 16, maxWidth: 320, py: 0, fontSize: '0.75rem' }}>
                 {parsed.warnings[0]}</Alert>}
         </Box>

@@ -24,21 +24,24 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import CloseFullscreenIcon from '@mui/icons-material/CloseFullscreen';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
+import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import * as d3 from 'd3';
 import { useTranslation } from 'react-i18next';
 
 import { colorUse, contextUses, sessionValueColors, solveCategoryColors, themeCategoryInk, type SessionCategoryColors } from '../app/categoryColors';
 import { resolvedChartTheme } from '../app/savedThemes';
 import { COUNTRY_DETAIL_SETS, countryDetail, loadGeoSet, type BoundaryNote, type GeoSet, type WorldBoundaries } from './geography';
-import { MapLegend } from './MapLegend';
-import { defaultWorldProjection, MapRenderer, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
+import { legendExtent, MapLegend } from './MapLegend';
+import { packLegends } from './legendPack';
+import { readMapView, writeMapView } from './viewMemory';
+import { defaultWorldProjection, MapRenderer, textWidth, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
 import { VECTOR_ATTRIBUTION } from './vectorTiles';
 import { buildLayer, controlDomain, initialParams, type LayerModel, type Mark, type Params } from './model';
 import { formatter, toNumber, type LegendModel } from './scales';
 import type { FieldAnnotation } from './semantics';
 import { frameBackground, themeInk, viewStyle } from './styles';
 import { isParamRef, streetTiles, type Control, type MapSpec, type Row, type TooltipField } from './spec';
-import { bottomInset, chooseLayout, EDGE, panelTop, ROW_GAP, ROW_PADDING, ROW_WIDTH, rowFit, rowRoom, topRightPanelTop, TOGGLE_SPACE, WIDGET_WIDTH, ZOOM_SPACE,
+import { bottomInset, chooseLayout, EDGE, fitWidths, panelTop, ROW_GAP, ROW_PADDING, rowFit, rowRoom, topRightPanelTop, TOGGLE_SPACE, WIDGET_WIDTH, WIDTH_RANGE, ZOOM_SPACE,
     type Box as PanelBox, type MapLayout, type Size } from './layout';
 import { ambientShadow, weight } from '../app/tokens';
 
@@ -76,6 +79,8 @@ export interface MapViewProps {
     defaultTheme?: string;
     /** The session's category colours: categorical values keep the colours they have in the session's charts and other maps. */
     categoryColors?: MapCategoryColors;
+    /** Where the viewer's choices are kept between visits (viewMemory.ts): one per map file; none keeps them only while shown. */
+    viewKey?: string;
 }
 
 /** A drawn map, for taking its picture: where its fitted area falls, and drawing what waits for the next frame. */
@@ -134,9 +139,11 @@ const inputSx = { fontSize: '0.74rem', height: 26,
 /** Inputs keep to their own width: a slider's end thumbs (12px, centred on the ends) sit inside it, not over the panel's edge. */
 const sliderSx = { py: '10px', mx: '6px', width: 'calc(100% - 12px)' } as const;
 /** Heights to plan with before a control is laid out (and where nothing is, as in tests). */
-const ESTIMATED_HEIGHT: Record<string, number> = { timeline: 64, select: 50, search: 50, slider: 56, range: 56, checkboxes: 110, layers: 90 };
-/** A legend's widest, in its own corner. */
+const ESTIMATED_HEIGHT: Record<string, number> = { timeline: 64, select: 50, search: 50, slider: 56, range: 56, checkboxes: 110, layers: 66 };
+/** A legend's widest on a small panel, in its own corner (a larger panel lets it take a little over half its width). */
 const LEGEND_WIDTH = 260;
+/** Between the minimised box's edge and its joined legend: the box's border and padding, and the legend's own padding. */
+const MINIMIZED_INSET = 22;
 /** Panels smaller than these get a compact legend, and (interactive) a legend folded into a chip. */
 const COMPACT_LEGEND_PANEL = { width: 560, height: 380 };
 const FOLD_LEGEND_PANEL = { width: 420, height: 300 };
@@ -220,7 +227,7 @@ export const MapView: FC<MapViewProps> = (rawProps) => {
 };
 
 const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = ({ spec, data, geoSets: loadedGeoSets, interactive: live = true, still = false, onDrawn,
-    reserveTopRight = 0, footer, reserveBottomRight = 0, annotations, defaultTheme, categoryColors, projectionToggle, legendBelow = false }) => {
+    reserveTopRight = 0, footer, reserveBottomRight = 0, annotations, defaultTheme, categoryColors, projectionToggle, legendBelow = false, viewKey }) => {
     const interactive = live && !still;
     const below = still && legendBelow;
     // The title, legends and credit: on the canvas and in a still picture.
@@ -283,13 +290,20 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const rendererRef = useRef<MapRenderer | null>(null);
     const [rendererReady, setRendererReady] = useState(false);
-    const [params, setParams] = useState<Params>(() => initialParams(spec.controls, data));
+    // The viewer's choices from their last visit (viewMemory.ts), for the controls and layers the map still has.
+    const [remembered] = useState(() => readMapView(viewKey));
+    const [firstDefaults] = useState(() => initialParams(spec.controls, data));
+    const [params, setParams] = useState<Params>(() => ({ ...firstDefaults,
+        ...Object.fromEntries(Object.entries(remembered.params ?? {}).filter(([name]) => name in firstDefaults)) }));
     const [selection, setSelection] = useState<Scene['selection']>(null);
-    const [hidden, setHidden] = useState<Record<string, Set<string>>>({});
+    const [hidden, setHidden] = useState<Record<string, Set<string>>>(() => Object.fromEntries(Object.entries(remembered.hidden ?? {})
+        .filter(([id, values]) => spec.layers.some(layer => layer.id === id) && Array.isArray(values)).map(([id, values]) => [id, new Set(values.map(String))])));
     const [highlight, setHighlight] = useState<Scene['highlight']>(null);
     const [hover, setHover] = useState<{ hit: Hit; point: [number, number] } | null>(null);
     const [dynamicLegends, setDynamicLegends] = useState<Record<string, LegendModel | null>>({});
-    const [layerVisibility, setLayerVisibility] = useState<Record<string, boolean>>({});
+    const [markScale, setMarkScale] = useState(1);
+    const [layerVisibility, setLayerVisibility] = useState<Record<string, boolean>>(() => Object.fromEntries(Object.entries(remembered.layers ?? {})
+        .filter(([id, visible]) => typeof visible === 'boolean' && spec.layers.some(layer => layer.id === id))));
     const [lasso, setLasso] = useState(false);
     const headerRef = useRef<HTMLDivElement>(null);
     const [measuredHeader, setMeasuredHeader] = useState<Size>({ width: 0, height: 0 });
@@ -312,7 +326,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const [controlsExpanded, setControlsExpanded] = useState(false);
     // Minimised by the viewer: the controls shrink to one line of their values (no labels), each opening the whole
     // control on a click. The map does not refit for it: it stays where it is.
-    const [controlsMinimized, setControlsMinimized] = useState(false);
+    const [controlsMinimized, setControlsMinimized] = useState(() => remembered.minimized === true);
     const [widgetsWidth, setWidgetsWidth] = useState(0);
     const [rowBottom, setRowBottom] = useState<number | null>(null);
     const [widgetsHeight, setWidgetsHeight] = useState(0);
@@ -323,8 +337,12 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const compactLegend = !below && size.width > 0 && (size.width < COMPACT_LEGEND_PANEL.width || size.height < COMPACT_LEGEND_PANEL.height);
     const foldLegend = interactive && size.width > 0 && (size.width < FOLD_LEGEND_PANEL.width || size.height < FOLD_LEGEND_PANEL.height);
     const [legendOpen, setLegendOpen] = useState(false);
+    // Opened by a cut list's "N more": the legend panel enlarges to show every entry, over the map (which stays put).
+    const [legendExpanded, setLegendExpanded] = useState(false);
     const [legendSize, setLegendSize] = useState<Size>({ width: 0, height: 0 });
     useEffect(() => {
+        // Opened, the legend keeps the size it had for the layout, so its place and the controls do not move.
+        if (legendExpanded) return;
         const element = legendRef.current;
         if (!element) { setLegendSize(current => current.width || current.height ? { width: 0, height: 0 } : current); return; }
         const observer = new ResizeObserver(() => {
@@ -340,11 +358,13 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     // New data or controls (a reload, an edit) reset params that no longer apply. A param the reader set is kept; one
     // still at the default the old data gave (every value of a checklist, read before the rows arrived) takes the new one.
     const controlsKey = JSON.stringify(spec.controls);
-    const lastDefaults = useRef<Params>(params);
+    const lastDefaults = useRef<Params>(firstDefaults);
     useEffect(() => {
         const fresh = initialParams(spec.controls, data);
         const before = lastDefaults.current;
         lastDefaults.current = fresh;
+        // Defaults as they were (the first run, or a reload of the same data): the viewer's values, remembered ones too, stay.
+        if (JSON.stringify(fresh) === JSON.stringify(before)) return;
         setParams(previous => {
             const next = { ...fresh };
             for (const key of Object.keys(next)) {
@@ -396,7 +416,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     useEffect(() => {
         if (!svgRef.current || !canvasRef.current) return;
         const renderer = new MapRenderer(svgRef.current, canvasRef.current, {
-            onHover, onClick, onDynamicLegends: setDynamicLegends,
+            onHover, onClick, onDynamicLegends: setDynamicLegends, onMarkScale: setMarkScale,
             onLasso: selected => { setSelection(selected); setLasso(false); },
             onScale: worldWidth => setDetail(countryDetail(worldWidth)),
             onTileSource: setVectorDrawn,
@@ -454,7 +474,11 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         } else if (model.color.legend) items.push({ model, legend: model.color.legend, key: `${model.layer.id}-color` });
         // Vectors sized and coloured by one column: the colour field says it; the arrow lengths need no second legend.
         const sameAsColor = model.layer.type === 'vectors' && !!model.sizeField && model.sizeField === model.colorField;
-        if (model.size.legend && !sameAsColor) items.push({ model, legend: model.size.legend, key: `${model.layer.id}-size` });
+        // Points and bubbles are drawn larger as the map zooms in (markZoomFactor): their size legend shows them as drawn.
+        const zoomed = markScale !== 1 && (model.layer.type === 'points' || model.layer.type === 'bubbles');
+        const sizes = model.size.legend && zoomed && model.size.legend.kind === 'sizes'
+            ? { ...model.size.legend, items: model.size.legend.items.map(item => ({ ...item, radius: item.radius * markScale })) } : model.size.legend;
+        if (sizes && !sameAsColor) items.push({ model, legend: sizes, key: `${model.layer.id}-size` });
         return items;
     }).flatMap(item => {
         // Layers whose legends would draw the same (one field split across layers, say by a filter) share one,
@@ -475,7 +499,11 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         return { ...item, legend: { ...item.legend, title } };
     });
     const denseLegend = !below && (legends.length > 1 || legends.some(item => item.legend.kind === 'categories' && item.legend.items.length > 4));
-    const legendWidth = legends.length > 1 ? 360 : LEGEND_WIDTH;
+    // A legend's widest: at least its own, else up to a little over half the panel, so a long list can spread out rather
+    // than be cut (the packing keeps it as small as it can).
+    const cutLegendWidth = Math.max(legends.length > 1 ? 360 : LEGEND_WIDTH, Math.round(size.width * 0.55));
+    // Opened, as wide as the map allows.
+    const legendWidth = legendExpanded && size.width ? Math.max(cutLegendWidth, size.width - 2 * EDGE - ZOOM_SPACE) : cutLegendWidth;
     // Basemap regions a choropleth leaves empty are grey: say so.
     const noData = models.some(model => model.layer.visible !== false && model.color.gaps) || !!basemap && models.some(model => model.layer.type === 'regions' && model.layer.visible !== false && model.geoSet === basemap
         && model.marks.length > 0 && model.marks.length < basemap.features.filter(item => item.properties.id !== 'ATA'
@@ -521,13 +549,21 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const side = placement === 'side';
     // The row's controls in order: the timeline leads (a map that plays over time is driven by it), then the rest.
     const rowOrder: (Control | 'timeline')[] = [...(timeControlIndex >= 0 ? ['timeline' as const] : []), ...columnControls];
-    const rowWidths = rowOrder.map(item => item === 'timeline' ? ROW_WIDTH.timeline : ROW_WIDTH[item.type] ?? ROW_WIDTH.select);
+    // Each as wide as what it shows needs (controlWidth), measured again only when the controls, their options or the layers' names change.
+    const layerNames = models.map(model => model.layer.name ?? model.layer.id).join('\u0000');
+    const rowSizes = useMemo(() => rowOrder.map(item => item === 'timeline'
+        ? controlWidth(spec.controls[timeControlIndex], domains[timeControlIndex] ?? [], models, t, true)
+        : controlWidth(item, domains[spec.controls.indexOf(item)] ?? [], models, t)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [controlsKey, domains, layerNames, timeControlIndex, i18n.language]);
+    const preferredWidths = rowSizes.map(item => item.preferred);
+    const minimumWidths = rowSizes.map(item => item.min);
     const hasControls = interactive && rowOrder.length > 0;
     const roomFor = (legend: MapLayout['legend']) => rowRoom({ controls: placement, legend }, size.width,
         { header: headerHeight > 0, reserveTopRight, legendWidth: legendSize.width });
     // The legend joins the controls' box when the layout says so: in the column, or in a row while the whole row still fits.
     const legendJoins = interactive && hasLegendCard && hasControls && layout.legend === 'controls'
-        && (side || (size.width > 0 && !rowFit([...rowWidths, legendSize.width], roomFor('controls'))));
+        && (side || (size.width > 0 && !rowFit(fitWidths([...preferredWidths, legendSize.width], [...minimumWidths, legendSize.width], roomFor('controls')), roomFor('controls'))));
     // A legend that cannot join (the row grew too long) takes the corner the controls leave free.
     const legendCorner = legendJoins || !hasLegendCard ? null
         : layout.legend === 'controls' ? (placement === 'bottom' ? 'bottom-right' : 'bottom-left')
@@ -536,11 +572,60 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     // How many controls fit in the first row (null: all of them), how wide they are, and opened, its widest row. The
     // box takes those widths rather than the panel's, and the toggle sits at the end of the first row.
     const room = roomFor(legendCorner ?? 'controls');
+    // Shrunk toward their least when the row is short of room, before any fold behind "N more".
+    const rowWidths = !size.width ? preferredWidths : fitWidths(preferredWidths, minimumWidths, legendJoins ? room - legendSize.width - ROW_GAP : room);
     const firstRow = side || !size.width || legendJoins ? null : rowFit(rowWidths, room);
+    // Minimised, the box's widest: the room the whole box had (a column's width), so it never covers more than it did.
+    const minimizedWidth = side ? WIDGET_WIDTH : Math.max(0, room + 2 * ROW_PADDING + 2);
+    // The legends packed into the room their panel has (legendPack.ts): its width, less its padding and border, and
+    // the share of the map's height it may take, less its notes.
+    const legendPadding = 2 * (compactLegend || denseLegend ? 6 : 8) + 2;
+    const packRoom = (open: boolean) => ({
+        width: Math.max(0, side && (legendJoins || legendCorner === 'bottom-left') ? WIDGET_WIDTH - 2 * ROW_PADDING - 2
+            : controlsMinimized && legendJoins ? Math.min(open ? legendWidth : cutLegendWidth, minimizedWidth - MINIMIZED_INSET)
+            : Math.min(open ? legendWidth : cutLegendWidth, size.width ? size.width - 2 * EDGE - ZOOM_SPACE : Infinity) - legendPadding),
+        height: !size.height ? Infinity : Math.max(60, (foldLegend || open ? size.height - 24 : size.height * (compactLegend ? 0.55 : 0.4))
+            - legendPadding - (noData ? 22 : 0) - (unplaced > 0 ? 22 : 0) - (footer ? 24 : 0)),
+        columnGap: 12, rowGap: 8,
+    });
+    const cutRoom = packRoom(false);
+    const openRoom = packRoom(true);
+    // What the legends draw (a format function aside), so a hover or a frame that leaves them alike measures nothing again.
+    const legendsKey = JSON.stringify(legends.map(item => item.legend));
+    const legendExtents = useMemo(() => legends.map(item => legendExtent(item.legend,
+        { compact: compactLegend, dense: denseLegend, toggleLabels: [t('map.moreCount', { count: 999 }), t('map.showLess')] })),
+        [legendsKey, compactLegend, denseLegend, i18n.language]);
+    // Two levels: the legend as it fits, a list too long for it cut to its first entries and "N more"; opened, the
+    // panel takes the map's room and shows every entry, those lists ending in "Show less".
+    const cutPack = useMemo(() => packLegends(legendExtents, cutRoom, { truncate: true }), [legendExtents, cutRoom.width, cutRoom.height]);
+    const cutAny = cutPack.shown.some(shown => shown !== undefined);
+    const openPack = useMemo(() => !legendExpanded || !cutAny ? null : packLegends(legendExtents.map((extent, index) =>
+        extent.kind === 'list' && cutPack.shown[index] !== undefined ? { ...extent, entries: [...extent.entries, extent.toggle] } : extent),
+        openRoom), [legendExpanded, cutAny, legendExtents, cutPack, openRoom.width, openRoom.height]);
+    const pack = openPack ?? cutPack;
+    const packWidth = (openPack ? openRoom : cutRoom).width;
+    useEffect(() => { if (legendExpanded && !cutAny) setLegendExpanded(false); }, [legendExpanded, cutAny]);
     const compactRow = !!firstRow && !controlsExpanded;
     const moreCount = firstRow ? rowOrder.length - firstRow.count : 0;
     // The toggle says how many controls past the first row are set away from where they start, so a hidden filter is not forgotten.
     const defaultParams = useMemo(() => initialParams(spec.controls, data), [controlsKey, data]);
+    // What the viewer has changed from the map's own defaults: kept for their next visit, and undone by Reset.
+    const choices = useMemo(() => ({
+        params: Object.fromEntries(Object.entries(params).filter(([name, value]) => name in defaultParams && JSON.stringify(value) !== JSON.stringify(defaultParams[name]))),
+        layers: Object.fromEntries(Object.entries(layerVisibility).filter(([id, visible]) => {
+            const layer = spec.layers.find(item => item.id === id);
+            return !!layer && visible !== (layer.visible !== false);
+        })),
+        hidden: Object.fromEntries(Object.entries(hidden).filter(([, values]) => values.size).map(([id, values]) => [id, [...values]])),
+    }), [params, defaultParams, layerVisibility, hidden, spec.layers]);
+    const choicesChanged = Object.keys(choices.params).length > 0 || Object.keys(choices.layers).length > 0 || Object.keys(choices.hidden).length > 0;
+    useEffect(() => { if (interactive) writeMapView(viewKey, { ...choices, minimized: controlsMinimized }); }, [viewKey, choices, controlsMinimized, interactive]);
+    const resetChoices = () => {
+        setParams(defaultParams);
+        setLayerVisibility({});
+        setHidden({});
+        setSelection(null);
+    };
     // An empty value (null: no filter) is as good as the start.
     const isChanged = (control: Control) => !!control.param && params[control.param] != null
         && JSON.stringify(params[control.param]) !== JSON.stringify(defaultParams[control.param]);
@@ -661,7 +746,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         const hasHeader = !!(spec.title || spec.subtitle);
         const header = hasHeader ? measure(headerRef.current) ?? { width: 280, height: spec.title && spec.subtitle ? 44 : 24 } : null;
         const elements = Array.from(widgetsRef.current?.querySelectorAll<HTMLElement>('[data-map-item]') ?? []);
-        const items = rowOrder.map((item, index) => ({ width: rowWidths[index],
+        const items = rowOrder.map((item, index) => ({ width: preferredWidths[index], minWidth: minimumWidths[index],
             height: elements[index]?.offsetHeight || ESTIMATED_HEIGHT[item === 'timeline' ? 'timeline' : item.type] || ESTIMATED_HEIGHT.select }));
         const legend = hasLegendCard ? measure(legendRef.current) ?? { width: 200, height: 80 } : null;
         const stats = interactive && hasStats ? measure(sideRef.current) ?? { width: DETAILS_WIDTH, height: 180 } : null;
@@ -733,9 +818,13 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         return t('map.search');
     };
 
-    const legendBody = <>
-        <Box data-map-legend-items sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 1.5, rowGap: 1 }}>
-        {legends.map(({ layerIds, legend, key }) => <MapLegend key={key} legend={legend}
+    const renderLegend = (index: number) => {
+        const { layerIds, legend, key } = legends[index];
+        return <MapLegend key={key} legend={legend} columns={pack.columns[index]}
+            shown={openPack ? undefined : pack.shown[index]}
+            toggle={cutPack.shown[index] === undefined ? undefined : openPack
+                ? { label: t('map.showLess'), expanded: true, onClick: () => setLegendExpanded(false) }
+                : { label: t('map.moreCount', { count: legend.kind === 'categories' ? legend.items.length - cutPack.shown[index]! : 0 }), expanded: false, onClick: () => setLegendExpanded(true) }}
             hidden={new Set([...(hidden[layerIds[0]] ?? [])].filter(value => layerIds.every(id => hidden[id]?.has(value))))} compact={compactLegend} dense={denseLegend}
             onHover={legend.kind === 'categories' || legend.kind === 'classes' ? legendHover(layerIds) : undefined}
             onToggle={legend.kind === 'categories' ? value => setHidden(current => {
@@ -747,7 +836,18 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
                     next[id] = values;
                 }
                 return next;
-            }) : undefined} />)}
+            }) : undefined} />;
+    };
+    const legendBody = <>
+        {/* As packed: stacked in columns side by side, or wrapping in order where the packing broke the lines (a little
+            slack for the estimates), within the room. */}
+        <Box data-map-legend-items data-map-legend-stacks={pack.stacks ? pack.stacks.length : undefined} sx={{ display: 'flex', alignItems: 'flex-start', columnGap: 1.5, rowGap: 1,
+            ...(pack.stacks ? { flexWrap: 'nowrap' } : { flexWrap: 'wrap', ...(pack.width > 0 ? { maxWidth: Math.min(packWidth, pack.width + 6) } : {}) }) }}>
+            {pack.stacks
+                ? pack.stacks.map(members => <Box key={members.join('-')} data-map-legend-stack sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                    {members.map(renderLegend)}
+                </Box>)
+                : legends.map((_, index) => renderLegend(index))}
         </Box>
         {noData && <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
             <Box sx={{ width: 12, height: 12, borderRadius: '2px', bgcolor: noDataInk }} />
@@ -762,7 +862,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     </>;
 
     const mapBox = <Box ref={containerRef} data-map-view sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden', bgcolor: style.background, color: 'text.primary',
-        userSelect: 'none', '& svg': { display: 'block' }, '& [data-map-widgets]:hover + [data-map-minimize]': { opacity: 1 }, ...(pending ? { '& [data-map-obstacle], & [data-map-legends]': { visibility: 'hidden' } } : {}) }}>
+        userSelect: 'none', '& svg': { display: 'block' }, ...(pending ? { '& [data-map-obstacle], & [data-map-legends]': { visibility: 'hidden' } } : {}) }}>
         <svg ref={svgRef} role="img" aria-label={spec.title ?? t('map.map')} style={{ position: 'absolute', inset: 0, touchAction: 'none' }} />
         <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
 
@@ -783,9 +883,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             data-map-compact={compactRow ? '' : undefined} data-map-minimized={controlsMinimized ? '' : undefined} sx={{
             position: 'absolute', left: EDGE, ...(placement === 'bottom' ? { bottom: bottomInset(creditLines) } : { top: detailsTopLeft }),
             ...panelSx, py: 0.75, px: `${ROW_PADDING}px`, display: 'flex', gap: 1, boxSizing: 'border-box',
-            // Minimised, it wraps within the room the whole box had (a column's width), so it never covers more than it did.
-            ...(controlsMinimized ? { py: 0.5, px: 0.75, gap: 0.5, flexWrap: 'wrap', alignItems: 'center',
-                maxWidth: side ? WIDGET_WIDTH : Math.max(0, room + 2 * ROW_PADDING + 2) }
+            // Minimised, it wraps within the room the whole box had, and keeps clear of the corner buttons at its right end.
+            ...(controlsMinimized ? { py: 0.5, px: 0.75, pr: choicesChanged ? '40px' : '16px', gap: 0.5, flexWrap: 'wrap', alignItems: 'center', maxWidth: minimizedWidth }
             // Scrolls only when a tall column of controls outgrows the panel, and never sideways.
             : side ? { width: WIDGET_WIDTH, flexDirection: 'column',
                 maxHeight: `calc(100% - ${detailsTopLeft + bottomInset(creditLines) + 8 + (legendCorner === 'bottom-left' ? legendSize.height : 0)}px)`,
@@ -803,21 +902,17 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
                     domain={domains[timeControlIndex] ?? []} value={params[spec.controls[timeControlIndex].param!]} onChange={value => setParam(spec.controls[timeControlIndex].param!, value)} />}
                 {columnControls.map(control => <CompactControl key={spec.controls.indexOf(control)} label={controlLabel(control, models, t('map.show')) ?? ''}
                     summary={controlSummary(control)} above={placement === 'bottom'}>{renderControl(control)}</CompactControl>)}
-                <Tooltip title={t('map.showControls')}>
-                    <IconButton size="small" aria-label={t('map.showControls')} onClick={() => setControlsMinimized(false)} sx={{ p: 0.5 }}>
-                        <OpenInFullIcon sx={{ fontSize: 13 }} />
-                    </IconButton>
-                </Tooltip>
-                {/* Within the minimised box's width: the box is as wide as its chips, and a legend title or note wider than them wraps. */}
+                {/* The box is as wide as its chips or the legend, whichever is wider. The legend's cap is in pixels: a percentage
+                    does not bound what it asks of the box, which then grows to the whole row for legends laid out in one line. */}
                 {legendJoins && <Box data-map-joined sx={{ flexBasis: '100%', minWidth: 0, borderTop: '1px solid', borderColor: 'divider', pt: 0.75, pb: 0.5, px: 0.5 }}>
-                    <Box ref={legendRef} data-map-legends sx={{ width: 'fit-content', maxWidth: `min(100%, ${legendWidth}px)`, display: 'flex', flexDirection: 'column', gap: 1,
+                    <Box ref={legendRef} data-map-legends sx={{ width: 'fit-content', maxWidth: Math.max(0, Math.min(legendWidth, minimizedWidth - MINIMIZED_INSET)), display: 'flex', flexDirection: 'column', gap: 1,
                         overflowWrap: 'anywhere' }}>
                         {legendBody}
                     </Box>
                 </Box>}
             </> : <>
             {/* First in the row (always in its first row); in the column it follows the controls. */}
-            {timeControlIndex >= 0 && <Box data-map-timeline data-map-item sx={{ minWidth: 0, order: side ? 1 : 0, width: side ? undefined : ROW_WIDTH.timeline }}>
+            {timeControlIndex >= 0 && <Box data-map-timeline data-map-item sx={{ minWidth: 0, order: side ? 1 : 0, width: side ? undefined : rowWidths[0] }}>
                 <TimeSlider format={controlFormat(spec.controls[timeControlIndex], models)} control={{ ...spec.controls[timeControlIndex], label: controlLabel(spec.controls[timeControlIndex], models, t('map.show')) }} domain={domains[timeControlIndex] ?? []} value={params[spec.controls[timeControlIndex].param!]}
                     onChange={value => setParam(spec.controls[timeControlIndex].param!, value)} />
             </Box>}
@@ -825,7 +920,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
                 {columnControls.map(control => {
                     const hidden = compactRow && rowOrder.indexOf(control) >= firstRow!.count;
                     return <Box key={spec.controls.indexOf(control)} data-map-item aria-hidden={hidden || undefined}
-                        sx={{ minWidth: 0, width: side ? undefined : ROW_WIDTH[control.type] ?? ROW_WIDTH.select, ...(hidden ? { visibility: 'hidden' } : {}) }}>
+                        sx={{ minWidth: 0, width: side ? undefined : rowWidths[rowOrder.indexOf(control)], ...(hidden ? { visibility: 'hidden' } : {}) }}>
                         {renderControl(control)}
                     </Box>;
                 })}
@@ -851,15 +946,26 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             </Box>}
             </>}
         </Box>}
-        {/* On the box's top-right corner, shown while the box is hovered (or the button focused), so it takes none of its room. */}
-        {hasControls && !controlsMinimized && <Tooltip title={t('map.minimizeControls')}>
-            <IconButton data-map-minimize size="small" aria-label={t('map.minimizeControls')} onClick={() => setControlsMinimized(true)}
-                sx={{ position: 'absolute', left: EDGE + widgetsWidth - 11, ...(placement === 'bottom' ? { bottom: bottomInset(creditLines) + widgetsHeight - 11 } : { top: detailsTopLeft - 11 }),
-                    width: 22, height: 22, p: 0, ...panelSx, borderRadius: '50%', opacity: 0, transition: 'opacity 120ms',
-                    '&:hover, &:focus-visible': { opacity: 1, bgcolor: 'background.paper' } }}>
-                <CloseFullscreenIcon sx={{ fontSize: 12 }} />
-            </IconButton>
-        </Tooltip>}
+        {/* On the box's top-right corner, so they take none of its room: minimise (or, minimised, show the controls again),
+            and beside it, while the viewer has changed something, back to the map's own defaults. */}
+        {hasControls && (() => {
+            const corner = (offset: number) => ({ position: 'absolute', left: EDGE + widgetsWidth - offset,
+                ...(placement === 'bottom' ? { bottom: bottomInset(creditLines) + widgetsHeight - 11 } : { top: detailsTopLeft - 11 }),
+                width: 22, height: 22, p: 0, ...panelSx, borderRadius: '50%', '&:hover, &:focus-visible': { bgcolor: 'background.paper' } }) as const;
+            const toggle = controlsMinimized ? t('map.showControls') : t('map.minimizeControls');
+            return <>
+                {choicesChanged && <Tooltip title={t('map.resetChoices')}>
+                    <IconButton data-map-reset size="small" aria-label={t('map.resetChoices')} onClick={resetChoices} sx={{ ...corner(37), color: 'primary.main' }}>
+                        <RestartAltIcon sx={{ fontSize: 14 }} />
+                    </IconButton>
+                </Tooltip>}
+                <Tooltip title={toggle}>
+                    <IconButton data-map-minimize size="small" aria-label={toggle} aria-pressed={controlsMinimized} onClick={() => setControlsMinimized(current => !current)} sx={corner(11)}>
+                        {controlsMinimized ? <OpenInFullIcon sx={{ fontSize: 12 }} /> : <CloseFullscreenIcon sx={{ fontSize: 12 }} />}
+                    </IconButton>
+                </Tooltip>
+            </>;
+        })()}
 
         {/* The legend in its corner (when it does not join the controls' box). */}
         {panels && legendCorner && <Box ref={legendRef} data-map-legends data-map-obstacle data-map-corner={legendCorner} sx={{ position: 'absolute',
@@ -868,7 +974,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             ...panelSx, p: denseLegend ? 0.75 : 1, display: 'flex', flexDirection: 'column', gap: 0.75,
             boxSizing: 'border-box',
             maxWidth: `min(${side && legendCorner === 'bottom-left' ? WIDGET_WIDTH : legendWidth}px, calc(100% - ${2 * EDGE + (legendCorner === 'bottom-right' ? ZOOM_SPACE : 0)}px))`,
-            maxHeight: foldLegend ? 'calc(100% - 24px)' : compactLegend ? '55%' : '40%', overflowY: legendOverflow ? 'auto' : 'hidden', overflowX: 'hidden',
+            maxHeight: foldLegend || openPack ? 'calc(100% - 24px)' : compactLegend ? '55%' : '40%', overflowY: legendOverflow ? 'auto' : 'hidden', overflowX: 'hidden',
             ...(compactLegend ? { p: 0.75, gap: 0.75 } : {}), ...(foldLegend && !legendOpen ? { p: 0 } : {}) }}>
             {foldLegend && <Box component="button" type="button" data-map-legend-toggle aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}
                 sx={{ display: 'flex', alignItems: 'center', gap: 0.25, border: 0, bgcolor: 'transparent', color: 'text.secondary', font: 'inherit',
@@ -966,8 +1072,8 @@ const MapTooltip: FC<{ hover: { hit: Hit; point: [number, number] }; width: numb
     </Box>;
 };
 
-/** Long lists (checkboxes, layers) show this many until opened, so one control cannot take over the panel. */
-const LIST_PREVIEW = 4;
+/** More layers than this go in a multi-select: a list taller than two lines would set the height of the controls' row. */
+const LAYER_LIST_LIMIT = 2;
 const CHIP_LIMIT = 4;
 /** The selection's details card: its width, and the fields it shows before "more". */
 const DETAILS_WIDTH = 240;
@@ -1108,7 +1214,8 @@ const TimeSlider: FC<{ control: Control; domain: unknown[]; value: unknown; onCh
             return <Box data-map-timeline sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
                 {play}
                 <CompactControl label={label} summary={String(value ?? '')} above={above}>
-                    <Labeled label={label} aside={current}>{slider}</Labeled>
+                    {/* In a row of its own, so the slider spans the popover (as below, beside ▶). */}
+                    <Labeled label={label} aside={current}><Box sx={{ display: 'flex', alignItems: 'center' }}>{slider}</Box></Labeled>
                 </CompactControl>
             </Box>;
         }
@@ -1151,12 +1258,8 @@ const ControlWidget: FC<{
         return <NumericSlider control={control} domain={domain} value={value} onChange={next => setParam(control.param!, next)} format={controlFormat(control, models)} />;
     }
     if (control.type === 'select') {
-        const fields = switchesField(control, models);
-        const options = (control.options?.length ? control.options : domain.map(item => ({ value: item, label: String(item) })))
-            .map(option => fields && option.label === undefined ? { ...option, label: controlFieldName(control, models, String(option.value)) } : option);
-        const all = !control.options?.length;
-        const labels = options.map(option => option.label ?? String(option.value));
-        if (!all && options.length <= 3 && labels.join('').length <= 30) {
+        const { options, all, toggles } = selectOptions(control, domain, models);
+        if (toggles) {
             return <Labeled label={label}>
                 <ToggleButtonGroup exclusive size="small" fullWidth value={JSON.stringify(value ?? null)}
                     onChange={(_, next) => { if (next !== null) setParam(control.param!, JSON.parse(next)); }}
@@ -1212,6 +1315,70 @@ const ControlWidget: FC<{
 
 type ListOption = { value: unknown; label?: string };
 
+/** A select's options (a field switch names its fields), whether it offers "All" (a filter), and whether it reads as toggle buttons (a few short choices). */
+const selectOptions = (control: Control, domain: unknown[], models: LayerModel[]) => {
+    const fields = switchesField(control, models);
+    const options: ListOption[] = (control.options?.length ? control.options : domain.map(item => ({ value: item, label: String(item) })))
+        .map(option => fields && option.label === undefined ? { ...option, label: controlFieldName(control, models, String(option.value)) } : option);
+    const all = !control.options?.length;
+    const toggles = !all && options.length <= 3 && options.map(option => option.label ?? String(option.value)).join('').length <= 30;
+    return { options, all, toggles };
+};
+
+/** Font sizes (px) of a control's label (semi-bold), its inputs, chips and toggle buttons, and the time slider's value. */
+const LABEL_PX = 10.88;
+const INPUT_PX = 11.84;
+const CHIP_PX = 10.56;
+const TOGGLE_PX = 11.2;
+const VALUE_PX = 12.8;
+/** A dropdown's room besides its text: padding, the arrow, the border. */
+const DROPDOWN_CHROME = 40;
+const bold = (text: string, size: number) => textWidth(text, size) * 1.05;
+const widest = (texts: string[], size: number, weigh = textWidth) => texts.reduce((most, text) => Math.max(most, weigh(text, size)), 0);
+
+/**
+ * A control's width in a row: as much as its label and what it shows need (its widest option, its slider's steps),
+ * between its least and most (layout.ts WIDTH_RANGE); the row may shrink it toward the least before it folds.
+ */
+export function controlWidth(control: Control, domain: unknown[], models: LayerModel[], t: (key: string, options?: Record<string, unknown>) => string,
+    timeline = false): { preferred: number; min: number } {
+    const kind = timeline ? 'timeline' : control.type;
+    const range = WIDTH_RANGE[kind] ?? WIDTH_RANGE.select;
+    const label = (control.type === 'layers' ? controlLabel(control, models, t('map.show')) || t('map.layers') : controlLabel(control, models, t('map.show'))) ?? '';
+    // The label's line: the label (cut short past the control's most), and what sits beside it.
+    const labelLine = (aside: number) => Math.min(bold(label, LABEL_PX), range.max) + (aside ? 8 + aside : 0);
+    let need = range.min;
+    if (timeline) {
+        const steps = control.field ? domain.length : 0;
+        const value = widest(steps ? domain.map(String) : [], VALUE_PX, bold);
+        // ▶ and a slider with room for each step to be picked (about 10px apart), within reason.
+        need = Math.max(labelLine(value), 26 + 16 + (steps ? Math.min(180, Math.max(90, steps * 10)) : 120));
+    } else if (control.type === 'select') {
+        const { options, all, toggles } = selectOptions(control, domain, models);
+        const texts = options.map(option => option.label ?? String(option.value));
+        need = Math.max(labelLine(0), toggles ? texts.reduce((sum, text) => sum + textWidth(text, TOGGLE_PX) + 14, 0)
+            : widest(all ? [t('map.all'), ...texts] : texts, INPUT_PX) + DROPDOWN_CHROME);
+    } else if (control.type === 'checkboxes') {
+        const texts = (control.options?.length ? control.options : domain.map(item => ({ value: item, label: String(item) })))
+            .map(option => option.label ?? String(option.value));
+        const aside = Math.max(textWidth(t('map.all'), LABEL_PX), textWidth(t('map.none'), LABEL_PX));
+        // A few as chips (one row, wrapping to two past the control's most), more in a dropdown.
+        const chips = texts.length <= CHIP_LIMIT ? texts.reduce((sum, text) => sum + textWidth(text, CHIP_PX) + 20, 0) : 0;
+        need = Math.max(labelLine(aside), chips || widest([t('map.all'), ...texts], INPUT_PX) + DROPDOWN_CHROME);
+    } else if (control.type === 'layers') {
+        const names = models.map(model => model.layer.name ?? model.layer.id);
+        // A couple as checkboxes, more in a dropdown.
+        need = Math.max(labelLine(0), widest([t('map.all'), ...names], INPUT_PX) + (names.length > LAYER_LIST_LIMIT ? DROPDOWN_CHROME : 26));
+    } else if (control.type === 'range' || control.type === 'slider') {
+        const numbers = domain.map(toNumber).filter((item): item is number => item !== null);
+        const format = controlFormat(control, models);
+        const ends = [control.min ?? d3.min(numbers) ?? 0, control.max ?? d3.max(numbers) ?? 100].map(value => format(value));
+        need = labelLine(textWidth(control.type === 'range' ? `${ends[0]} – ${ends[1]}` : ends[1], LABEL_PX));
+    }
+    const preferred = Math.round(Math.min(range.max, Math.max(range.min, need)));
+    return { preferred, min: Math.min(preferred, range.min) };
+}
+
 /** Small sets use chips; larger sets or more than two chip rows use a multi-select. */
 const ChecklistControl: FC<{ label: string; options: ListOption[]; value: unknown; onChange: (next: unknown[]) => void }> = ({ label, options, value, onChange }) => {
     const { t } = useTranslation();
@@ -1236,20 +1403,7 @@ const ChecklistControl: FC<{ label: string; options: ListOption[]; value: unknow
         sx={{ fontSize: '0.68rem', color: 'primary.main', border: 0, bgcolor: 'transparent', cursor: 'pointer', p: 0, whiteSpace: 'nowrap' }}>
         {chosen.length === options.length ? t('map.none') : t('map.all')}</Typography>}>
         <Box sx={{ position: 'relative' }}>
-        {condensed && <Select multiple size="small" fullWidth displayEmpty
-            value={options.flatMap((option, index) => selected.has(String(option.value)) ? [String(index)] : [])}
-            renderValue={() => <Box component="span" title={summary} sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{summary}</Box>}
-            inputProps={{ 'aria-label': label }} sx={inputSx}
-            MenuProps={{ slotProps: { paper: { sx: { maxHeight: 300 } } } }}
-            onChange={event => {
-                const indices = typeof event.target.value === 'string' ? event.target.value.split(',') : event.target.value;
-                onChange(options.filter((_, index) => indices.includes(String(index))).map(option => option.value));
-            }}>
-            {options.map((option, index) => <MenuItem key={String(option.value)} value={String(index)} sx={{ fontSize: '0.76rem' }}>
-                <Checkbox size="small" checked={selected.has(String(option.value))} tabIndex={-1} sx={{ p: 0.5, mr: 0.5 }} />
-                {option.label ?? String(option.value)}
-            </MenuItem>)}
-        </Select>}
+        {condensed && <MultiSelect label={label} summary={summary} options={options} selected={selected} onChange={onChange} />}
         {options.length <= CHIP_LIMIT && <Box ref={chipsRef} data-map-chips aria-hidden={condensed || undefined}
             sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.5,
                 ...(condensed ? { position: 'absolute', top: 0, left: 0, right: 0, visibility: 'hidden', pointerEvents: 'none' } : {}) }}>
@@ -1267,12 +1421,44 @@ const ChecklistControl: FC<{ label: string; options: ListOption[]; value: unknow
     </Labeled>;
 };
 
-/** The map's layers to show or hide, one per line: the first few, the rest on request. */
+/** A set of options in one line: their summary, the options with checkboxes in its menu. */
+const MultiSelect: FC<{ label: string; summary: string; options: ListOption[]; selected: Set<string>; onChange: (next: unknown[]) => void }> = ({ label, summary, options, selected, onChange }) =>
+    <Select multiple size="small" fullWidth displayEmpty
+        value={options.flatMap((option, index) => selected.has(String(option.value)) ? [String(index)] : [])}
+        renderValue={() => <Box component="span" title={summary} sx={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{summary}</Box>}
+        inputProps={{ 'aria-label': label }} sx={inputSx}
+        MenuProps={{ slotProps: { paper: { sx: { maxHeight: 300 } } } }}
+        onChange={event => {
+            const indices = typeof event.target.value === 'string' ? event.target.value.split(',') : event.target.value;
+            onChange(options.filter((_, index) => indices.includes(String(index))).map(option => option.value));
+        }}>
+        {options.map((option, index) => <MenuItem key={String(option.value)} value={String(index)} sx={{ fontSize: '0.76rem' }}>
+            <Checkbox size="small" checked={selected.has(String(option.value))} tabIndex={-1} sx={{ p: 0.5, mr: 0.5 }} />
+            {option.label ?? String(option.value)}
+        </MenuItem>)}
+    </Select>;
+
+/** The map's layers to show or hide: one per line for a couple, past that a multi-select (one line, as tall as a select). */
 const LayersControl: FC<{ label: string; models: LayerModel[]; onToggle: (id: string, visible: boolean) => void }> = ({ label, models, onToggle }) => {
-    const { shown, toggle } = usePreview(models, LIST_PREVIEW);
+    const { t } = useTranslation();
+    if (models.length > LAYER_LIST_LIMIT) {
+        const options = models.map(model => ({ value: model.layer.id, label: model.layer.name ?? model.layer.id }));
+        const visible = models.filter(model => model.layer.visible !== false);
+        const summary = visible.length === models.length ? t('map.all') : !visible.length ? t('map.none')
+            : visible.map(model => model.layer.name ?? model.layer.id).join(', ');
+        return <Labeled label={label}>
+            <MultiSelect label={label} summary={summary} options={options} selected={new Set(visible.map(model => model.layer.id))}
+                onChange={next => {
+                    const shown = new Set(next.map(String));
+                    for (const model of models) {
+                        if (shown.has(model.layer.id) !== (model.layer.visible !== false)) onToggle(model.layer.id, shown.has(model.layer.id));
+                    }
+                }} />
+        </Labeled>;
+    }
     return <Labeled label={label}>
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0 }}>
-            {shown.map(model => {
+            {models.map(model => {
                 const name = model.layer.name ?? model.layer.id;
                 return <FormControlLabel key={model.layer.id} title={name}
                     sx={{ ml: -0.5, mr: 0, maxWidth: '100%', minWidth: 0,
@@ -1280,7 +1466,6 @@ const LayersControl: FC<{ label: string; models: LayerModel[]; onToggle: (id: st
                     control={<Checkbox size="small" sx={{ p: 0.25 }} checked={model.layer.visible !== false} onChange={event => onToggle(model.layer.id, event.target.checked)} />}
                     label={name} />;
             })}
-            {toggle && <Box sx={{ mt: 0.25 }}>{toggle}</Box>}
         </Box>
     </Labeled>;
 };

@@ -386,8 +386,46 @@ class WorkspaceSkill:
             return (yield from self._data_loading.handle_action(action, spec, ctx))
         if action == "view":
             return (yield from self._view(spec, ctx))
+        if action == "show_source":
+            return (yield from self._show_source(spec, ctx))
         yield {"type": "error", "message": f"workspace has no action '{action}'."}
         return f"workspace has no action '{action}'."
+
+    @staticmethod
+    def _show_source(spec: dict[str, Any], ctx: SkillContext) -> Generator[Event, None, str | None]:
+        """Put a connected source in the conversation as a card the user opens to browse its catalog (the same
+        browser as the data dialog), at one of its tables when the path names one. The run goes on."""
+        from data_formulator.analyst.session_sources import ROOT
+
+        path = names.canonical(str(spec.get("path") or "").strip())
+        sources = SessionFiles(ctx).sources
+        if not path.startswith(ROOT) or not path[len(ROOT):].strip("/"):
+            message = ('show_source takes a connected source or one of its tables, e.g. {"path": "sources://<source_id>/"}; '
+                       'list_files of sources:// lists them.')
+            yield {"type": "error", "message": message}
+            return f"[ERROR] {message}"
+        source_id, segments = sources._parse(path)
+        if source_id not in sources.source_ids(connected=True):
+            message = f"{ROOT}{source_id}/ is not a connected source; list_files of sources:// lists them."
+            yield {"type": "error", "message": message}
+            return f"[ERROR] {message}"
+        table = sources.table(path.rstrip("/")) if segments else None
+        name = sources.display_name(source_id) or source_id
+        catalog = sources.catalog(source_id)
+        try:  # The connector's type picks the card's icon.
+            from data_formulator.data_connector import _resolve_connector_with_key
+            source_type = setup_files.loader_key(_resolve_connector_with_key({"connector_id": source_id})[1]._loader_class)
+        except Exception:
+            source_type = None
+        yield {"type": "source_shown", "source": {
+            "source_id": source_id, "name": name, **({"source_type": source_type} if source_type else {}),
+            **({"table_path": table.segments, "table_name": table.name} if table is not None else {}),
+            **({"table_count": len(catalog)} if catalog else {}),
+        }}
+        shown = f"{name}, at {table.name}" if table is not None else name
+        note = "" if table is not None or not segments else " The path is not a table, so it opens at the source."
+        return (f"Shown {shown} to the user as a card in the conversation; they open it to browse and load tables "
+                f"themselves.{note} Continue your answer; do not describe the card.")
 
     @staticmethod
     def _view(spec: dict[str, Any], ctx: SkillContext) -> Generator[Event, None, str | None]:

@@ -1751,6 +1751,7 @@
     "changedCount": "已更改 {{count}} 项",
     "showLess": "收起",
     "minimizeControls": "最小化控件",
+    "resetChoices": "重置为地图默认设置",
     "showControls": "显示全部控件",
     "summary": "摘要",
     "selection": "选择",

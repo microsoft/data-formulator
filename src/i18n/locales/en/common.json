@@ -1751,6 +1751,7 @@
     "changedCount": "{{count}} changed",
     "showLess": "Show less",
     "minimizeControls": "Minimize controls",
+    "resetChoices": "Reset to the map's defaults",
     "showControls": "Show all controls",
     "summary": "Summary",
     "selection": "selection",

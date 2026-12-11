@@ -402,8 +402,10 @@ function prepare(session: SessionCategoryColors, field: string, annotation: Cate
         }
     }
     // A sort order alone only orders (a legend by count, say); levels take a ramp when something says they form a scale:
-    // role names on them, bins and bands (Range), or a view that reads them as a scale.
-    const levels = ordered && (Object.keys(anchors).length > 0 || annotation?.semanticType === 'Range' || scale) ? ordered : undefined;
+    // a good or bad end named on them (a lone `neutral`, as on a catch-all "Other", is only a grey), bins and bands
+    // (Range), or a view that reads them as a scale.
+    const ends = Object.values(anchors).some(role => role === 'positive' || role === 'negative');
+    const levels = ordered && (ends || annotation?.semanticType === 'Range' || scale) ? ordered : undefined;
     for (const [key, value] of domain) {
         const sources = [own[key], kindPins[key], sides || levels ? undefined : session.pins.byValue[key]];
         const index = sources.findIndex(isPin);

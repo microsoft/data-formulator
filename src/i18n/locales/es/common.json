@@ -1751,6 +1751,7 @@
     "changedCount": "{{count}} modificados",
     "showLess": "Mostrar menos",
     "minimizeControls": "Minimizar controles",
+    "resetChoices": "Restablecer los valores predeterminados del mapa",
     "showControls": "Mostrar todos los controles",
     "summary": "Resumen",
     "selection": "selección",

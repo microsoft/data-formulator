@@ -21,7 +21,7 @@ import { ColumnMeta, ConnectorTablePreview, LoadButton, loadActionRowSx } from '
 import { iconVar, textVar } from '../app/layout';
 import { ResizeHandle } from './ResizeHandle';
 import { InlineLoadingStatus, LoadingStatus } from './FunComponents';
-import { weight } from '../app/tokens';
+import { borderColor, weight } from '../app/tokens';
 
 const CATALOG_PREVIEW_ROW_LIMIT = 50;
 // The table list's width beside the table pane: draggable, remembered across sources and sessions.
@@ -310,22 +310,24 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
         <Box component="nav" aria-label={t('chatConnector.tables', { defaultValue: 'Tables' })}
             aria-hidden={detailOpen && !splitView}
             sx={{ position: 'relative', gridArea: '1 / 1', visibility: detailOpen && !splitView ? 'hidden' : 'visible', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, pt: 1,
-                borderRight: splitView ? '1px solid' : 'none', borderColor: 'divider' }}>
+                borderRight: splitView ? `1px solid ${borderColor.card}` : 'none' }}>
             {splitView && <ResizeHandle direction="horizontal" onResize={resizeList} onResizeEnd={finishListResize} />}
             <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', mb: 0.75, pr: splitView ? 1 : 0, flexShrink: 0 }}>
                 <TextField fullWidth size="small" autoComplete="off" placeholder={containsFiles ? t('upload.searchFilesAndTables', { defaultValue: 'Search files and tables' }) : t('chatConnector.searchTables', { defaultValue: 'Search tables' })}
                     slotProps={{ htmlInput: { 'aria-label': containsFiles ? t('upload.searchFilesAndTables', { defaultValue: 'Search files and tables' }) : t('chatConnector.searchTables', { defaultValue: 'Search tables' }) },
                         input: {
-                            startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: iconVar.md }} /></InputAdornment>,
+                            startAdornment: <InputAdornment position="start"><SearchIcon sx={{ fontSize: iconVar.md, color: 'text.secondary' }} /></InputAdornment>,
                             endAdornment: !loading && !error ? <InputAdornment position="end">
                                 <Tooltip title={containsFiles ? t('upload.catalogItems', { defaultValue: '{{count}} items', count: tableCount }) : t('chatConnector.catalogCount', { defaultValue: '{{count}} tables', count: tableCount })}>
                                     <Typography color="text.secondary" sx={{ fontSize: textVar.sm, fontVariantNumeric: 'tabular-nums' }}>{tableCount.toLocaleString()}</Typography>
                                 </Tooltip>
                             </InputAdornment> : undefined,
                         } }}
-                    sx={{ minWidth: 0, '& .MuiInputBase-root': { fontSize: textVar.md, height: 30, borderRadius: 1, px: 1, bgcolor: 'action.hover' },
-                        '& .MuiOutlinedInput-root:not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { border: 0 },
-                        '& .MuiInputBase-input': { py: 0.5 }, '& .MuiInputAdornment-positionStart': { mr: 0.75 } }} value={query} onChange={event => setQuery(event.target.value)} />
+                    sx={{ minWidth: 0, '& .MuiInputBase-root': { fontSize: textVar.md, height: 30, borderRadius: 1, px: 1, bgcolor: 'background.paper' },
+                        '& .MuiOutlinedInput-root:not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { borderColor: borderColor.card },
+                        '& .MuiOutlinedInput-root:hover:not(.Mui-focused) .MuiOutlinedInput-notchedOutline': { borderColor: 'text.disabled' },
+                        '& .MuiInputBase-input': { py: 0.5 }, '& .MuiInputBase-input::placeholder': { color: 'text.disabled', opacity: 1 },
+                        '& .MuiInputAdornment-positionStart': { mr: 0.75 } }} value={query} onChange={event => setQuery(event.target.value)} />
                 <Tooltip title={t('chatConnector.refreshCatalog', { defaultValue: 'Refresh catalog' })}><span>
                     <IconButton size="small" disabled={loading || importing} onClick={() => setRefresh(current => current + 1)}
                         aria-label={t('chatConnector.refreshCatalog', { defaultValue: 'Refresh catalog' })}><RefreshIcon sx={{ fontSize: iconVar.md }} /></IconButton>
@@ -363,7 +365,7 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
                         onClick={() => { previewRequest.current?.abort(); setDetailOpen(false); setPreviewLoading(false); }}><ArrowBackIcon fontSize="small" /></IconButton></span>
                 </Tooltip>}
                 <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography component="h2" sx={{ fontSize: textVar.lg, fontWeight: weight(600), color: 'text.primary', lineHeight: 1.5, overflowWrap: 'anywhere', m: 0 }}>{tableLabel(selected)}</Typography>
+                    <Typography component="h2" sx={{ fontSize: textVar.xl, fontWeight: weight(600), color: 'text.primary', lineHeight: 1.4, overflowWrap: 'anywhere', m: 0 }}>{tableLabel(selected)}</Typography>
                     <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', color: 'text.secondary', mt: 0.25,
                         '& .MuiTypography-root': { fontSize: textVar.sm, fontWeight: weight(400), lineHeight: 1.5 } }}>
                         {tableLabel(selected) !== selected.name && <Typography variant="caption">{selected.name}</Typography>}

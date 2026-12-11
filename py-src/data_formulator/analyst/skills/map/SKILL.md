@@ -165,7 +165,10 @@ let the fields' semantics, the theme, and the style decide the rest:
 | `cartogram` | region, size | color, label, time, filter |
 | `vectors` | lat+lon, angle or u+v | size, color, time, filter |
 
-Channels name columns. `time` adds a playable slider; `filter` adds
+Channels name columns. `time` adds a playable slider, opening on its last
+frame (the latest); to open on another value of the time column (when the
+last frame holds little of the data), add the slider to `controls` with its
+`value`: `{"type": "slider", "field": "<time>", "value": …}`. `filter` adds
 checkboxes; `tooltip` (a list) sets the tooltip fields. `label` writes a name
 on each mark where it fits: use it for up to a few dozen places; with
 hundreds of regions or points (counties, every turbine) the names crowd the
@@ -334,11 +337,12 @@ A map says **where** it is (`area`) and is one of two kinds:
   `albers`, `conicEqualArea`, `azimuthalEqualArea`, `stereographic`,
   `transverseMercator`, `planar` (a plan's own x/y; Plans, below).
 - `borders: false` leaves the boundaries off (data alone on the page).
-- `center` `[lon, lat]` with `zoom` (1 = the area as framed) sets an
-  explicit view; `zoom` multiplies that scale and is not a web-map zoom
-  level (a metro area needs about 200). Prefer an `area`. When a few stray
-  far-off rows widen the frame, filter them out in the data (and say so)
-  rather than setting a view.
+- `center` `[lon, lat]` with `zoom` sets an explicit view: `zoom` 1 fits the
+  whole world in the panel (whatever the `area`), and `zoom` multiplies that
+  scale; it is not a web-map zoom level (a country needs about 10, a city
+  about 200–400). Prefer leaving both unset: the map frames the data. When a
+  few stray far-off rows widen the frame, filter them out in the data (and say
+  so) rather than setting a view.
 - `graticule: true` draws latitude/longitude lines.
 - `layout`: leave it unset (`auto`). The controls, timeline and legend are
   placed where they cover the least data and leave the map largest (a globe
@@ -543,7 +547,10 @@ draw it on a street map: `streets`).
    - the place's open-data portal: city, county and state GIS sites
      (ArcGIS Hub layers export with
      `…/FeatureServer/<n>/query?where=1%3D1&outFields=*&f=geojson`; Socrata
-     portals with `https://<portal>/resource/<id>.geojson`);
+     portals with `https://<portal>/resource/<id>.geojson`; CKAN portals list
+     GeoJSON resources with
+     `<portal>/api/3/action/package_search?q=<place>&fq=res_format:GeoJSON`,
+     and each resource's `url` is the file);
    - geoBoundaries for any country's administrative units:
      `https://www.geoboundaries.org/api/current/gbOpen/<ISO3>/ADM1/` (or
      `ADM2`) returns JSON whose `simplifiedGeometryGeoJSON` is the file;

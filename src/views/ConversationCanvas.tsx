@@ -238,6 +238,7 @@ export const ConversationCanvas = ({ textTurnId, nodeIds, label, anchorId }: {
                         }
                         case 'turn':
                         case 'workflow-definition':
+                        case 'connected-source':
                             break;
                         default:
                             return null;

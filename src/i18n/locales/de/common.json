@@ -1751,6 +1751,7 @@
     "changedCount": "{{count}} geändert",
     "showLess": "Weniger anzeigen",
     "minimizeControls": "Steuerelemente minimieren",
+    "resetChoices": "Auf die Standardwerte der Karte zurücksetzen",
     "showControls": "Alle Steuerelemente anzeigen",
     "summary": "Zusammenfassung",
     "selection": "Auswahl",

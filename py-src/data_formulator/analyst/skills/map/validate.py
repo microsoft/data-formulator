@@ -561,6 +561,8 @@ def check_data(spec: dict[str, Any], workspace: Any,
         if problem:
             errors.append(f"view.area: {problem}")
 
+    # The shown layers' point longitudes, to check a set view against the data it frames.
+    longitudes: list[float] = []
     for index, layer in enumerate(spec.get("layers") or []):
         where = f"layers[{index}]" + (f" ({layer['name']})" if isinstance(layer.get("name"), str) else "")
         source = layer.get("data")
@@ -623,7 +625,10 @@ def check_data(spec: dict[str, Any], workspace: Any,
                         continue
                     if not planar and (abs(lat) > 90 or abs(lon) > 180):
                         bad += 1
-                    elif geography_box and not (geography_box[0] <= lon <= geography_box[2] and geography_box[1] <= lat <= geography_box[3]):
+                        continue
+                    if layer.get("visible") is not False:
+                        longitudes.append(lon)
+                    if geography_box and not (geography_box[0] <= lon <= geography_box[2] and geography_box[1] <= lat <= geography_box[3]):
                         outside += 1
                 if bad:
                     warnings.append(f"{where}: {bad} of {len(rows)} rows have missing or out-of-range {label}coordinates "
@@ -693,7 +698,75 @@ def check_data(spec: dict[str, Any], workspace: Any,
                         f"controls[{index}]: \"{field}\" has {len(distinct)} distinct values, too many to tick one by one; "
                         "filter on a short category column, or use a range control for a number."
                     )
+                elif control.get("type") == "slider" and control.get("value") is None:
+                    sparse = _sparse_opening(rows_by_source[name], field)
+                    if sparse:
+                        warnings.append(f"The time slider on \"{field}\" {sparse}")
+    view_warning = _view_frame_warning(view, longitudes)
+    if view_warning:
+        warnings.append(view_warning)
     return errors, warnings, scales
+
+
+def _sparse_opening(rows: list[dict[str, Any]], field: str) -> str | None:
+    """Why a time slider's opening frame (its last, as the map orders them) would show little, or None.
+
+    It opens on the last value: sorted as numbers when all are numeric, else as text with numbers in order.
+    """
+    counts: dict[str, int] = {}
+    originals: dict[str, Any] = {}
+    for row in rows:
+        value = row.get(field)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        key = str(value)
+        counts[key] = counts.get(key, 0) + 1
+        originals.setdefault(key, value)
+    if len(counts) < 3:
+        return None
+    numeric = all(_number(value) or (isinstance(value, str) and _numeric_text(value)) for value in originals.values())
+    natural = lambda key: [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", key)]
+    ordered = sorted(counts, key=(lambda key: float(key)) if numeric else natural)
+    last = ordered[-1]
+    typical = sorted(counts.values())[len(counts) // 2]
+    if counts[last] * 4 > typical:
+        return None
+    busiest = max(ordered, key=lambda key: counts[key])
+    return (f"opens on its last frame, {last}, which has {counts[last]:,} of {sum(counts.values()):,} rows (a typical frame has "
+            f"{typical:,}), so the map opens nearly empty. If the latest frame is not the point, open on a fuller one: "
+            f"give the slider a value, e.g. {{\"type\": \"slider\", \"field\": \"{field}\", \"value\": {json.dumps(originals[busiest], default=str)}}} "
+            f"in controls ({counts[busiest]:,} rows).")
+
+
+def _numeric_text(value: str) -> bool:
+    try:
+        float(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _view_frame_warning(view: dict[str, Any], longitudes: list[float]) -> str | None:
+    """A set center and zoom that frames far more than the points (they show small in the middle) or crops them.
+
+    zoom 1 fits the whole world (360° of longitude) in the panel; zoom multiplies that scale.
+    """
+    zoom = view.get("zoom")
+    if not view.get("center") or not _number(zoom) or zoom <= 0 or len(longitudes) < 2:
+        return None
+    if view.get("projection") in ("orthographic", "albersUsa", "planar"):
+        return None
+    span = max(max(longitudes) - min(longitudes), 0.01)
+    frame = 360 / zoom
+    fit = 360 / (span * 1.3)
+    if frame > 8 * span:
+        return (f"view.zoom {_fmt(zoom)} frames about {_fmt(frame)}° of longitude, but the points span {_fmt(span)}°: they show "
+                f"small in the middle. zoom multiplies the whole world's scale (1 = the whole world), not the area's. Leave "
+                f"view.center and view.zoom unset so the map frames the data, or use a zoom near {_fmt(fit)}.")
+    if frame < 0.7 * span:
+        return (f"view.zoom {_fmt(zoom)} frames about {_fmt(frame)}° of longitude, but the points span {_fmt(span)}°: the "
+                f"view crops them. Leave view.center and view.zoom unset so the map frames the data, or use a zoom near {_fmt(fit)}.")
+    return None
 
 
 def validate_map(spec: Any, workspace: Any | None) -> dict[str, Any]:

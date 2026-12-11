@@ -1751,6 +1751,7 @@
     "changedCount": "{{count}} 件変更",
     "showLess": "折りたたむ",
     "minimizeControls": "コントロールを最小化",
+    "resetChoices": "マップの既定値に戻す",
     "showControls": "すべてのコントロールを表示",
     "summary": "概要",
     "selection": "選択",

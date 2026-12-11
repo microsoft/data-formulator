@@ -14,7 +14,7 @@ tools:
   - move_file
   - probe_data
   - refresh_catalog
-actions: [propose_data_operation, view]
+actions: [propose_data_operation, view, show_source]
 ---
 
 # Workspace

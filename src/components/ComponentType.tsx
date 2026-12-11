@@ -607,9 +607,24 @@ export interface SignInFormArtifact extends SetupFormBase {
     };
 }
 
+/** A connected source the agent showed in the conversation (`show_source`): its card opens the source's catalog browser. */
+export interface SourceFormArtifact extends SetupFormBase {
+    kind: 'source';
+    source: {
+        connectorId: string;
+        name: string;
+        /** Loader registry key, for the card's icon. */
+        sourceType?: string;
+        /** The catalog table to open at, when the agent pointed at one. */
+        tablePath?: string[];
+        tableName?: string;
+        tableCount?: number;
+    };
+}
+
 /** Canvas-owning form artifacts. Add future setup form kinds to this union. */
 export type FormArtifact = ConnectorFormArtifact | ScheduleFormArtifact | SessionsFormArtifact | WorkflowFormArtifact
-    | McpFormArtifact | SignInFormArtifact;
+    | McpFormArtifact | SignInFormArtifact | SourceFormArtifact;
 
 // Data source types for tracking where data originated
 export type DataSourceType = 'paste' | 'file' | 'url' | 'stream' | 'database' | 'example' | 'extract';

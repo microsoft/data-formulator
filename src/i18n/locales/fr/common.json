@@ -1751,6 +1751,7 @@
     "changedCount": "{{count}} modifié(s)",
     "showLess": "Afficher moins",
     "minimizeControls": "Réduire les contrôles",
+    "resetChoices": "Rétablir les valeurs par défaut de la carte",
     "showControls": "Afficher tous les contrôles",
     "summary": "Résumé",
     "selection": "sélection",

@@ -347,11 +347,24 @@ const FormArtifactCanvas: FC<{ turn: TextTurn; form: FormArtifact }> = ({ turn, 
             const { status, connectorId } = form.connector;
             if (status === 'connected' && connectorId) return (
                 <Box id="vis-view-canvas" sx={{ width: '100%', height: '100%', overflow: 'hidden', bgcolor: 'background.default',
+                    display: 'flex', flexDirection: 'column',
                     px: { xs: 2, sm: 3, md: 4 }, pt: { xs: 2, md: 3 }, pb: { xs: 3, md: 4 }, boxSizing: 'border-box' }}>
                     <ConnectedSourceOverview key={connectorId} connectorId={connectorId} />
                 </Box>
             );
             return setupCanvas(<Typography sx={{ fontSize: textVar.sm, color: 'text.secondary' }}>{t('setupFile.legacyForm')}</Typography>);
+        }
+        case 'source': {
+            // A connected source the agent showed: its catalog browser, at the table it pointed to.
+            const { connectorId, name, tablePath } = form.source;
+            return (
+                <Box id="vis-view-canvas" sx={{ width: '100%', height: '100%', overflow: 'hidden', bgcolor: 'background.default',
+                    display: 'flex', flexDirection: 'column',
+                    px: { xs: 2, sm: 3, md: 4 }, pt: { xs: 2, md: 3 }, pb: { xs: 3, md: 4 }, boxSizing: 'border-box' }}>
+                    <ConnectedSourceOverview key={`${turn.id}:${connectorId}`} connectorId={connectorId} connectorName={name}
+                        initialTablePath={tablePath} />
+                </Box>
+            );
         }
     }
 };

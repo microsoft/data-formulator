@@ -536,7 +536,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                 {!loading && textFile && (isApp && mode === 'preview'
                     ? <Suspense fallback={<LoadingStatus label={t('dataThread.loadingFilePreview', { defaultValue: 'Loading file preview...' })} sx={{ height: '100%', p: 2 }} />}>
                         {isMap
-                            ? <MapPreview source={textFile.content} reloadKey={appReloadKey} styleOpen={styleOpen} onStyleClose={() => setStyleOpen(false)}
+                            ? <MapPreview source={textFile.content} reloadKey={appReloadKey} viewKey={draftKey} styleOpen={styleOpen} onStyleClose={() => setStyleOpen(false)}
                                 onSourceChange={readOnly || saving || renaming ? undefined : temporary || sourceFile ? updateContent : updateAndSave} onAskFix={askAgentToFix} />
                             : isReactApp
                             ? <ReactAppPreview source={textFile.content} title={fileName} reloadKey={appReloadKey}

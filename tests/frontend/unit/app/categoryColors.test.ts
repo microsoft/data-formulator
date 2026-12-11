@@ -325,6 +325,10 @@ describe('session category colours', () => {
         // A sort order alone only orders, as for a legend by count: the values keep distinct identity colours.
         const byCount = sessionValueColors(empty(), 'class', { semanticType: 'Category', sortOrder: ['Iron', 'H5', 'L6'] }, ['Iron', 'H5', 'L6'], ink).colors!;
         expect(Object.values(byCount)).toEqual(expect.arrayContaining(colorPool(DATAWRAPPER).slice(0, 3).map(item => item.color)));
+        // A neutral catch-all ("Other" in grey) does not make the rest a scale either.
+        const withOther = sessionValueColors(empty(), 'type', { semanticType: 'Category', sortOrder: ['Aid', 'Medic', 'Fire', 'Other'], colors: { Other: 'neutral' } },
+            ['Aid', 'Medic', 'Fire', 'Other'], ink).colors!;
+        expect(['Aid', 'Medic', 'Fire'].map(value => withOther[value])).toEqual(expect.arrayContaining(colorPool(DATAWRAPPER).slice(0, 3).map(item => item.color)));
         const grade = { semanticType: 'Range', sortOrder: ['below 60', '60-80', 'above 80'] };
         const all = sessionValueColors(session, 'grade', grade, ['above 80', 'below 60', '60-80'], { palette: DATAWRAPPER }).colors!;
         const some = sessionValueColors(session, 'grade', grade, ['above 80'], { palette: DATAWRAPPER }).colors!;

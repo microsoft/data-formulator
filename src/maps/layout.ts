@@ -4,9 +4,9 @@
 /**
  * Where a map's floating panels go. The title keeps the top left. The controls (with the timeline) go in a row
  * under it, a row along the bottom, or a column at the left; the legend takes a bottom corner, the top left, or
- * joins the controls' box when it fits there whole. Each arrangement is tried against the naturally fitted map
- * (MapRenderer.measureLayouts): the least covered and most centred wins, with a light preference for the usual
- * places. Panels move out of the data's way before the map makes a small nudge; some overlap is fine.
+ * joins the controls' box when it fits there whole. Each arrangement is tried against the map as it would sit among
+ * those panels (MapRenderer.measureLayouts, which shrinks or slides the map to clear its data): the one that hides
+ * the least data, keeps the map largest and most centred wins, with a light preference for the usual places.
  *
  * The host decides when a map opens, when its projection, layers, data or controls change, or when the panel is
  * resized a lot: filtering, playing, zooming and selecting never move a panel.
@@ -22,10 +22,14 @@ export interface Size { width: number; height: number }
 /** The controls' column width, and the legend's width beside the zoom buttons. */
 export const WIDGET_WIDTH = 220;
 /**
- * Each control's width in a row, label above (as in an app's FilterBar): a dropdown needs less than a slider or
- * a list, so more of them fit in the first row.
+ * Each control's least and most width in a row, label above (as in an app's FilterBar). Within them a control is as
+ * wide as what it shows needs (MapView controlWidth), so a short dropdown does not take a slider's room; a row that
+ * runs out of room shrinks its controls toward their least (fitWidths) before any fold behind "N more".
  */
-export const ROW_WIDTH: Record<string, number> = { select: 150, search: 150, slider: 170, range: 170, checkboxes: 180, layers: 190, timeline: 220 };
+export const WIDTH_RANGE: Record<string, { min: number; max: number }> = {
+    select: { min: 100, max: 220 }, search: { min: 130, max: 170 }, slider: { min: 140, max: 220 }, range: { min: 140, max: 220 },
+    checkboxes: { min: 110, max: 220 }, layers: { min: 110, max: 220 }, timeline: { min: 150, max: 280 },
+};
 /** The row's gap between controls, its box's side padding, and the room its "N more" toggle takes at the end. */
 export const ROW_GAP = 12;
 export const ROW_PADDING = 10;
@@ -62,6 +66,19 @@ export function rowRoom(layout: MapLayout, width: number, options: { header: boo
 export interface RowFit { count: number; width: number; openWidth: number }
 
 /**
+ * A row's widths in its room: each as preferred while they all fit; past that, each gives up the same share of
+ * what it has above its least, until they fit or are all at their least (then the row folds, rowFit).
+ */
+export function fitWidths(preferred: number[], minimums: number[], room: number): number[] {
+    const gaps = ROW_GAP * Math.max(0, preferred.length - 1);
+    const total = preferred.reduce((sum, width) => sum + width, 0) + gaps;
+    if (total <= room) return preferred;
+    const slack = preferred.reduce((sum, width, index) => sum + width - minimums[index], 0);
+    const share = slack > 0 ? Math.min(1, (total - room) / slack) : 0;
+    return preferred.map((width, index) => Math.floor(width - (width - minimums[index]) * share));
+}
+
+/**
  * How many items fit in the first row, from their widths and the room (null: all of them fit), and how wide they
  * are together; and, opened, how wide its widest row is (the rows fill in order beside the toggle, as flex-wrap
  * lays them out).
@@ -85,8 +102,8 @@ export function rowFit(widths: number[], room: number): RowFit | null {
 export interface LayoutInput extends Size {
     /** The title block's size (null without a title). */
     header: Size | null;
-    /** The controls box's items in order (the timeline first): each one's width in a row, and its height. */
-    items: Size[];
+    /** The controls box's items in order (the timeline first): each one's preferred width in a row, its least, and its height. */
+    items: (Size & { minWidth?: number })[];
     /** The controls are only a timeline, which reads as well along the bottom. */
     timelineOnly: boolean;
     legend: Size | null;
@@ -136,9 +153,11 @@ export function layoutCandidates(input: LayoutInput): Candidate[] {
                 if (merged && natural > room) continue;
                 boxes.push([EDGE, top, EDGE + WIDGET_WIDTH, top + Math.min(natural, room)]);
             } else if (place) {
-                const widths = [...input.items.map(item => item.width), ...(merged ? [merged.width] : [])];
+                const room = rowRoom(layout, width, { header: header.length > 0, reserveTopRight: input.reserveTopRight, legendWidth: legend?.width ?? 0 });
+                const widths = fitWidths([...input.items.map(item => item.width), ...(merged ? [merged.width] : [])],
+                    [...input.items.map(item => item.minWidth ?? item.width), ...(merged ? [merged.width] : [])], room);
                 const heights = [...input.items.map(item => item.height), ...(merged ? [merged.height] : [])];
-                const fit = rowFit(widths, rowRoom(layout, width, { header: header.length > 0, reserveTopRight: input.reserveTopRight, legendWidth: legend?.width ?? 0 }));
+                const fit = rowFit(widths, room);
                 // The legend joins a row only when the whole row fits (it is never folded away behind "N more"), and only a
                 // legend about as short as the controls (a ramp, a few swatches): a tall one would make the whole row tall.
                 if (merged && (fit || merged.height > Math.max(...input.items.map(item => item.height)) * 1.25 + 8)) continue;
