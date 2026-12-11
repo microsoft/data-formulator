@@ -78,6 +78,7 @@ export const CanvasHeader: FC<{
             ? <InputBase autoFocus value={draft} onChange={event => setDraft(event.target.value)} onBlur={commit}
                 inputProps={{ 'aria-label': t('canvas.rename', { defaultValue: 'Rename' }) }}
                 onKeyDown={event => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                     if (event.key === 'Enter') commit();
                     if (event.key === 'Escape') { setDraft(title); setEditing(false); }
                 }}

@@ -412,6 +412,7 @@ const RenameTablePopup = memo<{
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
         e.stopPropagation();
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter') {
             handleSave();
         } else if (e.key === 'Escape') {
