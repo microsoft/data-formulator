@@ -326,6 +326,21 @@ def test_un_boundaries_keep_the_uns_line_types_and_areas_of_undetermined_status(
         {"coast": 1, "border": 1, "undetermined": 1, "control": 1}
 
 
+def test_un_boundaries_service_error_keeps_the_installed_copy(tmp_path, monkeypatch):
+    # The UN's ArcGIS server reports outages in a 200 body, without "features".
+    monkeypatch.setattr(un_boundaries.urllib.request, "urlopen", lambda *args, **kwargs: io.BytesIO(
+        b'{"error": {"code": 503, "message": "User couldn\'t access this resource"}}'))
+    profile = {"boundaries": {"file": "boundaries/un-geodata.json.gz"}}
+    target = tmp_path / profile["boundaries"]["file"]
+    target.parent.mkdir()
+    target.write_bytes(b"installed")
+    build.install_boundaries(profile, tmp_path, refresh=True)
+    assert target.read_bytes() == b"installed"
+    target.unlink()
+    with pytest.raises(build.InstallError, match="503"):
+        build.install_boundaries(profile, tmp_path)
+
+
 def test_un_boundaries_are_served_gzipped_once_installed(tmp_path, monkeypatch):
     monkeypatch.setenv("DF_SPACES_DIR", str(tmp_path))
     profile = spaces.space_profile("unesco")

@@ -54,6 +54,9 @@ def _query(layer: int, fields: str, timeout: float) -> dict[str, Any]:
                                      "resultRecordCount": 2000, "f": "geojson"})
     with urllib.request.urlopen(f"{SERVICE}/{layer}/query?{params}", timeout=timeout) as response:
         collection = json.load(response)
+    # ArcGIS reports failures (e.g. 503 while the service is down) in an HTTP 200 body.
+    if "features" not in collection:
+        raise ValueError(f"UN Geodata layer {layer}: {collection.get('error') or 'no features'}")
     if collection.get("exceededTransferLimit"):
         raise ValueError(f"UN Geodata layer {layer} has more features than one request returns")
     return collection
