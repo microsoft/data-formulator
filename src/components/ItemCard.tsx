@@ -222,6 +222,7 @@ const RenameField: React.FC<{ rename: NonNullable<ItemCardProps['rename']>; mini
         onChange={event => rename.onChange(event.target.value)} onClick={event => event.stopPropagation()}
         onBlur={rename.onCommit}
         onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === 'Enter') { event.preventDefault(); rename.onCommit(); }
             else if (event.key === 'Escape') { event.preventDefault(); rename.onCancel(); }
         }}

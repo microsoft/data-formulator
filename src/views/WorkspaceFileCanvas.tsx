@@ -505,7 +505,10 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                         slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: 'none', autoCorrect: 'off' } }}
                         sx={{ mt: 1 }} onChange={event => { setNewName(event.target.value); setRenameError(''); }}
                         onFocus={event => { const dot = fileName.lastIndexOf('.'); event.target.setSelectionRange(0, dot > 0 ? dot : fileName.length); }}
-                        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void rename(); } }} />
+                        onKeyDown={event => {
+                            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                            if (event.key === 'Enter') { event.preventDefault(); void rename(); }
+                        }} />
                 </DialogContent>
                 <DialogActions>
                     <Button disabled={renaming} onClick={() => setRenameOpen(false)}>Cancel</Button>

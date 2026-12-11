@@ -57,7 +57,10 @@ export const WorkspaceFileMenu = ({ onUpload, onCreated, disabled = false, busy 
             <DialogContent>
                 {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
                 <TextField autoFocus autoComplete="off" slotProps={{ htmlInput: { spellCheck: false, autoCapitalize: 'none', autoCorrect: 'off' } }} fullWidth size="small" label="Filename" placeholder="notes.md" value={name} disabled={saving}
-                    sx={{ mt: 1 }} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); void create(); } }} />
+                    sx={{ mt: 1 }} onChange={event => setName(event.target.value)} onKeyDown={event => {
+                        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                        if (event.key === 'Enter') { event.preventDefault(); void create(); }
+                    }} />
             </DialogContent>
             <DialogActions>
                 <Button disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
