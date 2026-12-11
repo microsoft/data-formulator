@@ -240,8 +240,9 @@ def test_profiles_come_from_the_sites_folder_then_the_shipped_spaces(tmp_path):
 def test_frontend_config_passes_the_page_settings(tmp_path):
     (tmp_path / "content" / "demo" / "profile.yaml").write_text(PROFILE.replace(
         "    file: culture.zip\n", "    file: culture.zip\n    icon: landmark\n    start_note: All tables\n",
-    ) + "disclaimer: Check the source.\n", encoding="utf-8")
+    ) + "disclaimer: Check the source.\nfeedback: {tally: KplLXz}\n", encoding="utf-8")
     config = spaces.space_frontend_config("demo")
+    assert config["feedback"] == {"tally": "KplLXz", "label": "Feedback"}
     culture, education = config["starters"]
     assert (culture["icon"], culture["start_note"]) == ("landmark", "All tables")
     assert (education["icon"], education["start_note"]) == ("", "")
@@ -292,6 +293,7 @@ def test_a_default_space_that_does_not_exist_is_reported(monkeypatch, caplog):
     ("models: [1]\n", "'models' is not a list of model ids"),
     ("workflows: [report.yaml]\n", "'workflows' is not a list of server workflows"),
     ("chart_theme: {id: datawrapper, label: Copy}\n", "'chart_theme'"),
+    ("feedback: {tally: 'x\" onclick=y'}\n", "'feedback' must be"),
 ])
 def test_an_invalid_profile_disables_the_space_without_breaking_requests(tmp_path, monkeypatch, caplog, text, problem):
     (tmp_path / "content" / "demo" / "profile.yaml").write_text(text, encoding="utf-8")

@@ -38,6 +38,8 @@ _SPACE_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 SHIPPED_SPACES = Path(__file__).resolve().parent / "shipped"
 # Image types a space's logo may be.
 LOGO_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".webp")
+# A Tally form's id, as in https://tally.so/r/<id>.
+TALLY_FORM = re.compile(r"^[A-Za-z0-9]{3,20}$")
 
 
 def _setting(name: str) -> str:
@@ -147,6 +149,11 @@ def _profile_problem(profile: Any) -> str | None:
             return f"'chart_theme': {exc}"
     if (problem := _boundaries_problem(profile.get("boundaries"))):
         return f"'boundaries': {problem}"
+    feedback = profile.get("feedback")
+    if feedback is not None and not (isinstance(feedback, dict) and set(feedback) <= {"tally", "label"}
+                                     and isinstance(feedback.get("tally"), str) and TALLY_FORM.fullmatch(feedback["tally"])
+                                     and isinstance(feedback.get("label", ""), str)):
+        return "'feedback' must be {tally: <Tally form id>, label: <button text>}"
     return None
 
 
@@ -456,6 +463,9 @@ def space_frontend_config(space_id: str) -> dict[str, Any]:
         "disclaimer": profile.get("disclaimer", ""),
         "install_note": profile.get("install_note", ""),
         "links": list(profile.get("links") or []),
+        # A feedback button in the app bar opening a Tally form (``feedback``).
+        **({"feedback": {"tally": feedback["tally"], "label": feedback.get("label") or "Feedback"}}
+           if isinstance(feedback := profile.get("feedback"), dict) else {}),
         "workspace_collapsed": bool(profile.get("workspace_collapsed")),
         "starters": starters,
     }

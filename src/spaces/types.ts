@@ -102,6 +102,8 @@ export interface SpaceConfig {
     /** A note after "Powered by Data Formulator" at the foot of the page; [text](url) is a link. */
     disclaimer?: string;
     links?: { label: string; url: string }[];
+    /** A feedback button in the app bar that opens this Tally form (its id) as a popup. */
+    feedback?: { tally: string; label: string };
     /** Sessions start with the workspace folded into its summary card. */
     workspace_collapsed?: boolean;
     starters: SpaceStarter[];

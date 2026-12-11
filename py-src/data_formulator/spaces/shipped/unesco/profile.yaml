@@ -7,6 +7,9 @@ name: UIS Data Explorer
 headline: "UNESCO Institute for Statistics\nData Formulator"
 # A small label beside the title, e.g. while the site is still being tried out.
 badge: Beta
+# The app bar's Feedback button opens this Tally form as a popup.
+feedback:
+  tally: KplLXz
 tagline: Explore data on education, science and culture with AI.
 # The chat box's placeholder. (Above it, the page asks "What datasets do we have here?" and
 # "Show me your analysis of <the dataset in the tab>"; `suggestions` would add more.)
