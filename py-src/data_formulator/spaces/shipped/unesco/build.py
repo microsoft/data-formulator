@@ -346,9 +346,11 @@ def data_guide(starter: dict, profile: dict, tables: list[tuple[str, int, str]],
            "UIS's description and main series) and `sdg4_indicators.sdg_indicator`; never match labels to indicator "
            "numbers. `main_series` marks an indicator's main series (its breakdowns by sex, location, wealth and so "
            "on are not). Several indicators have more than one main series (4.1.2: primary, lower and upper "
-           "secondary; 4.1.1: reading and mathematics at three stages): pick the one the question needs and say "
-           "which, or use them all (for example the latest year with data across them). 4.5.1 (parity indices) has "
-           "no main series: its series are the parity indices of the other indicators."] if framework else []),
+           "secondary; 4.1.1: reading and mathematics at three stages), and UIS has no headline series among them: "
+           "one cannot stand for the others. For the latest year with data, take the latest across all of an "
+           "indicator's main series. For values, show each main series in its own column unless the question "
+           "names one. 4.5.1 (parity indices) has no main series: its series "
+           "are the parity indices of the other indicators."] if framework else []),
         "Filter the large `*_national`" + (" and `*_regional`" if regional else "") + " tables by indicator_id "
         "(and country or year) in SQL before loading anything into Python; some have millions of rows.",
         *(["Use the `*_regional` tables for regional and world figures; they are the official UIS aggregates."]

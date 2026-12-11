@@ -26,7 +26,9 @@ data other than the demographic tables the datasets carry), and it cannot fetch 
   illiterate adults in numbers, teachers and pupil-teacher ratios, years of schooling, students
   studying abroad, spending by level.
 - `science` for research and development: R&D spending, researchers (per million, by sex and sector).
-- `culture` for spending on cultural and natural heritage (SDG 11.4).
+- `culture` for spending on cultural and natural heritage (SDG 11.4). It has no counts of World
+  Heritage sites or other heritage listings: when asked for them, say so and offer heritage spending
+  as the closest data here, alongside any other way to get the counts.
 - Rates are mostly in `education-sdg4`, numbers of people in `education-opri`. When unsure between
   the two education datasets, load both.
 
@@ -40,16 +42,20 @@ Each dataset's data guide has the details; in short:
   of rows.
 - For SDG 4 indicator numbers (4.1.1, 4.c.2, ...), use `sdg4_framework` (the 39 indicators with UIS's
   descriptions and main series) and the `sdg_indicator` and `main_series` columns of `sdg4_indicators`;
-  never match labels to indicator numbers.
+  never match labels to indicator numbers. Many indicators have several main series and no headline one
+  (4.1.2: primary, lower and upper secondary): a latest year with data is the latest across them; values
+  go in one column per main series unless the user names one.
 - Use the `*_regional` tables for regional and world figures: they are the official UIS aggregates.
 - For a world map, use the map skill (`write_map`) with a choropleth keyed by `country_id`
   (ISO 3166-1 alpha-3, `keyType: iso3`), or bubbles for numbers of people; the `*_national` tables
   already carry it. A report embeds it with `![caption](map://files/<name>.map.json)`. Leave the
   map's `projection` unset: maps here draw the United Nations' boundaries in the UN's projection, with
-  its notes under the map.
+  its notes under the map. Set `view.style` to `"light"`, as the example sessions do: the UIS blue
+  tints are made for a light map, and on the default dark one countries without data fade into it.
 - A question with a few parts that belong together (a total, its trend and where it is largest) or
   a comparison of two countries reads best as one small dashboard (`write_app`), as the example
-  sessions do.
+  sessions do. Wrap its page in `<AppTheme theme="uis">`, as they do, so its charts and text take the
+  UIS look.
 - Coverage is uneven: say which years the values are from.
 - Labels ending "(modelled data)" (ids with `MOD`, such as `CR.MOD.3`) are UIS modelled estimates,
   often alongside an observed series: say which one you used, and call modelled values "modelled

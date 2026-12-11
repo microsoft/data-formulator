@@ -384,6 +384,18 @@ describe('session category colours', () => {
         expect(spec[FLINT_INPUT].chart_spec.encodings.color.colors).toEqual(result.colors);
     });
 
+    it('hands Vega a scheme name it knows, so a misspelled or unknown scheme cannot stop the chart drawing', () => {
+        const fields = [{ id: 'w', name: 'week' }, { id: 's', name: 'season' }, { id: 'p', name: 'percent' }];
+        const rows = [{ week: '40', season: '2019-20', percent: 2.1 }];
+        const scheme = (name: string) => assembleVegaChart('Heatmap',
+            { x: { fieldID: 'w' }, y: { fieldID: 's' }, color: { fieldID: 'p', scheme: name } } as never,
+            fields as never, rows, {}, 300, 300, false)[FLINT_INPUT].chart_spec.encodings.color.scheme;
+        expect(scheme('ylOrRd')).toBe('yelloworangered');
+        expect(scheme('RdBu')).toBe('redblue');
+        expect(scheme('viridis')).toBe('viridis');
+        expect(scheme('notAScheme')).toBeUndefined();
+    });
+
     it('reads levels as a scale when the chart says so: an ordinal channel or a named ramp, else distinct colours', () => {
         const session = empty();
         const fields = [{ id: 'q', name: 'quintile' }];

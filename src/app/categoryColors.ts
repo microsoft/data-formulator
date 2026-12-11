@@ -22,6 +22,7 @@
  */
 
 import * as d3 from 'd3';
+import { scheme as vegaScheme } from 'vega';
 
 import { isBlank, MISSING_LABELS } from '../data/types';
 
@@ -577,6 +578,18 @@ const RAMP_ALIASES: Record<string, string> = {
     yelloworangered: 'ylorrd', redblue: 'rdbu', redgrey: 'rdgy', redyellowblue: 'rdylbu', redyellowgreen: 'rdylgn',
     brownbluegreen: 'brbg', purplegreen: 'prgn', purpleorange: 'puor', pinkyellowgreen: 'piyg',
 };
+
+/**
+ * A scheme name as Vega registers it (`ylOrRd` and `YlOrRd` → `yelloworangered`), or undefined when Vega has no such
+ * scheme: charts pass the name to Vega, which fails to draw the chart on a name it does not know.
+ */
+export function vegaSchemeName(name: string | undefined): string | undefined {
+    if (!name || name === 'default') return name;
+    if (vegaScheme(name)) return name;
+    const key = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const long = Object.keys(RAMP_ALIASES).find(item => RAMP_ALIASES[item] === key) ?? key;
+    return vegaScheme(long) ? long : undefined;
+}
 
 /** A named colour ramp (`blues`, `viridis`, `redyellowblue`), as stops; undefined for categorical or unknown schemes. */
 export function schemeRampStops(name: string | undefined): string[] | undefined {

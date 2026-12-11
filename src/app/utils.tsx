@@ -3,7 +3,7 @@
 
 import _, {  } from "lodash";
 import { chartLookConfig, chartThemeSpec } from './savedThemes';
-import { CHART_COLOR_CHANNELS } from './categoryColors';
+import { CHART_COLOR_CHANNELS, vegaSchemeName } from './categoryColors';
 import { useEffect, useRef } from "react";
 import ts from "typescript";
 import { Channel, Chart, EncodingItem, EncodingMap, FieldItem, FieldSemanticsInfo, Trigger } from "../components/ComponentType";
@@ -660,7 +660,8 @@ export const assembleVegaChart = (
             aggregate: encoding.aggregate,
             sortOrder: encoding.sortOrder,
             sortBy: encoding.sortBy,
-            scheme: encoding.scheme,
+            // An unknown scheme name would keep Vega from drawing the chart at all.
+            scheme: vegaSchemeName(encoding.scheme),
         };
     }
 

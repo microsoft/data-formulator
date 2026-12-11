@@ -170,9 +170,129 @@ def _encoding_map(state: dict, encodings: dict) -> dict:
     return out
 
 
+def _title_key(chart: dict) -> str:
+    """The app's computeEncodingFingerprint: a chart draws its title only while this matches its encodings."""
+    tuples = sorted(f"{channel}:{(enc or {}).get('fieldID') or ''}:{(enc or {}).get('aggregate') or ''}"
+                    for channel, enc in chart["encodingMap"].items())
+    return f"{chart['chartType']}|" + "|".join(tuples)
+
+
+def _set_presentation(chart: dict, spec: dict) -> None:
+    """Title, subtitle, theme and options as the browser's applySessionUpdate sets them."""
+    chart["title"], chart["subtitle"] = spec.get("title"), spec.get("subtitle")
+    chart["themeId"], chart["config"] = spec.get("theme"), dict(spec["config"]) if spec.get("config") else None
+    chart["titleKey"] = _title_key(chart) if chart["title"] or chart["subtitle"] else None
+
+
+_APP_OR_MAP = (".app.jsx", ".html", ".htm", ".map.json")
+
+
+def _add_file(state: dict, file: dict, head: str, now: int, replaces: dict | None = None) -> str | None:
+    """A workspace file the run wrote, as the browser's addFileItem adds it to the thread; the new head, if it moved."""
+    path = file.get("path")
+    if not (isinstance(path, str) and path.startswith("files/") and isinstance(file.get("content_hash"), str)):
+        return None
+    name = path[len("files/"):]
+    display = file.get("display_name") or file.get("name") or name
+    nodes = state.setdefault("fileNodes", [])
+    existing = next((node for node in nodes if node["path"] == name), None)
+    if existing and (replaces or name.lower().endswith(_APP_OR_MAP)):
+        # An app or map has one current version: rewriting it moves it to after the request that changed it.
+        existing.update(parentNodeId=head, createdAt=now, displayName=display, contentHash=file["content_hash"])
+        if replaces:
+            existing["replaced"] = {"id": existing["id"], "name": replaces.get("name") or existing.get("displayName") or name}
+        return existing["id"]
+    if existing:
+        existing.update(displayName=display, contentHash=file["content_hash"])
+        return None
+    nodes.append({"kind": "file", "id": f"file-{name}", "path": name, "displayName": display,
+                  "contentHash": file["content_hash"], "parentNodeId": head, "createdAt": now})
+    return nodes[-1]["id"]
+
+
+def _file_outputs(event: dict) -> list[dict]:
+    """Workspace files a tool result made, as the browser reads them (create/edit_file, files copied in by create_data)."""
+    output = _stdout(event)
+    if event.get("tool") in ("create_file", "edit_file"):
+        return [output] if output.get("available_in_workspace") is True and str(output.get("path", "")).startswith("files/") else []
+    if event.get("tool") not in _TABLE_TOOLS:
+        return []
+    return [entry for entry in output.get("copied") or []
+            if isinstance(entry, dict) and entry.get("kind") == "file" and not entry.get("reused")]
+
+
+_TABLE_TOOLS = ("create_data", "update_data", "past_sessions")
+
+
+def _stdout(event: dict) -> dict:
+    try:
+        output = json.loads(event.get("stdout") or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return output if isinstance(output, dict) else {}
+
+
+def _table_outputs(event: dict) -> list[dict]:
+    """Workspace tables a tool result made, as the browser reads them (create/update_data, tables copied in)."""
+    if event.get("tool") not in _TABLE_TOOLS:
+        return []
+    output = _stdout(event)
+    made = [output] if event.get("tool") != "past_sessions" and isinstance(output.get("table_name"), str) else []
+    return made + [entry for entry in output.get("copied") or []
+                   if isinstance(entry, dict) and entry.get("kind") == "table"
+                   and isinstance(entry.get("table_name"), str) and not entry.get("reused")]
+
+
+def _list_tables(server: harness.Server, workspace_id: str) -> list[dict]:
+    return requests.get(f"{server.base}/api/tables/list-tables", headers={"X-Workspace-Id": workspace_id},
+                        timeout=30).json().get("data", {}).get("tables", [])
+
+
+def _input_table(table: dict, display: str | None = None) -> dict:
+    name = table["name"]
+    return {"kind": "input-table", "id": name, "displayId": display or name, "source": {"kind": "workspace", "tableId": name},
+            "snapshot": {"columns": [{"name": c["name"], "type": c.get("type")} for c in table.get("columns") or []],
+                         "rowCount": table.get("row_count")}}
+
+
+def _imported_from(table: dict) -> tuple[str, str] | None:
+    """The connector table a workspace table was queried from, as the browser's buildDictTableFromWorkspace reads it."""
+    options = (table.get("source_metadata") or {}).get("import_options") or {}
+    operation = options.get("data_operation") if isinstance(options, dict) else None
+    origin = table.get("imported_from") or operation
+    if (operation or {}).get("lineage_verified") is False or not isinstance(origin, dict):
+        return None
+    return (origin["source_id"], origin["table_key"]) if origin.get("source_id") and origin.get("table_key") else None
+
+
+def _clarify_turn(event: dict, turn_id: str, number: int, head: str, now: int) -> dict | None:
+    """The agent's question, as the browser records a clarify pause (normalizeClarifyEvent): answered once replied to."""
+    questions = []
+    for raw in event.get("questions") or []:
+        text = str((raw or {}).get("text") or "").strip()
+        if not text:
+            continue
+        options = [{"label": option.strip()} if isinstance(option, str)
+                   else {key: option[key] for key in ("label", "value", "icon") if option.get(key)}
+                   for option in raw.get("options") or [] if isinstance(option, (str, dict))]
+        options = [option for option in options if str(option.get("label", "")).strip()]
+        kind = raw.get("responseType")
+        if not (kind in ("free_text", "single_choice") or (kind == "multi_choice" and options)):
+            kind = "single_choice" if options else "free_text"
+        questions.append({"text": text, "responseType": kind, **({"options": options} if options else {})})
+    if not questions:
+        return None
+    summary = questions[0]["text"] if len(questions) == 1 else "\n".join(
+        f"{i + 1}. {question['text']}" for i, question in enumerate(questions))
+    turn = f"{turn_id}-question-{number}"
+    return {"kind": "text", "id": turn, "displayId": turn, "textKind": "clarify", "content": summary,
+            "options": questions, "parentNodeId": head, "createdAt": now}
+
+
 def apply_turn(state: dict, events: list[dict], prompt: str, turn_id: str, index: int,
                server: harness.Server, workspace_id: str) -> None:
-    for key in ("textTurns", "derivedTables", "charts", "generatedReports", "inputTables", "loadedTableNodes"):
+    for key in ("textTurns", "derivedTables", "charts", "generatedReports", "inputTables", "loadedTableNodes",
+                "externalTableReferences"):
         state.setdefault(key, [])
     made = state.setdefault("_made", {}).setdefault(index, {})
     now = _now_ms()
@@ -180,12 +300,53 @@ def apply_turn(state: dict, events: list[dict], prompt: str, turn_id: str, index
            "prompt": prompt, "parentNodeId": _focus_node(state), "createdAt": now}
     state["textTurns"].append(ask)
     head, focus, last_action, report = ask["id"], None, {}, []
+    questions = 0
     names = lambda: {(t.get("virtual") or {}).get("tableId") or (t.get("source") or {}).get("tableId") or t["id"]: t["id"]
                      for t in state["inputTables"] + state["derivedTables"]}
     for event in events:
         kind = event.get("type")
         if kind == "action":
             last_action = event
+            if event.get("action") in ("write_app", "write_html_app", "write_map") and isinstance(event.get("file"), dict):
+                moved = _add_file(state, event["file"], head, now, event.get("replaces"))
+                if moved:
+                    head = moved
+                    focus = {"type": "file", "fileName": event["file"]["path"][len("files/"):]}
+        elif kind == "tool_result" and event.get("status") == "ok" and (_table_outputs(event) or _file_outputs(event)):
+            made_tables = _table_outputs(event)
+            tables = _list_tables(server, workspace_id) if made_tables else []
+            for output in made_tables:
+                table = next((t for t in tables if t.get("name") == output["table_name"]), None)
+                if not table:
+                    continue
+                name = table["name"]
+                existing = next((t for t in state["inputTables"] if t["id"] == name), None)
+                entry = _input_table(table, (existing or {}).get("displayId") or output.get("display_name"))
+                state["inputTables"] = [t for t in state["inputTables"] if t["id"] != name] + [entry]
+                item = f"data-reference-{turn_id}-{name}"
+                if not any(node["id"] == item for node in state["loadedTableNodes"]):
+                    state["loadedTableNodes"].append({"kind": "loaded-table", "id": item, "tableId": name,
+                                                      "parentNodeId": head, "createdAt": now})
+                    head = item
+            for file in _file_outputs(event):
+                head = _add_file(state, file, head, now, file.get("replaces")) or head
+        elif kind == "interact" and event.get("questions") and not any(
+                event.get(key) for key in ("view_request", "form", "terminal_request", "mcp_request")):
+            questions += 1
+            turn = _clarify_turn(event, turn_id, questions, head, now)
+            if turn:
+                state["textTurns"].append(turn)
+                head = turn["id"]
+        elif kind == "harness_reply":
+            # The harness answered the pause as a user would; the browser records the reply as the user's message.
+            question = next((t for t in state["textTurns"] if t["id"] == head and t.get("textKind") == "clarify"), None)
+            if question:
+                question["answered"] = True
+                reply = f"{question['id']}-reply"
+                state["textTurns"].append({"kind": "text", "id": reply, "displayId": reply, "textKind": "explain",
+                                           "content": "", "prompt": event.get("text") or "", "parentNodeId": head,
+                                           "createdAt": now})
+                head = reply
         elif kind == "result":
             result = event["content"]["result"]
             goal = result.get("refined_goal") or {}
@@ -206,7 +367,9 @@ def apply_turn(state: dict, events: list[dict], prompt: str, turn_id: str, index
             chart = goal.get("chart") or {}
             state["charts"].append({"id": result["chart_id"], "chartType": chart.get("chart_type") or "Auto",
                                     "tableRef": table_id, "encodingMap": _encoding_map(state, chart.get("encodings")),
-                                    "title": goal.get("title"), "subtitle": goal.get("subtitle"), "source": "user"})
+                                    "source": "user"})
+            _set_presentation(state["charts"][-1], {"title": goal.get("title"), "subtitle": goal.get("subtitle"),
+                                                    "theme": chart.get("theme"), "config": chart.get("config")})
             made["chart"], made["table"] = result["chart_id"], table_id
             head, focus = table_id, {"type": "chart", "chartId": result["chart_id"]}
         elif kind == "text_delta" and event.get("channel") == "report":
@@ -221,8 +384,8 @@ def apply_turn(state: dict, events: list[dict], prompt: str, turn_id: str, index
                     if chart["id"] == update["id"]:
                         spec = update["spec"]
                         chart.update(chartType=spec.get("chart_type") or chart["chartType"],
-                                     encodingMap=_encoding_map(state, spec.get("encodings")),
-                                     title=spec.get("title", chart.get("title")))
+                                     encodingMap=_encoding_map(state, spec.get("encodings")))
+                        _set_presentation(chart, spec)
                         focus = {"type": "chart", "chartId": chart["id"]}
             elif update and update.get("kind") == "report":
                 for item in state["generatedReports"]:
@@ -232,22 +395,57 @@ def apply_turn(state: dict, events: list[dict], prompt: str, turn_id: str, index
             plan = json.loads(event.get("stdout") or "{}").get("deleted") or {}
             gone_tables = {t["node_id"] for t in plan.get("tables") or []}
             gone_charts = {c["id"] for c in plan.get("charts") or []}
+            # As the browser's removeTableStateRoutine: items and reports of a deleted table go with it, and
+            # what followed any removed node continues from that node's parent (repairThreadEdges).
+            removed = {t["id"]: t.get("parentNodeId") or ((t.get("derive") or {}).get("trigger") or {}).get("tableId")
+                       for t in state["derivedTables"] + state["inputTables"] if t["id"] in gone_tables}
+            removed.update({n["id"]: n.get("parentNodeId") for n in state["loadedTableNodes"] if n.get("tableId") in gone_tables})
+            removed.update({r["id"]: r.get("parentNodeId") for r in state["generatedReports"] if r.get("triggerTableId") in gone_tables})
+            state["loadedTableNodes"] = [n for n in state["loadedTableNodes"] if n["id"] not in removed]
+            state["generatedReports"] = [r for r in state["generatedReports"] if r["id"] not in removed]
             state["derivedTables"] = [t for t in state["derivedTables"] if t["id"] not in gone_tables]
             state["inputTables"] = [t for t in state["inputTables"] if t["id"] not in gone_tables]
+            for key in ("derivedTables", "loadedTableNodes", "fileNodes", "generatedReports", "textTurns"):
+                for node in state.get(key) or []:
+                    parent, seen = node.get("parentNodeId"), set()
+                    while parent in removed and parent not in seen:
+                        seen.add(parent)
+                        parent = removed[parent]
+                    node["parentNodeId"] = parent
+            if head in removed:
+                head = removed[head] or head
             state["charts"] = [c for c in state["charts"] if c["id"] not in gone_charts and c["tableRef"] not in gone_tables]
             if (state.get("focusedId") or {}).get("chartId") in gone_charts:
                 state["focusedId"] = None
         elif kind == "data_operation_result":
-            tables = requests.get(f"{server.base}/api/tables/list-tables", headers={"X-Workspace-Id": workspace_id},
-                                  timeout=30).json().get("data", {}).get("tables", [])
-            for name in event["operation"].get("result_table_ids") or []:
-                table = next((t for t in tables if t.get("name") == name), None)
+            operation = event["operation"]
+            tables = _list_tables(server, workspace_id)
+            loaded = [t for t in tables if t.get("name") in set(operation.get("result_table_ids") or [])]
+            queried = {_imported_from(t) for t in loaded}
+            # Every reference goes on the shelf; one is a thread item only when nothing was loaded from it.
+            for reference in operation.get("result_references") or []:
+                if not isinstance(reference, dict) or reference.get("kind") != "external-table-reference":
+                    continue
+                shelf = state["externalTableReferences"]
+                stored = next((r for r in shelf if r.get("connectorId") == reference.get("connectorId")
+                               and r.get("tableKey") == reference.get("tableKey")), None)
+                if stored:
+                    stored.update({**reference, "id": stored["id"]})
+                else:
+                    shelf.append(dict(reference))
+                    stored = shelf[-1]
+                item = f"loaded-reference-{turn_id}-{stored['id']}"
+                if (stored["connectorId"], stored["tableKey"]) in queried \
+                        or any(node["id"] == item for node in state["loadedTableNodes"]):
+                    continue
+                state["loadedTableNodes"].append({"kind": "loaded-table", "id": item, "tableId": stored["id"],
+                                                  "external": True, "parentNodeId": head, "createdAt": now})
+                head = item
+            for name in operation.get("result_table_ids") or []:
+                table = next((t for t in loaded if t.get("name") == name), None)
                 if not table or name in names():
                     continue
-                state["inputTables"].append({
-                    "kind": "input-table", "id": name, "displayId": name, "source": {"kind": "workspace", "tableId": name},
-                    "snapshot": {"columns": [{"name": c["name"], "type": c.get("type")} for c in table.get("columns") or []],
-                                 "rowCount": table.get("row_count")}})
+                state["inputTables"].append(_input_table(table))
                 state["loadedTableNodes"].append({"kind": "loaded-table", "id": f"loaded-{name}", "tableId": name,
                                                   "parentNodeId": head, "createdAt": now})
                 head = f"loaded-{name}"
