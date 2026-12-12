@@ -94,6 +94,15 @@ export const createTableFromText = (title: string, text: string, maxRows?: numbe
     return createTableFromFromObjectArray(title, records);
 };
 
+/** The keys of every row, in order of first appearance. A row can omit a key it has no value for, so the first row may not have them all. */
+export const rowKeys = (rows: any[]): string[] => {
+    const keys = new Set<string>();
+    for (const row of rows) {
+        for (const key of Object.keys(row)) keys.add(key);
+    }
+    return Array.from(keys);
+};
+
 export const createTableFromFromObjectArray = (title: string, values: any[], derive?: any): DictTable => {
     /*
     * title: the title of the table
@@ -107,20 +116,22 @@ export const createTableFromFromObjectArray = (title: string, values: any[], der
     const columns = new Map<string, Column>();
 
     if (len) {
-        names = Object.keys(values[0]);
+        names = rowKeys(values);
+        // A cleaned-up name must not match another column's name, or one column would replace the other.
+        const taken = new Set(names);
+        const rename = (name: string): string => {
+            let newName = name;
+            for (let k = 1; taken.has(newName); k++) newName = `${name}_${k}`;
+            taken.add(newName);
+            return newName;
+        };
         cleanNames = names.map((name, i) => {
             if (name == "") {
-                let newName = `c${i}`;
-                let k = 0;
-                while(names.includes(newName)) {
-                    newName = `c${i}_${k}`
-                    k = k + 1;
-                } 
-                return newName;
+                return rename(`c${i}`);
             }
             // clean up messy column names
             if (name && name.includes(".")) {
-                return name.replace(".", "_");
+                return rename(name.replace(".", "_"));
             }
             return name;
         })
