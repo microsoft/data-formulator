@@ -13,6 +13,7 @@ import ko from "../../../../src/i18n/locales/ko";
 import es from "../../../../src/i18n/locales/es";
 import pt from "../../../../src/i18n/locales/pt";
 import ru from "../../../../src/i18n/locales/ru";
+import ar from "../../../../src/i18n/locales/ar";
 
 type TranslationValue = string | string[] | { [key: string]: TranslationValue };
 type TranslationMap = Record<string, TranslationValue>;
@@ -97,8 +98,20 @@ describe("i18n locale bundles", () => {
     }
   });
 
+  it("keeps Arabic keys aligned with English and includes every Arabic plural form", () => {
+    const expected = collectKeys(en);
+    // Some English singulars use the unsuffixed key, so start from _other.
+    for (const key of [...expected].filter(key => key.endsWith("_other"))) {
+      const base = key.slice(0, -"_other".length);
+      for (const form of ["zero", "one", "two", "few", "many", "other"]) {
+        expected.add(base + "_" + form);
+      }
+    }
+    expect(withoutGuides(collectKeys(ar))).toEqual(expected);
+  });
+
   it("translates every connector setup guide in each locale", () => {
-    for (const locale of [zh, hi, id, ja, de, fr, ko, es, pt, ru]) {
+    for (const locale of [zh, hi, id, ja, de, fr, ko, es, pt, ru, ar]) {
       expect(guideKeys(collectKeys(locale))).toEqual(MARKDOWN_GUIDES);
     }
   });
