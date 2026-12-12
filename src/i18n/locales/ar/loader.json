@@ -1,0 +1,171 @@
+{
+  "loader": {
+    "mysql": {
+      "user": "اسم مستخدم MySQL",
+      "password": "اتركه فارغًا إن لم توجد كلمة مرور",
+      "host": "عنوان الخادم",
+      "port": "منفذ الخادم",
+      "database": "اسم قاعدة البيانات",
+      "database_hint": "اتركه فارغًا لتصفّح كل قواعد البيانات.",
+      "authInstructions": "**مثال**\n\nhost: `localhost` · port: `3306` · user: `root` · database: `mydb`\n\n**بيانات الاعتماد**\nاستخدم حسابًا يمكنه قراءة الجداول المطلوبة. قد يعمل الخادم المحلي دون كلمة مرور. للخادم البعيد، احصل على التفاصيل من مسؤول قاعدة البيانات وتأكد من السماح بالاتصال من عنوان IP الخاص بك.\n\n**النطاق**\nاترك `database` فارغًا لتصفّح كل قواعد البيانات أو أدخل اسم قاعدة لفتح جداولها مباشرة.\n\n**التحقق**\nاختبر البيانات نفسها باستخدام `mysql -u <user> -p -h <host> -P <port>`."
+    },
+    "mssql": {
+      "server": "اسم المضيف أو المثيل",
+      "database": "اسم قاعدة البيانات",
+      "database_hint": "اتركه فارغًا لتصفّح كل قواعد البيانات.",
+      "user": "اسم المستخدم",
+      "password": "كلمة المرور",
+      "port": "1433",
+      "encrypt": "نعم أو لا",
+      "trust_server_certificate": "نعم أو لا",
+      "connection_timeout": "مهلة الاتصال بالثواني",
+      "authInstructions": "**مثال**\n\nserver: `myserver.database.windows.net` · database: `mydb`\n\n**تسجيل الدخول**\n- **Microsoft Entra ID (موصى به لـ Azure SQL):** شغّل [`az login`](https://learn.microsoft.com/cli/azure/authenticate-azure-cli-interactively) واترك اسم المستخدم وكلمة المرور فارغين.\n- **مصادقة SQL Server:** أدخل اسم مستخدم SQL وكلمة المرور.\n- **مصادقة Windows:** متاحة على Windows فقط وتستخدم حسابك فيه.\n\n**الصلاحيات**\nعلى المسؤول منح هويتك صلاحية الوصول لقاعدة البيانات. مثال على ذلك في Entra ID: ‏`CREATE USER [you@contoso.com] FROM EXTERNAL PROVIDER;`\n\n**التحقق**\nيعرض `az account show` الحساب الذي سيستخدمه Entra ID. للخادم المحلي تأكد من تشغيل SQL Server وتفعيل TCP/IP."
+    },
+    "postgresql": {
+      "user": "اسم مستخدم PostgreSQL",
+      "password": "اتركه فارغًا إن لم توجد كلمة مرور",
+      "host": "مضيف PostgreSQL",
+      "port": "منفذ PostgreSQL",
+      "database": "اسم قاعدة البيانات",
+      "database_hint": "اتركه فارغًا لتصفّح كل قواعد البيانات.",
+      "authInstructions": "**مثال**\n\nhost: `localhost` · port: `5432` · user: `postgres` · database: `mydb`\n\n**بيانات الاعتماد**\nاستخدم حسابًا يملك صلاحية `SELECT` للجداول المطلوبة. قد يعمل الخادم المحلي دون كلمة مرور. للخادم البعيد، احصل على التفاصيل من مسؤول قاعدة البيانات.\n\n**النطاق**\nاترك `database` فارغًا لتصفّح كل قواعد البيانات أو أدخل اسم قاعدة لفتح مخططاتها مباشرة.\n\n**التحقق**\nاختبر البيانات نفسها باستخدام `psql -U <user> -h <host> -p <port> -d <database>`."
+    },
+    "mongodb": {
+      "host": "عنوان الخادم",
+      "port": "منفذ الخادم",
+      "username": "اتركه فارغًا إذا لم تكن المصادقة مطلوبة",
+      "password": "اتركه فارغًا إذا لم تكن المصادقة مطلوبة",
+      "database": "اسم قاعدة البيانات",
+      "collection": "اسم المجموعة",
+      "collection_hint": "اتركه فارغًا لعرض كل المجموعات.",
+      "authSource": "admin",
+      "authSource_hint": "فقط إذا كان المستخدم معرّفًا في قاعدة بيانات أخرى.",
+      "authInstructions": "**مثال**\n\nhost: `localhost` · port: `27017` · database: `mydb`\n\n**تسجيل الدخول**\nاختر **دون مصادقة** لخادم محلي لا يقيّد الوصول. وإلا فأدخل مستخدمًا يملك صلاحية قراءة قاعدة البيانات. حدّد `authSource` فقط إذا كان المستخدم معرّفًا في قاعدة أخرى، غالبًا `admin`.\n\n**النطاق**\nاترك `collection` فارغًا لتصفّح كل المجموعات في قاعدة البيانات.\n\n**التحقق**\nاختبر الخادم باستخدام `mongosh --host <host> --port <port>`."
+    },
+    "cosmosdb": {
+      "endpoint": "رابط نقطة نهاية حساب Cosmos DB",
+      "key": "مفتاح الحساب أو مفتاح المحاكي",
+      "database": "اسم قاعدة البيانات",
+      "container": "اتركه فارغًا لعرض كل الحاويات",
+      "authInstructions": "**مثال**\n\nendpoint: `https://myaccount.documents.azure.com:443/` · database: `mydb`\n\n**بيانات الاعتماد**\nانسخ نقطة النهاية ومفتاح القراءة فقط من صفحة **Keys** للحساب في بوابة Azure. للمحاكي المحلي استخدم `https://localhost:8081` ومفتاح المحاكي.\n\n**النطاق**\nاترك `container` فارغًا لتصفّح جميع حاويات قاعدة البيانات.\n\n**التحقق**\nإذا رُفض الاتصال، تأكد من أن جدار حماية الحساب يسمح بعنوان IP الخاص بك."
+    },
+    "bigquery": {
+      "project_id": "معرّف مشروع Google Cloud",
+      "dataset_id": "analytics",
+      "dataset_id_hint": "اتركه فارغًا لعرض كل مجموعات البيانات. افصل بين الأسماء بفواصل إنجليزية.",
+      "credentials_path": "/path/to/key.json",
+      "location": "US",
+      "authInstructions": "**مثال**\n\nproject_id: `my-gcp-project` · dataset_id: `analytics` · location: `US`\n\n**تسجيل الدخول**\n- **بيانات الاعتماد التلقائية للتطبيق (موصى بها):** ثبّت [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) وشغّل `gcloud auth application-default login` أو اضبط `GOOGLE_APPLICATION_CREDENTIALS`.\n- **ملف حساب الخدمة:** أدخل مسار ملف مفتاح الحساب بتنسيق JSON.\n\n**الصلاحيات**\nتحتاج الهوية إلى دور **BigQuery Data Viewer** على مجموعات البيانات ودور **BigQuery Job User** في المشروع.\n\n**النطاق**\nاترك `dataset_id` فارغًا لتصفّح جميع مجموعات البيانات أو افصل المعرّفات بفواصل إنجليزية. اضبط `location` على موقع مجموعات البيانات."
+    },
+    "athena": {
+      "aws_profile": "افتراضي",
+      "aws_access_key_id": "معرّف مفتاح الوصول",
+      "aws_secret_access_key": "مفتاح الوصول السري",
+      "aws_session_token": "رمز الجلسة",
+      "aws_session_token_hint": "لبيانات الاعتماد المؤقتة فقط.",
+      "region_name": "اسم منطقة AWS",
+      "workgroup": "primary",
+      "output_location": "s3://bucket/path/",
+      "output_location_hint": "اتركه فارغًا لاستخدام موقع النتائج الخاص بمجموعة العمل.",
+      "database": "اسم قاعدة البيانات",
+      "database_hint": "اتركه فارغًا لتصفّح كل قواعد البيانات.",
+      "query_timeout": "300",
+      "query_timeout_hint": "بالثواني.",
+      "authInstructions": "**مثال**\n\nregion_name: `us-east-1` · workgroup: `primary` · aws_profile: `default`\n\n**تسجيل الدخول**\n- **ملف تعريف AWS (موصى به):** أدخل اسم ملف تعريف من `~/.aws/credentials` أو أنشئه باستخدام `aws configure --profile <name>`.\n- **مفاتيح الوصول:** أدخل معرّف مفتاح الوصول ومفتاحه السري. تتطلب بيانات الاعتماد المؤقتة رمز الجلسة أيضًا.\n\n**الصلاحيات**\nتحتاج الهوية إلى صلاحيات تشغيل استعلامات Athena وقراءة فهرس Glue والقراءة والكتابة في مواقع S3 للبيانات ونتائج الاستعلامات.\n\n**النطاق**\nاترك `database` فارغًا لتصفّح كل قواعد البيانات. تُحفظ النتائج في موقع مجموعة العمل ما لم تحدد `output_location` في الإعدادات المتقدمة."
+    },
+    "kusto": {
+      "kusto_cluster": "https://mycluster.region.kusto.windows.net",
+      "kusto_database": "اسم قاعدة البيانات",
+      "client_id": "للهوية الرئيسية للخدمة فقط",
+      "client_secret": "للهوية الرئيسية للخدمة فقط",
+      "tenant_id": "للهوية الرئيسية للخدمة فقط",
+      "authInstructions": "**مثال**\n\nkusto_cluster: `https://help.kusto.windows.net` · kusto_database: `Samples`\n\n**تسجيل الدخول**\n- **حساب Microsoft:** استخدم حسابك الشخصي. يظهر الخيار عند إعداده على الخادم.\n- **هوية Azure الافتراضية:** تستخدم جلسة [`az login`](https://learn.microsoft.com/cli/azure/authenticate-azure-cli-interactively) محليًا أو [هوية مُدارة](https://learn.microsoft.com/entra/identity/managed-identities-azure-resources/overview) في Azure. بعد الدخول يمكنك اختيار الاشتراك ونظام المجموعة وقاعدة البيانات من القوائم.\n- **هوية الخدمة:** أدخل قيم `client_id` و`client_secret` و`tenant_id` للتطبيق.\n\n**الصلاحيات**\nتحتاج الهوية إلى صلاحية عرض قاعدة البيانات على الأقل. تسجيل الدخول وحده لا يمنحها هذه الصلاحية.\n\n**التحقق**\nيعرض الأمر `az account show` الحساب والمستأجر النشطين."
+    },
+    "databricks": {
+      "server_hostname": "adb-1234567890.11.azuredatabricks.net",
+      "http_path": "/sql/1.0/warehouses/abc123",
+      "catalog": "اسم الفهرس",
+      "catalog_hint": "اتركه فارغًا لتصفّح كل الفهارس.",
+      "schema": "اسم المخطط الهيكلي",
+      "schema_hint": "اتركه فارغًا لتصفّح كل المخططات في الفهرس.",
+      "access_token": "dapi…",
+      "authInstructions": "**مثال**\n\nserver_hostname: `dbc-a1b2c3d4-e5f6.cloud.databricks.com` · http_path: `/sql/1.0/warehouses/abc123`\n\n**الاتصال**\nافتح **SQL Warehouses** في Databricks، واختر مستودعك، ثم انسخ `server_hostname` و`http_path` من **Connection details**.\n\n**بيانات الاعتماد**\nأنشئ رمز وصول شخصيًا من **Settings → Developer → Access tokens**. يبدأ الرمز بـ`dapi`.\n\n**الصلاحيات**\nيحتاج صاحب الرمز إلى صلاحيات `USE CATALOG` و`USE SCHEMA` و`SELECT` لقراءة الجداول المطلوبة.\n\n**النطاق**\nاترك `catalog` و`schema` فارغين لتصفّح كل المحتويات أو حدّدهما لفتح مخطط بعينه."
+    },
+    "snowflake": {
+      "account": "myorg-myaccount",
+      "user": "اسم مستخدم Snowflake",
+      "password": "كلمة المرور أو رمز الوصول البرمجي",
+      "warehouse": "COMPUTE_WH",
+      "database": "اسم قاعدة البيانات",
+      "database_hint": "اتركه فارغًا لتصفّح كل قواعد البيانات.",
+      "schema": "اسم المخطط الهيكلي",
+      "schema_hint": "اتركه فارغًا لتصفّح كل المخططات في قاعدة البيانات.",
+      "role": "اسم الدور",
+      "role_hint": "اتركه فارغًا لاستخدام دورك الافتراضي.",
+      "authInstructions": "**مثال**\n\naccount: `myorg-myaccount` · warehouse: `COMPUTE_WH` · user: `ANALYST`\n\n**الاتصال**\nفي Snowsight، افتح قائمة المستخدم واختر **Connect a tool to Snowflake** لنسخ معرّف الحساب (`<org>-<account>` دون `.snowflakecomputing.com`). استخدم مستودعًا يتيح دورك تشغيل الاستعلامات عليه.\n\n**بيانات الاعتماد**\nيحظر Snowflake تسجيل الدخول بكلمة المرور وحدها. أدخل رمز وصول برمجيًا (PAT) في حقل كلمة المرور. أنشئه من **Settings → Authentication → Programmatic access tokens**. قد يحتاج المسؤول إلى السماح لشبكتك قبل استخدام الرمز.\n\n**الصلاحيات**\nيحتاج الدور إلى `USAGE` للمستودع وقاعدة البيانات والمخطط، وإلى `SELECT` للجداول أو طرق العرض المطلوبة. اضبط `role` لاستخدام دور مختلف عن دورك الافتراضي.\n\n**النطاق**\nاترك `database` و`schema` فارغين لتصفّح كل قواعد البيانات أو أدخل قاعدة لفتح مخططاتها أو أدخل كليهما لفتح مخطط محدد مباشرة."
+    },
+    "superset": {
+      "url": "https://bi.company.com",
+      "username": "اسم المستخدم",
+      "password": "كلمة المرور",
+      "authInstructions": "**مثال**\n\nurl: `https://bi.company.com`\n\n**بيانات الاعتماد**\nاستخدم حسابًا له دور **Gamma** على الأقل وصلاحية قراءة مجموعات البيانات المطلوبة. إذا كان Superset يستخدم الدخول الموحّد، فاستخدم هذا الخيار الذي يظهر عند ضبط `PLG_SUPERSET_SSO_LOGIN_URL` على الخادم.\n\n**التحقق**\nاستخدم الرابط الأساسي بدلًا من رابط لوحة معلومات أو مخطط."
+    },
+    "azure_blob": {
+      "account_name": "اسم حساب تخزين Azure",
+      "container_name": "اسم حاوية Azure Blob",
+      "connection_string": "DefaultEndpointsProtocol=https;AccountName=…",
+      "credential_chain": "cli;managed_identity;env",
+      "credential_chain_hint": "موفّرو بيانات اعتماد Azure حسب ترتيب المحاولة.",
+      "account_key": "مفتاح حساب تخزين Azure",
+      "sas_token": "رمز Azure SAS",
+      "endpoint": "عنوان بديل لنقطة نهاية Azure",
+      "authInstructions": "**مثال**\n\naccount_name: `mystorageacct` · container_name: `mydata`\n\n**تسجيل الدخول**\n- **هوية Azure (موصى بها):** تستخدم جلسة [`az login`](https://learn.microsoft.com/cli/azure/authenticate-azure-cli-interactively) محليًا أو [هوية مُدارة](https://learn.microsoft.com/azure/storage/blobs/authorize-managed-identity) في Azure.\n- **رمز SAS:** رمز مؤقت يتيح عرض قائمة محتويات الحاوية وقراءتها.\n- **سلسلة الاتصال أو مفتاح الحساب:** من **Storage account → Access keys** في بوابة Azure.\n\n**الصلاحيات**\nتحتاج هوية Azure إلى دور [Storage Blob Data Reader](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/storage#storage-blob-data-reader) على الحاوية.\n\n**الملفات**\nCSV وTSV وParquet وJSON وJSONL."
+    },
+    "s3": {
+      "aws_access_key_id": "معرّف مفتاح وصول AWS",
+      "aws_secret_access_key": "مفتاح الوصول السري لـ AWS",
+      "aws_session_token": "رمز الجلسة",
+      "aws_session_token_hint": "لبيانات الاعتماد المؤقتة فقط.",
+      "region_name": "اسم منطقة AWS",
+      "bucket": "اسم حاوية S3",
+      "authInstructions": "**مثال**\n\nregion_name: `us-east-1` · bucket: `my-data-bucket`\n\n**تسجيل الدخول**\n- **مفاتيح الوصول:** أنشئ مفتاحًا من **IAM → Users → Security credentials → Create access key**. تحتاج بيانات الاعتماد المؤقتة إلى رمز الجلسة أيضًا.\n- **بيانات اعتماد AWS الافتراضية:** تعتمد على إعدادات AWS المحلية مثل `aws configure` أو متغيرات البيئة أو دور المثيل.\n\n**الصلاحيات**\nتحتاج الهوية إلى صلاحية `s3:ListBucket` للحاوية و`s3:GetObject` للملفات.\n\n**الملفات**\nCSV وTSV وParquet وJSON وJSONL."
+    },
+    "local_folder": {
+      "root_dir": "/path/to/folder",
+      "recursive": "تضمين الملفات في المجلدات الفرعية",
+      "file_pattern": "*.csv",
+      "authInstructions": "**المجلد**\nاختر مجلدًا باستخدام **تصفّح** أو الصق مساره الكامل. فعّل الفحص المتكرر لتضمين المجلدات الفرعية واستخدم نمط الملفات في الإعدادات المتقدمة لتقييد النتائج، مثل `*.csv`.\n\n**الملفات**\nتُحمّل ملفات CSV وTSV وParquet وJSON وJSONL كجداول. يمكنك معاينة ملفات Excel وMarkdown وPDF وغيرها ونسخها إلى مساحة العمل كملفات."
+    },
+    "_common": {
+      "table_filter": "مثل sales",
+      "table_filter_hint": "اعرض الجداول التي تتضمن أسماؤها هذه الكلمات المفتاحية فقط."
+    },
+    "ckan": {
+      "authInstructions": "**مثال**\n\nurl: `https://data.boston.gov` · dataset: `cityscore`\n\n**تحديد رابط البوابة**\nتعمل بوابات البيانات المفتوحة التالية باستخدام CKAN: ‏`https://data.gov.au/data` (أستراليا)، و`https://open.canada.ca/data` (كندا)، و`https://data.boston.gov` (بوسطن)، و`https://data.wprdc.org` (بيتسبرغ)، و`https://data.stadt-zuerich.ch` (زيورخ). استخدم رابط الصفحة الرئيسية للبوابة واحتفظ بأي مسار مثل `/data`. عند لصق رابط مجموعة بيانات، يستخرج التطبيق منه عنوان البوابة.\n\n**رمز API (اختياري)**\nيمكن تحميل البيانات المنشورة دون رمز. تحتاج إلى رمز للمجموعات الخاصة أو للبوابات التي تشترط تسجيل الدخول. افتح صفحة المستخدم بعد تسجيل الدخول واختر **API Tokens**. أنشئ رمزًا والصقه هنا. يُرسل الرمز إلى البوابة وحدها ولا يُرسل إلى المواقع المرتبطة بمواردها.\n\n**تضييق نطاق الفهرس (اختياري)**\nتعرض البوابات الكبيرة أحدث 2000 مجموعة بيانات من حيث التحديث. استخدم البحث للعثور على غيرها. أدخل اسم المؤسسة كما يرد في رابطها، مثل `city-of-boston`، لعرض مجموعاتها فقط، أو اسم مجموعة البيانات في رابطها لفتحها وحدها.\n\n**البيانات**\nتشمل الموارد المقروءة لكل مجموعة جداول DataStore وملفات CSV وTSV وExcel وJSON وParquet. يُحدّد المورد بمعرّفه ويظهر اسمه في البوابة كعنوان. تُستخدم أسماء حقول DataStore للأعمدة وتظهر التسميات والملاحظات في أوصافها. تُحمّل ورقة Excel الأولى.\n\n**الحدود**\nإذا دعمت البوابة البحث بلغة SQL، تُنفّذ التصفية والتجميع والحسابات والترتيب وتحديد الصفوف في البوابة على الجدول بأكمله. في غير ذلك تطبّق البوابة شرط المساواة ويكمل التطبيق العمليات على ما يصل إلى 500,000 صف مطابق. تخزّن جداول كثيرة القيم كنصوص، ويتطلب المجموع والمتوسط عمودًا رقميًا. يُنزّل كل ملف مرة واحدة لكل اتصال بحد أقصى 512 ميغابايت للملف."
+    },
+    "clickhouse": {
+      "authInstructions": "**مثال**\n\nhost: `localhost` · port: `8123` · username: `default`\n\n**الاتصال**\nيستخدم ClickHouse Cloud المنفذ `8443` مع تفعيل `secure`. تستخدم الخوادم المستضافة ذاتيًا عادة منفذ HTTP رقم `8123`.\n\n**بيانات الاعتماد**\nاستخدم حسابًا يملك صلاحية قراءة قواعد البيانات المطلوبة. غالبًا لا توجد كلمة مرور للمستخدم `default` في التثبيت المحلي.\n\n**النطاق**\nاترك `database` فارغًا لتصفّح كل قواعد البيانات أو أدخل اسم قاعدة لفتح جداولها مباشرة."
+    },
+    "cube": {
+      "authInstructions": "**مثال**\n\napi_url: `http://localhost:4000`\n\n**بيانات الاعتماد**\nأدخل رمز API من نوع JWT موقّعًا باستخدام `CUBEJS_API_SECRET` الخاص بالنشر. يحدّد السياق الأمني للرمز البيانات التي يمكنك الاستعلام عنها. لا يتطلب الخادم المحلي في وضع التطوير (`CUBEJS_DEV_MODE=true`) رمزًا.\n\n**التحقق**\nأدخل عنوان REST API بدلًا من صفحة Playground. يُضاف `/cubejs-api` إذا خلا الرابط من المسار. تظهر المكعبات وطرق العرض العامة فقط."
+    },
+    "dataverse": {
+      "authInstructions": "**مثال**\n\nenvironment_url: `https://contoso.crm.dynamics.com`\n\n**رابط البيئة**\nافتح **Settings** من رمز الترس في Power Apps، ثم **Session details**، وانسخ *Instance url*. يمكنك أيضًا استخدام عنوان Web API من **Developer resources**.\n\n**تسجيل الدخول**\n- **الدخول بحساب Microsoft عبر المتصفح:** عند تشغيل Data Formulator محليًا، يفتح المتصفح مرة واحدة لتسجيل الدخول بحساب قد يختلف عن حساب Azure CLI. حدّد *login_hint* لاختيار الحساب. تستخدم الاتصالات اللاحقة الجلسة نفسها دون فتح المتصفح.\n- **الدخول بحساب Microsoft:** يظهر إذا كان الخادم يتضمن تطبيق تسجيل دخول Dataverse ‏(`DATAVERSE_OAUTH_CLIENT_ID`). تسري أدوار الأمان الخاصة بك.\n- **هوية Azure الافتراضية:** شغّل `az login` بحساب مستخدم في البيئة. إذا كانت في مستأجر آخر، كأن تكون ضيفًا، شغّل `az login --tenant <tenant-id> --allow-no-subscriptions`.\n- **هوية الخدمة:** أدخل معرّف العميل والسر ومعرّف المستأجر لتطبيق Entra المُضاف إلى البيئة كمستخدم تطبيق له دور أمان.\n\n**الصلاحيات**\nيجب أن يتيح دور الأمان قراءة الجداول التي تحمّلها.\n\n**البيانات**\nتضيف أعمدة البحث والاختيار عمودًا باسم `<column>name` لتسمية العرض. تتضمن حقول البحث معرّف الصف المرتبط، فيمكن مثلًا ربط `opportunity.parentaccountid` بـ`account.accountid`."
+    },
+    "google_analytics": {
+      "authInstructions": "**مثال**\n\nproperty_id: `123456789`، تجده في Google Analytics ضمن **Admin → Property details**.\n\n**تسجيل الدخول**\n- **ملف حساب الخدمة:** فعّل **Google Analytics Data API** في مشروع Google Cloud وفعّل **Google Analytics Admin API** لعرض المواقع. أنشئ حساب خدمة ومفتاح JSON وأدخل مسار ملف المفتاح. في Google Analytics، افتح **Admin → Property access management** وأضف بريد حساب الخدمة بدور **Viewer**.\n- **بيانات الاعتماد التلقائية للتطبيق:** لا يستطيع عميل gcloud المضمّن طلب الوصول إلى Analytics. في مشروع فُعّلت فيه الواجهات المذكورة، أنشئ معرّف عميل OAuth من نوع **Desktop app** ونزّل ملف JSON وشغّل `gcloud auth application-default login --client-id-file=<client.json> --scopes=https://www.googleapis.com/auth/analytics.readonly`. يمكنك أيضًا ضبط `GOOGLE_APPLICATION_CREDENTIALS` على مفتاح حساب الخدمة.\n\n**النطاق**\nاترك `property_id` فارغًا لعرض كل المواقع التي يمكن للهوية قراءتها أو أدخل معرّف موقع واحد لفتحه وحده.\n\n**البيانات**\nدون تصفية التاريخ، يشمل الاستعلام آخر 28 يومًا حتى أمس وفق توقيت الموقع. تمثل الأعمدة الأبعاد والمقاييس بما فيها التعريفات المخصصة. ترفض Google تركيبات الأبعاد والمقاييس غير المتوافقة وتعرض رسالة خطأ."
+    },
+    "powerbi": {
+      "authInstructions": "**مثال**\n\nworkspace: `Sales Analytics`\n\n**مساحة العمل**\nأدخل اسم مساحة العمل أو معرّفها الوارد في الرابط (`.../groups/<id>/...`).\n\n**تسجيل الدخول**\n- **هوية Azure الافتراضية (موصى بها):** شغّل `az login` بحساب يستطيع فتح النماذج. تسري صلاحياتك وقيود الأمان على مستوى الصفوف.\n- **هوية الخدمة:** أدخل معرّف العميل والسر ومعرّف المستأجر لتطبيق Entra المُضاف إلى مساحة العمل. لا يمكن لهذه الهوية الاستعلام عن نماذج تستخدم الأمان على مستوى الصفوف أو الدخول الموحّد.\n\n**الصلاحيات**\nتحتاج إلى صلاحيتي **Read** و**Build** لكل نموذج دلالي. على مسؤول Power BI تفعيل *Dataset Execute Queries REST API*، وكذلك *Allow service principals to use Power BI APIs* لهويات الخدمة.\n\n**الحدود**\n120 استعلامًا في الدقيقة لكل مستخدم، وحتى 10,000 صف لكل نتيجة. نماذج Azure Analysis Services غير مدعومة."
+    },
+    "sample_datasets": {
+      "authInstructions": "لا تتطلب مجموعات البيانات النموذجية المضمّنة إعدادًا أو بيانات اعتماد. افتح الموصّل لتصفّح الأمثلة واستيراد جدول."
+    },
+    "search_console": {
+      "authInstructions": "**مثال**\n\nsite_url: `sc-domain:example.com` لموقع على مستوى النطاق، أو `https://www.example.com/` لموقع محدد ببادئة رابط.\n\n**تسجيل الدخول**\n- **ملف حساب الخدمة:** فعّل **Google Search Console API** في مشروع Google Cloud. أنشئ حساب خدمة ومفتاح JSON وأدخل مسار ملف المفتاح. في Search Console، افتح **Settings → Users and permissions** وأضف بريد حساب الخدمة كمستخدم لكل موقع.\n- **بيانات الاعتماد التلقائية للتطبيق:** لا يستطيع عميل gcloud المضمّن طلب الوصول إلى Search Console. في مشروع فُعّلت فيه واجهة Search Console API، أنشئ معرّف عميل OAuth من نوع **Desktop app**، ونزّل ملف JSON، ثم شغّل `gcloud auth application-default login --client-id-file=<client.json> --scopes=https://www.googleapis.com/auth/webmasters.readonly`. يمكنك أيضًا ضبط `GOOGLE_APPLICATION_CREDENTIALS` على مفتاح حساب الخدمة.\n\n**الصلاحيات**\nيمكن لكل من يملك صلاحية موثّقة قراءة بيانات الأداء، سواء كان مالكًا أو مستخدمًا بصلاحيات كاملة أو مقيّدة.\n\n**النطاق**\nاترك `site_url` فارغًا لعرض كل المواقع المتاحة للهوية أو أدخل موقعًا واحدًا كما يظهر في Search Console، بما في ذلك `/` الأخيرة لمواقع بادئة الرابط. اضبط `search_type` على `image` أو `video` أو `news` أو `discover` أو `googleNews` لعرض التقرير المطلوب. القيمة الافتراضية هي `web`.\n\n**البيانات**\nالتواريخ بتوقيت المحيط الهادئ. استخدم حقل التاريخ لتحديد نطاق، وإلا فسيشمل الاستعلام آخر 28 يومًا. تحتفظ Search Console بالبيانات لنحو 16 شهرًا. لا يمكن تجميع مظهر البحث مع أبعاد أخرى، ولا تتضمن تقارير Discover حقلَي الاستعلام والموضع."
+    },
+    "socrata": {
+      "authInstructions": "**مثال**\n\ndomain: `data.cityofnewyork.us` · dataset_id: `erm2-nwe9`\n\n**تحديد النطاق**\nتدير Socrata ‏(Tyler Data & Insights) بوابات بيانات مفتوحة مثل `data.cityofnewyork.us` (مدينة نيويورك)، و`data.cityofchicago.org` (شيكاغو)، و`data.seattle.gov` (سياتل)، و`data.ny.gov` (ولاية نيويورك)، و`data.cdc.gov` (CDC). النطاق هو اسم المضيف في عنوان صفحة فهرس البوابة دون `https://` أو مسار.\n\n**رمز التطبيق (اختياري)**\nيمكن تحميل مجموعات البيانات المنشورة دون رمز. لزيادة حصة الطلبات، سجّل الدخول إلى أي بوابة Socrata وافتح قائمة ملفك الشخصي واختر **Developer Settings** ثم **Create New App Token** والصق الرمز. يعمل الرمز نفسه في كل بوابات Socrata ويظل الوصول للقراءة فقط.\n\n**البيانات**\nتظهر كل مجموعة منشورة بمعرّف من جزأين يتكون كل منهما من أربعة محارف، مثل `erm2-nwe9`، ويظهر اسمها في البوابة ضمن الوصف. تستخدم الأعمدة أسماء حقول API مثل `created_date` و`borough`، وتظهر التسميات المفهومة ضمن أوصافها. تُحمّل التواريخ كطوابع زمنية وأعمدة `point` أو `location` كنص بالصيغة `latitude, longitude`.\n\n**الحدود**\nتُنفّذ التصفية والتجميع والحسابات والترتيب وتحديد الصفوف على البوابة فتغطي النتائج المجموعة بأكملها. قد تنتهي مهلة تجميع البيانات الضخمة. ابدأ بالتصفية حسب نطاق زمني مثلًا. قد تُقيّد الطلبات المتتالية دون رمز تطبيق. انتظر ثم أعد المحاولة أو أضف رمزًا."
+    }
+  }
+}
