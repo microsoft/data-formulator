@@ -420,6 +420,28 @@ class TestRefreshPreservesImportOptions:
         assert changed is True
         assert workspace.read_data_as_df("values").iloc[10]["text"].endswith("changed")
 
+    def test_refresh_stores_an_edit_anywhere_in_a_large_table(self, tmp_path):
+        import pyarrow as pa
+        from data_formulator.datalake.parquet_utils import _HASH_BATCH_ROWS
+        from data_formulator.datalake.workspace import Workspace
+
+        count = _HASH_BATCH_ROWS + 1000
+        workspace = Workspace("test-user", root_dir=tmp_path)
+        status = ["open"] * count
+        workspace.write_parquet_from_arrow(pa.table({"id": range(count), "status": status}), "orders")
+
+        # A row in the middle of the first batch of hashed rows, the two rows around its end, and one in the second.
+        for row in (count // 2, _HASH_BATCH_ROWS - 1, _HASH_BATCH_ROWS, count - 500):
+            status[row] = "shipped"
+            table = pa.table({"id": range(count), "status": status})
+            _, changed = workspace.refresh_parquet_from_arrow("orders", table)
+            assert changed is True
+            assert workspace.read_data_as_df("orders")["status"].tolist() == status
+
+        chunked = pa.concat_tables([table.slice(0, 999), table.slice(999)])
+        _, changed = workspace.refresh_parquet_from_arrow("orders", chunked)
+        assert changed is False
+
     def test_import_options_retained_after_refresh(self, tmp_path):
         import pyarrow as pa
         from data_formulator.datalake.workspace import Workspace
