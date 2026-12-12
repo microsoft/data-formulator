@@ -25,7 +25,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import { DictTable } from '../components/ComponentType';
-import { createTableFromText, loadTextDataWrapper, loadBinaryDataWrapper, readFileText } from '../data/utils';
+import { createTableFromText, loadTextDataWrapper, loadBinaryDataWrapper, readFileText, rowKeys } from '../data/utils';
 import { useTranslation } from 'react-i18next';
 
 interface TabPanelProps {
@@ -83,7 +83,7 @@ export const RefreshDataDialog: React.FC<RefreshDataDialogProps> = ({
             return { valid: false, message: t('refresh.errorNoData') };
         }
 
-        const newColumns = Object.keys(newRows[0]).sort();
+        const newColumns = rowKeys(newRows).sort();
         const existingColumns = [...table.names].sort();
 
         if (newColumns.length !== existingColumns.length) {
