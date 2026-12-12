@@ -69,6 +69,13 @@
     "ckan": {
       "authInstructions": "**예시**\n\nurl: `https://data.boston.gov` · dataset: `cityscore`\n\n**포털 URL 찾기**\n\nCKAN은 `https://data.gov.au/data`(호주), `https://open.canada.ca/data`(캐나다), `https://data.boston.gov`(보스턴), `https://data.wprdc.org`(피츠버그), `https://data.stadt-zuerich.ch`(취리히) 같은 공공 데이터 포털을 운영합니다. 포털 홈페이지 주소를 사용하세요. 일부 포털은 `/data` 같은 경로 아래에서 CKAN을 제공하므로 그 경로는 그대로 두세요. 데이터셋 페이지 주소를 붙여 넣으면 포털 주소로 자동으로 줄여집니다.\n\n**API 토큰(선택 사항)**\n\n게시된 데이터셋은 토큰 없이 불러올 수 있습니다. 토큰은 비공개 데이터셋이나 데이터 접근에 로그인이 필요한 포털에서만 필요합니다. 포털에 로그인하고 사용자 페이지를 연 뒤 **API Tokens**에서 토큰을 만들어 붙여 넣으세요. 토큰은 해당 포털로만 전송되며, 리소스가 연결된 다른 사이트로는 전송되지 않습니다.\n\n**카탈로그 좁히기(선택 사항)**\n\n대형 포털은 최근에 업데이트된 데이터셋 2,000개를 표시합니다. 나머지는 검색으로 찾으세요. 조직의 URL 이름(`city-of-boston`)을 입력하면 그 조직의 데이터셋만, 데이터셋의 URL 이름을 입력하면 그 데이터셋만 엽니다.\n\n**데이터**\n\n각 데이터셋에는 앱이 읽을 수 있는 리소스가 표시됩니다. 포털 DataStore의 테이블과 CSV, TSV, Excel, JSON, Parquet 파일입니다. 리소스는 ID로 지정되며 포털의 리소스 이름이 제목으로 표시됩니다. 열 이름은 DataStore의 필드 이름이고, 레이블과 설명은 열 설명에 표시됩니다. Excel 파일은 첫 번째 시트를 불러옵니다.\n\n**제한 사항**\n\nDataStore 테이블에서는 포털이 SQL 검색을 허용하면 필터, 그룹화, 집계, 정렬, 행 수 제한이 포털에서 실행되므로 결과가 테이블 전체를 대상으로 합니다. 다른 포털에서는 같음 조건 필터만 포털에서 실행하고, 나머지는 일치하는 최대 500,000개 행에 대해 앱에서 계산합니다. 많은 DataStore 테이블은 모든 열을 텍스트로 저장합니다. 합계와 평균에는 숫자 열이 필요합니다. 파일은 연결마다 한 번만 다운로드되며 파일당 최대 512 MB입니다."
     },
+    "world_bank": {
+      "countries": "세계은행 국가·지역 코드",
+      "countries_hint": "코드는 쉼표로 구분하세요. 전 세계는 WLD를 입력하세요.",
+      "start_year": "시작 연도(포함)",
+      "end_year": "종료 연도(포함)",
+      "authInstructions": "**예시**\n\ncountries: `CHN,USA,IND` · start_year: `2000` · end_year: `2023`\n\n**범위**\n\nAPI 키가 필요하지 않습니다. 세계은행의 영문 세 글자 국가·지역 코드를 쉼표로 구분해 최대 30개까지 입력하세요. 기본값은 `CHN,USA,IND`입니다. 전 세계 집계에는 `WLD`를 사용하세요.\n\n1960년부터 올해까지 선택할 수 있습니다. 기본 범위는 2000년부터 올해까지이며 시작 연도와 종료 연도를 모두 포함합니다.\n\n**데이터**\n\n[세계개발지표](https://databank.worldbank.org/source/world-development-indicators)의 `world_development_indicators` 표에는 국가·지역(`country`, `country_code`)과 연도(`year`)별로 세 가지 지표가 있습니다. 결측값은 `null`로 유지됩니다.\n\n- `gdp_usd` — [GDP(당해 연도 가격 기준 미 달러)](https://data.worldbank.org/indicator/NY.GDP.MKTP.CD)\n- `inflation_pct` — [소비자물가 연간 변동률(%)](https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG)\n- `exports_pct_gdp` — [GDP 대비 상품 및 서비스 수출 비중(%)](https://data.worldbank.org/indicator/NE.EXP.GNFS.ZS)\n\n**질문 예시**\n\n2000년부터 2023년까지 중국, 미국, 인도의 GDP 대비 상품 및 서비스 수출 비중을 국가별 꺾은선 그래프로 비교해 줘."
+    },
     "athena": {
       "aws_profile": "default",
       "aws_access_key_id": "액세스 키 ID",

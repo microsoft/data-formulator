@@ -83,6 +83,7 @@ _LOADER_SPECS: list[tuple[str, str, str, str]] = [
     ("sample_datasets", "data_formulator.data_loader.sample_datasets_loader", "SampleDatasetsLoader", "requests"),
     ("socrata",    "data_formulator.data_loader.socrata_data_loader",    "SocrataDataLoader",    "requests"),
     ("ckan",       "data_formulator.data_loader.ckan_data_loader",       "CkanDataLoader",       "requests"),
+    ("world_bank", "data_formulator.data_loader.world_bank_data_loader", "WorldBankDataLoader",  "requests"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -96,6 +97,13 @@ PLUGIN_ERRORS: list[dict] = []         # rejected plugin attempts (override / du
 _BUILTIN_KEYS: frozenset[str] = frozenset(spec[0] for spec in _LOADER_SPECS)
 
 _BUILTIN_CATALOG_POLICIES: dict[str, CatalogCachePolicy] = {
+    "world_bank": CatalogCachePolicy(
+        listing_ttl_seconds=86_400,
+        metadata_ttl_seconds=86_400,
+        refresh_cost="free",
+        automatic_refresh="always",
+        automatic_refresh_kind="full",
+    ),
     "sample_datasets": CatalogCachePolicy(
         listing_ttl_seconds=86_400,
         metadata_ttl_seconds=86_400,
