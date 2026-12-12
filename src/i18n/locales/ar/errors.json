@@ -1,0 +1,32 @@
+{
+  "errors": {
+    "authRequired": "المصادقة مطلوبة",
+    "authExpired": "انتهت صلاحية الجلسة. سجّل الدخول مجددًا",
+    "accessDenied": "رُفض الوصول",
+    "invalidRequest": "طلب غير صالح",
+    "tableNotFound": "لم نعثر على الجدول",
+    "fileParseError": "تعذّر تحليل الملف المرفوع",
+    "fileTooLarge": "الملف كبير جدًا",
+    "validationError": "خطأ في التحقق من الصحة",
+    "llmAuthFailed": "فشلت المصادقة. تحقق من مفتاح API",
+    "llmRateLimit": "تجاوزت حد الطلبات. انتظر ثم حاول مجددًا",
+    "llmContextTooLong": "المدخلات طويلة جدًا. قلّل حجم البيانات أو اختصر الطلب",
+    "llmModelNotFound": "لم نعثر على النموذج. تحقق من اسمه",
+    "llmTimeout": "انتهت مهلة الطلب. تحقق من الاتصال وحاول مجددًا",
+    "llmServiceError": "أرجعت خدمة النموذج خطأً. حاول لاحقًا",
+    "llmContentFiltered": "حظر مرشّح سلامة المحتوى هذا الطلب",
+    "llmUnknownError": "فشل طلب النموذج",
+    "connectorAuthFailed": "فشلت المصادقة لدى مصدر البيانات",
+    "dbConnectionFailed": "تعذّر الاتصال بمصدر البيانات",
+    "dbQueryError": "خطأ في استعلام قاعدة البيانات",
+    "dataLoadError": "تعذّر تحميل البيانات",
+    "connectorError": "خطأ في موصّل البيانات",
+    "codeExecutionError": "حدث خطأ أثناء تنفيذ الكود",
+    "agentError": "واجه الوكيل خطأً",
+    "catalogSyncTimeout": "انتهت مهلة مزامنة الفهرس. حاول مجددًا",
+    "catalogNotFound": "لم نعثر على الموصّل أو أنه غير متصل",
+    "internalError": "حدث خطأ غير متوقع",
+    "serviceUnavailable": "الخدمة غير متاحة مؤقتًا",
+    "storageFull": "مساحة العمل ممتلئة. حرّر مساحة على القرص وحاول مجددًا."
+  }
+}

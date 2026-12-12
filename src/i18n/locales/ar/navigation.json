@@ -1,0 +1,18 @@
+{
+  "navigation": {
+    "startExploration": "بدء الاستكشاف",
+    "installLocally": "تثبيت محلي",
+    "tryOnlineDemo": "تجربة العرض عبر الإنترنت",
+    "video": "فيديو",
+    "github": "GitHub",
+    "contactUs": "تواصل معنا",
+    "termsOfUse": "شروط الاستخدام",
+    "about": "حول",
+    "home": "الرئيسية",
+    "data": "البيانات",
+    "visualization": "التمثيل البصري",
+    "report": "تقرير",
+    "chat": "دردشة",
+    "agentRules": "قواعد الوكيل"
+  }
+}
