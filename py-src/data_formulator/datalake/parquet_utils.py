@@ -214,11 +214,17 @@ def get_column_info(df: pd.DataFrame) -> list[ColumnInfo]:
 # Hashing
 # ---------------------------------------------------------------------------
 
-def compute_arrow_table_hash(table: pa.Table, sample_rows: int = 100) -> str:
+# Rows hashed at a time, so that hashing a large table does not need a second copy of it in memory.
+_HASH_BATCH_ROWS = 65_536
+
+
+def compute_arrow_table_hash(table: pa.Table) -> str:
     """
     Compute an MD5 hash representing the Arrow Table content.
 
-    Uses row count, column names, and sampled rows for efficiency.
+    Covers every row: a refresh keeps the stored table when its hash is
+    unchanged, so a sample would miss edits to the rows it leaves out. How the
+    table is split into chunks does not affect the hash.
     """
     hash_parts = [
         f"rows:{table.num_rows}",
@@ -226,21 +232,17 @@ def compute_arrow_table_hash(table: pa.Table, sample_rows: int = 100) -> str:
     ]
 
     if table.num_rows > 0:
-        if table.num_rows <= sample_rows:
-            sample = table
-        else:
-            n = sample_rows // 3
-            indices = (
-                list(range(n))
-                + list(range(table.num_rows // 4, table.num_rows // 4 + n))
-                + list(range(table.num_rows - n, table.num_rows))
-            )
-            sample = table.take(indices)
-        sample = sample.combine_chunks().replace_schema_metadata(None)
-        with pa.BufferOutputStream() as sink:
-            with pa.ipc.new_stream(sink, sample.schema) as writer:
-                writer.write_table(sample)
-            hash_parts.append("data:" + hashlib.md5(sink.getvalue()).hexdigest())
+        table = table.replace_schema_metadata(None)
+        digest = hashlib.md5()
+        for start in range(0, table.num_rows, _HASH_BATCH_ROWS):
+            # take() copies the rows, so how the source laid them out in its buffers does not reach the hash.
+            end = min(start + _HASH_BATCH_ROWS, table.num_rows)
+            rows = table.take(pa.array(range(start, end))).combine_chunks()
+            with pa.BufferOutputStream() as sink:
+                with pa.ipc.new_stream(sink, rows.schema) as writer:
+                    writer.write_table(rows)
+                digest.update(sink.getvalue())
+        hash_parts.append("data:" + digest.hexdigest())
 
     content = '|'.join(hash_parts)
     return hashlib.md5(content.encode()).hexdigest()
