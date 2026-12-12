@@ -108,7 +108,7 @@ import SaveIcon from '@mui/icons-material/Save';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import { getUrls } from './utils';
 import { APP_PATH, SPACE_ID, spacePath } from './space';
-import { FeedbackButton } from '../spaces/Feedback';
+import { UisFeedbackButton } from '../spaces/UisFeedback';
 import { AppSwitcher, PathSlash, destinationItems, useAppDestinations, type AppDestination } from './AppSwitcher';
 import { apiRequest } from './apiClient';
 import { leaveSession } from './sessionThunks';
@@ -1157,7 +1157,6 @@ const AppShell: FC = () => {
                         )}
                         {isAppPage && isCompactToolbar && (
                             <Box sx={{ display: 'flex', ml: 'auto', alignItems: 'center', gap: 0.5 }}>
-                                {serverConfig.SPACE?.feedback && <FeedbackButton feedback={serverConfig.SPACE.feedback} />}
                                 <ModelSelectionButton />
                                 <ConfigDialog open={settingsOpen} onOpenChange={setSettingsOpen} hideTrigger />
                                 {serverConfig.IS_LOCAL_MODE && (
@@ -1190,7 +1189,6 @@ const AppShell: FC = () => {
                         )}
                         {isAppPage && !isCompactToolbar && (
                             <Box ref={actionsRef} sx={{ display: 'flex', ml: 'auto', alignItems: 'center', gap: 0.75 }}>
-                                {serverConfig.SPACE?.feedback && <FeedbackButton feedback={serverConfig.SPACE.feedback} />}
                                 <ModelSelectionButton />
                                 <Divider orientation="vertical" variant="middle" flexItem sx={{ my: 1 }} />
                                 <LanguageSwitcher />
@@ -1225,6 +1223,7 @@ const AppShell: FC = () => {
                     <Outlet />
                 </Box>
                 <MessageSnackbar />
+                <UisFeedbackButton />
                 <SessionWormhole />
                 <ChartRenderService />
             </Box>
