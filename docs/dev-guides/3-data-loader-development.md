@@ -22,7 +22,7 @@ Data Loader 模块负责从外部数据源加载数据到 Workspace（parquet �
 ```
 
 - **存储格式**：数据以 **parquet** 写入 Workspace。DuckDB 仅作为计算引擎，不参与存储。
-- **内存格式**：统一使用 **PyArrow** 作为中间表示。各 Loader 可按源系统 SDK 读取后转换为 `pyarrow.Table`；PostgreSQL、MySQL、MSSQL 当前分别使用 `psycopg2`、`pymysql`、`pyodbc`。
+- **内存格式**：统一使用 **PyArrow** 作为中间表示。各 Loader 可按源系统 SDK 读取后转换为 `pyarrow.Table`；PostgreSQL、MySQL、MSSQL 当前分别使用 `psycopg2`、`pymysql`、`mssql-python`。
 - **扩展边界**：新增数据源通常只实现 `ExternalDataLoader`，由
   `DataConnector.from_loader(...)` 自动包装；不要为每个数据源新增专有 Flask
   Blueprint 或 per-instance route。
@@ -155,6 +155,7 @@ class MyReportDataLoader(ExternalDataLoader):
 - 返回表名、稳定源标识符、列名、列类型，以及源端低成本可得的表/列描述。
 - 不要为了 catalog 列表执行 per-table `SELECT * LIMIT ...`、`COUNT(*)` 或读取大文件样本。
 - `row_count` 和 `sample_rows` 只有在源系统已经低成本提供时才可返回；否则省略。
+- 若 `name` 是不透明 ID（如 Socrata 数据集 ID、CKAN 资源 ID、Dataverse 逻辑名），可在 metadata 中附带 `display_name`（可读标题）；catalog 列表与搜索显示该标题，`name` 仍作为导入标识。
 - SQL 类 Loader 应优先批量读取 `information_schema` / 系统 catalog / SDK metadata。
 
 推荐的轻量返回形状：
@@ -278,7 +279,7 @@ my_report_data_loader.py -> my_report
 |--------|--------|---------|
 | `PostgreSQLDataLoader` | PostgreSQL | `psycopg2` |
 | `MySQLDataLoader` | MySQL | `pymysql` |
-| `MSSQLDataLoader` | SQL Server | `pyodbc` |
+| `MSSQLDataLoader` | SQL Server | `mssql-python`（`import mssql_python`） |
 | `BigQueryDataLoader` | Google BigQuery | `google-cloud-bigquery`，查询结果可直接 `to_arrow()` |
 | `AthenaDataLoader` | AWS Athena | SQL on S3 |
 | `KustoDataLoader` | Azure Data Explorer | `azure-kusto-data`，KQL 结果转 Arrow |

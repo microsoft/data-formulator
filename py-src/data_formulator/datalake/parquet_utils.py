@@ -35,6 +35,9 @@ DEFAULT_COMPRESSION = "snappy"
 # Default number of rows to persist in metadata for preview
 DEFAULT_METADATA_SAMPLE_ROWS = 50
 
+# The App Type labels (the ``Type`` enum in ``src/data/types.ts``), as saved in table metadata.
+APP_TYPES = frozenset({"datetime", "date", "time", "duration", "integer", "number", "boolean", "string"})
+
 
 # ---------------------------------------------------------------------------
 # Name helpers
@@ -134,13 +137,16 @@ def _repair_invalid_unicode(value: Any) -> Any:
 def normalize_dtype_to_app_type(dtype_str: str) -> str:
     """Map a pandas/Arrow dtype string to a standardized App Type label.
 
-    The labels are consumed by the frontend ``mapApiTypeToAppType()`` and must
-    stay in sync with the ``Type`` enum in ``src/data/types.ts``.
+    For an Arrow type itself use ``arrow_app_type``, which goes by the type's kind. The labels are consumed by
+    the frontend ``mapApiTypeToAppType()`` and must stay in sync with the ``Type`` enum in ``src/data/types.ts``.
 
     Returns one of: 'datetime', 'date', 'time', 'duration',
                      'integer', 'number', 'boolean', 'string'.
     """
     t = dtype_str.lower()
+    # Already a label (as saved in table metadata): "number" would otherwise fall through to "string".
+    if t in APP_TYPES:
+        return t
     if 'datetime' in t or 'timestamp' in t:
         return 'datetime'
     if t == 'date' or t.startswith('date32') or t.startswith('date64'):
@@ -149,6 +155,10 @@ def normalize_dtype_to_app_type(dtype_str: str) -> str:
         return 'time'
     if 'timedelta' in t or 'duration' in t:
         return 'duration'
+    # Arrow/DuckDB decimals, e.g. decimal128(38, 0) from DuckDB's SUM over integers (HUGEINT).
+    if 'decimal' in t:
+        scale = re.search(r'decimal\d*\(\s*\d+\s*,\s*(\d+)\s*\)', t)
+        return 'integer' if scale and int(scale.group(1)) == 0 else 'number'
     if 'int' in t:
         return 'integer'
     if 'float' in t or 'double' in t:
@@ -158,9 +168,41 @@ def normalize_dtype_to_app_type(dtype_str: str) -> str:
     return 'string'
 
 
+def arrow_app_type(arrow_type: pa.DataType) -> str:
+    """The App Type label of an Arrow column type, by its kind rather than its name, so every width of decimal,
+    integer or float, and dictionary-encoded columns, get the label of the values they hold."""
+    if pa.types.is_dictionary(arrow_type):
+        return arrow_app_type(arrow_type.value_type)
+    if pa.types.is_timestamp(arrow_type):
+        return 'datetime'
+    if pa.types.is_date(arrow_type):
+        return 'date'
+    if pa.types.is_time(arrow_type):
+        return 'time'
+    if pa.types.is_duration(arrow_type):
+        return 'duration'
+    if pa.types.is_boolean(arrow_type):
+        return 'boolean'
+    if pa.types.is_integer(arrow_type):
+        return 'integer'
+    # DuckDB's SUM over integers is a HUGEINT, stored as decimal128(38, 0).
+    if pa.types.is_decimal(arrow_type):
+        return 'integer' if arrow_type.scale == 0 else 'number'
+    if pa.types.is_floating(arrow_type):
+        return 'number'
+    return 'string'
+
+
 def get_arrow_column_info(table: pa.Table) -> list[ColumnInfo]:
     """Extract column information from a PyArrow Table."""
-    return [ColumnInfo(name=field.name, dtype=normalize_dtype_to_app_type(str(field.type))) for field in table.schema]
+    return [ColumnInfo(name=field.name, dtype=arrow_app_type(field.type)) for field in table.schema]
+
+
+def written_column_info(table: pa.Table, df: pd.DataFrame) -> list[ColumnInfo]:
+    """The column information of *df* as written to parquet via *table*: labelled from the Arrow types stored, not
+    pandas dtypes (an ``object`` column of Decimals is stored as a decimal), without a pandas index column."""
+    names = {str(name) for name in df.columns}
+    return [column for column in get_arrow_column_info(table) if column.name in names]
 
 
 def get_column_info(df: pd.DataFrame) -> list[ColumnInfo]:
@@ -194,7 +236,11 @@ def compute_arrow_table_hash(table: pa.Table, sample_rows: int = 100) -> str:
                 + list(range(table.num_rows - n, table.num_rows))
             )
             sample = table.take(indices)
-        hash_parts.append(f"data:{sample.to_string()}")
+        sample = sample.combine_chunks().replace_schema_metadata(None)
+        with pa.BufferOutputStream() as sink:
+            with pa.ipc.new_stream(sink, sample.schema) as writer:
+                writer.write_table(sample)
+            hash_parts.append("data:" + hashlib.md5(sink.getvalue()).hexdigest())
 
     content = '|'.join(hash_parts)
     return hashlib.md5(content.encode()).hexdigest()
@@ -203,29 +249,43 @@ def compute_arrow_table_hash(table: pa.Table, sample_rows: int = 100) -> str:
 def sanitize_dataframe_for_arrow(df: pd.DataFrame) -> pd.DataFrame:
     """
     Sanitize a DataFrame for conversion to PyArrow Table.
-    
+
     Handles common issues that cause ArrowTypeError:
     - Mixed types in object columns (e.g., strings and integers)
     - Columns with all nulls that have ambiguous type
-    
-    For object dtype columns, converts all non-null values to strings
-    to ensure consistent typing.
-    
+
+    An object column whose values are all numbers (ints, floats, Decimals, with
+    or without nulls) or all booleans keeps them, so it is stored as that type.
+    Other object columns have their non-null values converted to strings to
+    ensure consistent typing.
+
     Returns:
         A copy of the DataFrame with sanitized columns.
     """
     df = df.copy()
-    
+
     for col in df.columns:
         # Handle object dtype columns (potential mixed types)
         if df[col].dtype == 'object':
+            if _stores_as_numbers(df[col]):
+                continue
             # Convert all non-null values to string
             # This handles mixed int/string columns safely
             df[col] = df[col].apply(
                 lambda x: str(x) if pd.notna(x) and x is not None else None
             )
-    
+
     return df
+
+
+def _stores_as_numbers(column: pd.Series) -> bool:
+    """Whether Arrow stores this object column's values as one numeric or boolean type as they are."""
+    try:
+        arrow_type = pa.array(column, from_pandas=True).type
+    except (pa.ArrowException, TypeError, ValueError, OverflowError):
+        return False
+    return (pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type)
+            or pa.types.is_decimal(arrow_type) or pa.types.is_boolean(arrow_type))
 
 
 def compute_dataframe_hash(df: pd.DataFrame, sample_rows: int = 100) -> str:
@@ -236,7 +296,7 @@ def compute_dataframe_hash(df: pd.DataFrame, sample_rows: int = 100) -> str:
     """
     hash_parts = [
         f"rows:{len(df)}",
-        f"cols:{','.join(df.columns.tolist())}",
+        f"cols:{','.join(map(str, df.columns.tolist()))}",
     ]
 
     if len(df) > 0:

@@ -76,7 +76,7 @@ Here are milestones that lead to the current design:
 - **v0.2** ([Demos](https://github.com/microsoft/data-formulator/releases/tag/0.2)): Large data support with DuckDB integration
 - **v0.1.7** ([Demos](https://github.com/microsoft/data-formulator/releases/tag/0.1.7)): Dataset anchoring for cleaner workflows
 - **v0.1.6** ([Demo](https://github.com/microsoft/data-formulator/releases/tag/0.1.6)): Multi-table support with automatic joins
-- **Model Support**: OpenAI, Azure, Ollama, Anthropic via [LiteLLM](https://github.com/BerriAI/litellm) ([feedback](https://github.com/microsoft/data-formulator/issues/49))
+- **Model Support**: OpenAI, Azure, Ollama, Anthropic, [OrcaRouter](https://www.orcarouter.ai), [Cheaper Inference](https://cheaperinference.com) via [LiteLLM](https://github.com/BerriAI/litellm) ([feedback](https://github.com/microsoft/data-formulator/issues/49))
 - **Python Package**: Easy local installation ([try it](#get-started))
 - **Visualization Challenges**: Test your skills ([challenges](https://github.com/microsoft/data-formulator/issues/53))
 - **Data Extraction**: Parse data from images and text ([demo](https://github.com/microsoft/data-formulator/pull/31#issuecomment-2403652717))
@@ -93,29 +93,34 @@ Play with Data Formulator with one of the following options.
 ### Desktop downloads
 
 CI builds self-contained Windows and macOS applications for pull requests and
-every update to `main`. Download the latest archives from the **Artifacts**
+every update to `main`. Download the latest files from the **Artifacts**
 section of the most recent
 [desktop builds workflow](https://github.com/microsoft/data-formulator/actions/workflows/desktop-build.yml).
-Workflow artifacts are retained for 30 days. Tagged builds are also attached
-as permanent downloads to the corresponding
-[GitHub Release](https://github.com/microsoft/data-formulator/releases).
+Workflow artifacts are retained for 30 days. The `data-formulator-windows-x64`
+artifact holds the unsigned Windows installer
+(`Data-Formulator-<version>-Windows-x64-Setup-unsigned.exe`), and
+`data-formulator-macos` holds an unsigned disk image and a portable
+`Data-Formulator-macOS.zip`. See
+[Desktop installer validation](DEVELOPMENT.md#desktop-installer-validation)
+for details.
 
-Extract the archive, then launch Data Formulator using the instructions for
-your operating system:
+Launch Data Formulator using the instructions for your operating system:
 
-- **Windows:** Run `Data Formulator.exe`. If Microsoft Defender SmartScreen
-  appears, select **More info**, verify that you downloaded the archive from
-  this repository, and then select **Run anyway**.
-- **macOS:** Move `Data Formulator.app` to **Applications**. The first time you
-  open it, macOS may report that Apple could not verify the app. Open
-  **System Settings → Privacy & Security**, scroll to **Security**, and select
-  **Open Anyway** for Data Formulator. Confirm by selecting **Open** when
-  prompted.
+- **Windows:** Extract the `data-formulator-windows-x64` artifact and run the
+  `*-Setup-unsigned.exe` installer, which installs for the current user without
+  administrator rights. Then start Data Formulator from the Start menu. If
+  Microsoft Defender SmartScreen appears, select **More info**, verify that you
+  downloaded the installer from this repository, and then select **Run anyway**.
+- **macOS:** Extract `Data-Formulator-macOS.zip` and move `Data Formulator.app`
+  to **Applications**. The first time you open it, macOS may report that Apple
+  could not verify the app. Open **System Settings → Privacy & Security**,
+  scroll to **Security**, and select **Open Anyway** for Data Formulator.
+  Confirm by selecting **Open** when prompted.
 
 > [!WARNING]
 > These are automated preview builds and are not currently code-signed or
-> notarized. Only bypass the operating-system warning when the archive was
-> downloaded directly from this repository's workflow artifacts or releases.
+> notarized. Only bypass the operating-system warning when the download
+> came directly from this repository's workflow artifacts.
 
 - **Option 1: Install via uv (recommended)**
   
@@ -145,6 +150,22 @@ your operating system:
   ```
 
   Open [http://localhost:5567](http://localhost:5567) in your browser. To stop, press `Ctrl+C` or run `docker compose down`.
+
+- **Try the latest development build**
+
+  The `dev` branch has fixes that are not released yet (and may be less stable). With Docker, build it straight from GitHub, no checkout needed:
+
+  ```bash
+  docker build -t data-formulator:dev "https://github.com/microsoft/data-formulator.git#dev"
+  docker run --rm -p 127.0.0.1:5567:5567 -e DF_SINGLE_USER=1 --env-file .env -v data_formulator_home:/home/appuser/.data_formulator data-formulator:dev
+  ```
+
+  Or from source (requires Node.js 22.12+, yarn, and [uv](https://docs.astral.sh/uv/)):
+
+  ```bash
+  git clone -b dev https://github.com/microsoft/data-formulator.git && cd data-formulator
+  yarn install --frozen-lockfile && yarn build && uv run data_formulator
+  ```
 
 - **Option 4: Working as developer**
   

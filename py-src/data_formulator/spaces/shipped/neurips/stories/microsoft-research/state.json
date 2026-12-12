@@ -1,0 +1,3170 @@
+{
+ "__stateVersion": 15,
+ "activeWorkspace": {
+  "id": "microsoft-research",
+  "displayName": "Microsoft at NeurIPS: how it grew, who it writes with, what it works on"
+ },
+ "derivedTables": [
+  {
+   "kind": "table",
+   "id": "microsoft_by_year",
+   "displayId": "NeurIPS papers with Microsoft authors by year",
+   "names": [
+    "year",
+    "papers",
+    "share"
+   ],
+   "rows": [
+    {
+     "year": 1995,
+     "papers": 1,
+     "share": 0.8
+    },
+    {
+     "year": 1996,
+     "papers": 0,
+     "share": 0.0
+    },
+    {
+     "year": 1997,
+     "papers": 2,
+     "share": 1.5
+    },
+    {
+     "year": 1998,
+     "papers": 4,
+     "share": 3.1
+    },
+    {
+     "year": 1999,
+     "papers": 5,
+     "share": 4.0
+    },
+    {
+     "year": 2000,
+     "papers": 5,
+     "share": 3.9
+    },
+    {
+     "year": 2001,
+     "papers": 3,
+     "share": 3.1
+    },
+    {
+     "year": 2002,
+     "papers": 6,
+     "share": 3.5
+    },
+    {
+     "year": 2003,
+     "papers": 4,
+     "share": 2.5
+    },
+    {
+     "year": 2004,
+     "papers": 4,
+     "share": 2.4
+    },
+    {
+     "year": 2005,
+     "papers": 1,
+     "share": 0.6
+    },
+    {
+     "year": 2007,
+     "papers": 5,
+     "share": 3.1
+    },
+    {
+     "year": 2008,
+     "papers": 6,
+     "share": 3.2
+    },
+    {
+     "year": 2009,
+     "papers": 11,
+     "share": 5.2
+    },
+    {
+     "year": 2010,
+     "papers": 10,
+     "share": 4.4
+    },
+    {
+     "year": 2011,
+     "papers": 13,
+     "share": 5.6
+    },
+    {
+     "year": 2012,
+     "papers": 13,
+     "share": 4.7
+    },
+    {
+     "year": 2013,
+     "papers": 11,
+     "share": 4.2
+    },
+    {
+     "year": 2014,
+     "papers": 10,
+     "share": 3.9
+    },
+    {
+     "year": 2015,
+     "papers": 15,
+     "share": 6.1
+    },
+    {
+     "year": 2016,
+     "papers": 15,
+     "share": 4.2
+    },
+    {
+     "year": 2017,
+     "papers": 33,
+     "share": 7.1
+    },
+    {
+     "year": 2018,
+     "papers": 36,
+     "share": 6.4
+    },
+    {
+     "year": 2019,
+     "papers": 40,
+     "share": 5.5
+    },
+    {
+     "year": 2020,
+     "papers": 110,
+     "share": 5.8
+    },
+    {
+     "year": 2021,
+     "papers": 125,
+     "share": 5.4
+    },
+    {
+     "year": 2022,
+     "papers": 111,
+     "share": 3.8
+    },
+    {
+     "year": 2023,
+     "papers": 133,
+     "share": 3.7
+    },
+    {
+     "year": 2024,
+     "papers": 151,
+     "share": 3.3
+    },
+    {
+     "year": 2025,
+     "papers": 167,
+     "share": 2.9
+    },
+    {
+     "year": 2026,
+     "papers": 205,
+     "share": 2.3
+    }
+   ],
+   "metadata": {
+    "year": {
+     "type": "integer",
+     "levels": []
+    },
+    "papers": {
+     "type": "integer",
+     "levels": []
+    },
+    "share": {
+     "type": "number",
+     "levels": []
+    }
+   },
+   "derive": {
+    "code": "import duckdb\n\nout = duckdb.sql(\"\"\"\n    with microsoft as (\n    select distinct institution, organization\n    from read_parquet('data/institution_orgs.parquet')\n    where lower(coalesce(parent, '') || ' ' || organization) like '%microsoft%'\n       or lower(coalesce(parent, organization)) in ('github', 'linkedin')\n),\n                   known as (\n                       select year, count(distinct paper_id) as known\n                       from read_parquet('data/authorships.parquet')\n                       where institution is not null group by year\n                   ),\n                   ms as (\n                       select year, count(distinct paper_id) as papers\n                       from read_parquet('data/authorships.parquet')\n                       where institution in (select institution from microsoft) group by year\n                   )\n                   select year, coalesce(ms.papers, 0) as papers,\n                          round(100.0 * coalesce(ms.papers, 0) / k.known, 1) as share\n                   from known k left join ms using (year)\n                   where year >= 1995 and year != 2006\n                   order by year\n\"\"\").df()\n",
+    "outputVariable": "out",
+    "source": [
+     "authorships",
+     "institution_orgs"
+    ],
+    "trigger": {
+     "tableId": "authorships",
+     "resultTableId": "microsoft_by_year",
+     "chart": {
+      "id": "chart-trigger-microsoft_by_year",
+      "chartType": "Auto",
+      "encodingMap": {},
+      "tableRef": "authorships",
+      "source": "trigger"
+     }
+    }
+   },
+   "virtual": {
+    "tableId": "microsoft_by_year",
+    "rowCount": 31
+   },
+   "description": "NeurIPS papers per year since 1995 with at least one author at Microsoft (as an AI model read the institutions), and their share of the year's papers with known affiliations (98% of papers from 2020, 50–85% before; 2006 left out). Source: NeurIPS proceedings and neurips.cc; affiliations from neurips.cc (2020 on) and OpenAlex.",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794710800000_step_1",
+   "createdAt": 1794710802000
+  },
+  {
+   "kind": "table",
+   "id": "microsoft_partner_places",
+   "displayId": "Organizations that write NeurIPS papers with Microsoft, on a map",
+   "names": [
+    "organization",
+    "kind",
+    "country",
+    "papers",
+    "lat",
+    "lng"
+   ],
+   "rows": [
+    {
+     "organization": "Google",
+     "kind": "Company",
+     "country": "US",
+     "papers": 104,
+     "lat": 37.38605,
+     "lng": -122.08385
+    },
+    {
+     "organization": "Tsinghua University",
+     "kind": "University",
+     "country": "China",
+     "papers": 104,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Peking University",
+     "kind": "University",
+     "country": "China",
+     "papers": 75,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Stanford University",
+     "kind": "University",
+     "country": "US",
+     "papers": 74,
+     "lat": 37.42411,
+     "lng": -122.16608
+    },
+    {
+     "organization": "Carnegie Mellon University",
+     "kind": "University",
+     "country": "US",
+     "papers": 72,
+     "lat": 40.44062,
+     "lng": -79.99589
+    },
+    {
+     "organization": "MIT",
+     "kind": "University",
+     "country": "US",
+     "papers": 67,
+     "lat": 42.3751,
+     "lng": -71.10561
+    },
+    {
+     "organization": "University of Science and Technology of China",
+     "kind": "University",
+     "country": "China",
+     "papers": 61,
+     "lat": 31.86389,
+     "lng": 117.28083
+    },
+    {
+     "organization": "University of Illinois Urbana-Champaign",
+     "kind": "University",
+     "country": "US",
+     "papers": 53,
+     "lat": 40.11059,
+     "lng": -88.20727
+    },
+    {
+     "organization": "UC Berkeley",
+     "kind": "University",
+     "country": "US",
+     "papers": 52,
+     "lat": 37.87159,
+     "lng": -122.27275
+    },
+    {
+     "organization": "University of Washington",
+     "kind": "University",
+     "country": "US",
+     "papers": 52,
+     "lat": 47.60621,
+     "lng": -122.33207
+    },
+    {
+     "organization": "Chinese Academy of Sciences",
+     "kind": "Research institute or other",
+     "country": "China",
+     "papers": 50,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Cornell University",
+     "kind": "University",
+     "country": "US",
+     "papers": 42,
+     "lat": 42.44063,
+     "lng": -76.49661
+    },
+    {
+     "organization": "Chinese University of Hong Kong",
+     "kind": "University",
+     "country": "Hong Kong",
+     "papers": 40,
+     "lat": 22.27832,
+     "lng": 114.17469
+    },
+    {
+     "organization": "University of Texas at Austin",
+     "kind": "University",
+     "country": "US",
+     "papers": 39,
+     "lat": 30.26715,
+     "lng": -97.74306
+    },
+    {
+     "organization": "Amazon",
+     "kind": "Company",
+     "country": "US",
+     "papers": 37,
+     "lat": 47.60621,
+     "lng": -122.33207
+    },
+    {
+     "organization": "Shanghai Jiao Tong University",
+     "kind": "University",
+     "country": "China",
+     "papers": 37,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "Princeton University",
+     "kind": "University",
+     "country": "US",
+     "papers": 35,
+     "lat": 40.34872,
+     "lng": -74.65905
+    },
+    {
+     "organization": "Meta",
+     "kind": "Company",
+     "country": "US",
+     "papers": 33,
+     "lat": 37.45383,
+     "lng": -122.18219
+    },
+    {
+     "organization": "Hong Kong University of Science and Technology",
+     "kind": "University",
+     "country": "Hong Kong",
+     "papers": 32,
+     "lat": 22.27832,
+     "lng": 114.17469
+    },
+    {
+     "organization": "Harvard University",
+     "kind": "University",
+     "country": "US",
+     "papers": 31,
+     "lat": 42.3751,
+     "lng": -71.10561
+    },
+    {
+     "organization": "National University of Singapore",
+     "kind": "University",
+     "country": "Singapore",
+     "papers": 29,
+     "lat": 1.28967,
+     "lng": 103.85007
+    },
+    {
+     "organization": "University of Oxford",
+     "kind": "University",
+     "country": "UK",
+     "papers": 29,
+     "lat": 51.75222,
+     "lng": -1.25596
+    },
+    {
+     "organization": "Fudan University",
+     "kind": "University",
+     "country": "China",
+     "papers": 28,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "Mila – Quebec AI Institute",
+     "kind": "Research institute or other",
+     "country": "Canada",
+     "papers": 28,
+     "lat": 45.50884,
+     "lng": -73.58781
+    },
+    {
+     "organization": "Georgia Institute of Technology",
+     "kind": "University",
+     "country": "US",
+     "papers": 27,
+     "lat": 33.749,
+     "lng": -84.38798
+    },
+    {
+     "organization": "University of Cambridge",
+     "kind": "University",
+     "country": "UK",
+     "papers": 27,
+     "lat": 52.2,
+     "lng": 0.11667
+    },
+    {
+     "organization": "UC San Diego",
+     "kind": "University",
+     "country": "US",
+     "papers": 26,
+     "lat": 32.71571,
+     "lng": -117.16472
+    },
+    {
+     "organization": "ByteDance",
+     "kind": "Company",
+     "country": "China",
+     "papers": 23,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "New York University",
+     "kind": "University",
+     "country": "US",
+     "papers": 23,
+     "lat": 40.71427,
+     "lng": -74.00597
+    },
+    {
+     "organization": "NVIDIA",
+     "kind": "Company",
+     "country": "US",
+     "papers": 21,
+     "lat": 42.35843,
+     "lng": -71.05977
+    },
+    {
+     "organization": "Xi'an Jiaotong University",
+     "kind": "University",
+     "country": "China",
+     "papers": 21,
+     "lat": 34.25833,
+     "lng": 108.92861
+    },
+    {
+     "organization": "Zhejiang University",
+     "kind": "University",
+     "country": "China",
+     "papers": 20,
+     "lat": 30.29365,
+     "lng": 120.16142
+    },
+    {
+     "organization": "McGill University",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 19,
+     "lat": 45.50884,
+     "lng": -73.58781
+    },
+    {
+     "organization": "University of Hong Kong",
+     "kind": "University",
+     "country": "Hong Kong",
+     "papers": 19,
+     "lat": 22.26861,
+     "lng": 114.12924
+    },
+    {
+     "organization": "Johns Hopkins University",
+     "kind": "University",
+     "country": "US",
+     "papers": 18,
+     "lat": 39.29038,
+     "lng": -76.61219
+    },
+    {
+     "organization": "Nanjing University",
+     "kind": "University",
+     "country": "China",
+     "papers": 17,
+     "lat": 32.06167,
+     "lng": 118.77778
+    },
+    {
+     "organization": "Nanyang Technological University",
+     "kind": "University",
+     "country": "Singapore",
+     "papers": 17,
+     "lat": 1.28967,
+     "lng": 103.85007
+    },
+    {
+     "organization": "Tencent",
+     "kind": "Company",
+     "country": "China",
+     "papers": 17,
+     "lat": 22.54554,
+     "lng": 114.0683
+    },
+    {
+     "organization": "University of Toronto",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 17,
+     "lat": 43.70643,
+     "lng": -79.39864
+    },
+    {
+     "organization": "University of Southern California",
+     "kind": "University",
+     "country": "US",
+     "papers": 16,
+     "lat": 34.05223,
+     "lng": -118.24368
+    },
+    {
+     "organization": "University of Wisconsin–Madison",
+     "kind": "University",
+     "country": "US",
+     "papers": 16,
+     "lat": 43.07305,
+     "lng": -89.40123
+    },
+    {
+     "organization": "Boston University",
+     "kind": "University",
+     "country": "US",
+     "papers": 15,
+     "lat": 42.35843,
+     "lng": -71.05977
+    },
+    {
+     "organization": "UCLA",
+     "kind": "University",
+     "country": "US",
+     "papers": 15,
+     "lat": 34.05223,
+     "lng": -118.24368
+    },
+    {
+     "organization": "University College London",
+     "kind": "University",
+     "country": "UK",
+     "papers": 15,
+     "lat": 51.50853,
+     "lng": -0.12574
+    },
+    {
+     "organization": "EPFL",
+     "kind": "University",
+     "country": "Switzerland",
+     "papers": 14,
+     "lat": 46.516,
+     "lng": 6.63282
+    },
+    {
+     "organization": "KAIST",
+     "kind": "University",
+     "country": "South Korea",
+     "papers": 14,
+     "lat": 36.34913,
+     "lng": 127.38493
+    },
+    {
+     "organization": "University of Edinburgh",
+     "kind": "University",
+     "country": "UK",
+     "papers": 14,
+     "lat": 55.95206,
+     "lng": -3.19648
+    },
+    {
+     "organization": "California Institute of Technology",
+     "kind": "University",
+     "country": "US",
+     "papers": 13,
+     "lat": 34.14778,
+     "lng": -118.14452
+    },
+    {
+     "organization": "ETH Zurich",
+     "kind": "University",
+     "country": "Switzerland",
+     "papers": 13,
+     "lat": 47.36667,
+     "lng": 8.55
+    },
+    {
+     "organization": "Technion – Israel Institute of Technology",
+     "kind": "University",
+     "country": "Israel",
+     "papers": 13,
+     "lat": 32.81303,
+     "lng": 34.99928
+    },
+    {
+     "organization": "University of Maryland, College Park",
+     "kind": "University",
+     "country": "US",
+     "papers": 13,
+     "lat": 38.98067,
+     "lng": -76.93692
+    },
+    {
+     "organization": "University of Massachusetts",
+     "kind": "University",
+     "country": "US",
+     "papers": 13,
+     "lat": 42.37537,
+     "lng": -72.51925
+    },
+    {
+     "organization": "University of Michigan",
+     "kind": "University",
+     "country": "US",
+     "papers": 13,
+     "lat": 42.27756,
+     "lng": -83.74088
+    },
+    {
+     "organization": "University of Tokyo",
+     "kind": "University",
+     "country": "Japan",
+     "papers": 13,
+     "lat": 35.6895,
+     "lng": 139.69171
+    },
+    {
+     "organization": "Beijing Institute of Technology",
+     "kind": "University",
+     "country": "China",
+     "papers": 12,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Max Planck Society",
+     "kind": "Research institute or other",
+     "country": "Germany",
+     "papers": 12,
+     "lat": 48.78232,
+     "lng": 9.17702
+    },
+    {
+     "organization": "Renmin University of China",
+     "kind": "University",
+     "country": "China",
+     "papers": 12,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "South China University of Technology",
+     "kind": "University",
+     "country": "China",
+     "papers": 12,
+     "lat": 23.11667,
+     "lng": 113.25
+    },
+    {
+     "organization": "Sun Yat-sen University",
+     "kind": "University",
+     "country": "China",
+     "papers": 12,
+     "lat": 23.11667,
+     "lng": 113.25
+    },
+    {
+     "organization": "University of Montreal",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 12,
+     "lat": 45.50884,
+     "lng": -73.58781
+    },
+    {
+     "organization": "University of Pennsylvania",
+     "kind": "University",
+     "country": "US",
+     "papers": 12,
+     "lat": 39.95238,
+     "lng": -75.16362
+    },
+    {
+     "organization": "Columbia University",
+     "kind": "University",
+     "country": "US",
+     "papers": 11,
+     "lat": 40.71427,
+     "lng": -74.00597
+    },
+    {
+     "organization": "Harbin Institute of Technology",
+     "kind": "University",
+     "country": "China",
+     "papers": 11,
+     "lat": 45.75,
+     "lng": 126.65
+    },
+    {
+     "organization": "Imperial College London",
+     "kind": "University",
+     "country": "UK",
+     "papers": 11,
+     "lat": 51.50853,
+     "lng": -0.12574
+    },
+    {
+     "organization": "UC Santa Barbara",
+     "kind": "University",
+     "country": "US",
+     "papers": 11,
+     "lat": 34.42083,
+     "lng": -119.69819
+    },
+    {
+     "organization": "Apple",
+     "kind": "Company",
+     "country": "US",
+     "papers": 10,
+     "lat": 37.323,
+     "lng": -122.03218
+    },
+    {
+     "organization": "RIKEN",
+     "kind": "Research institute or other",
+     "country": "Japan",
+     "papers": 10,
+     "lat": 35.78944,
+     "lng": 139.62333
+    },
+    {
+     "organization": "University of Amsterdam",
+     "kind": "University",
+     "country": "Netherlands",
+     "papers": 10,
+     "lat": 52.37403,
+     "lng": 4.88969
+    },
+    {
+     "organization": "University of Waterloo",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 10,
+     "lat": 43.4668,
+     "lng": -80.51639
+    },
+    {
+     "organization": "Alibaba Group",
+     "kind": "Company",
+     "country": "China",
+     "papers": 9,
+     "lat": 30.29365,
+     "lng": 120.16142
+    },
+    {
+     "organization": "Arizona State University",
+     "kind": "University",
+     "country": "US",
+     "papers": 9,
+     "lat": 33.41477,
+     "lng": -111.90931
+    },
+    {
+     "organization": "Duke University",
+     "kind": "University",
+     "country": "US",
+     "papers": 9,
+     "lat": 35.99403,
+     "lng": -78.89862
+    },
+    {
+     "organization": "Indian Institute of Technology Bombay",
+     "kind": "University",
+     "country": "India",
+     "papers": 9,
+     "lat": 19.07283,
+     "lng": 72.88261
+    },
+    {
+     "organization": "Inria",
+     "kind": "Research institute or other",
+     "country": "France",
+     "papers": 9,
+     "lat": 43.63292,
+     "lng": 6.99911
+    },
+    {
+     "organization": "Pennsylvania State University",
+     "kind": "University",
+     "country": "US",
+     "papers": 9,
+     "lat": 40.79339,
+     "lng": -77.86
+    },
+    {
+     "organization": "University of Alberta",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 9,
+     "lat": 53.55014,
+     "lng": -113.46871
+    },
+    {
+     "organization": "University of Chicago",
+     "kind": "University",
+     "country": "US",
+     "papers": 9,
+     "lat": 41.85003,
+     "lng": -87.65005
+    },
+    {
+     "organization": "Université de Montréal",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 9,
+     "lat": 45.50884,
+     "lng": -73.58781
+    },
+    {
+     "organization": "Vector Institute",
+     "kind": "Research institute or other",
+     "country": "Canada",
+     "papers": 9,
+     "lat": 44.64269,
+     "lng": -63.57688
+    },
+    {
+     "organization": "Seoul National University",
+     "kind": "University",
+     "country": "South Korea",
+     "papers": 8,
+     "lat": 37.566,
+     "lng": 126.9784
+    },
+    {
+     "organization": "Shanghai Artificial Intelligence Laboratory",
+     "kind": "Research institute or other",
+     "country": "China",
+     "papers": 8,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "Technical University of Munich",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 8,
+     "lat": 48.13743,
+     "lng": 11.57549
+    },
+    {
+     "organization": "Tongji University",
+     "kind": "University",
+     "country": "China",
+     "papers": 8,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "University of Virginia",
+     "kind": "University",
+     "country": "US",
+     "papers": 8,
+     "lat": 38.02931,
+     "lng": -78.47668
+    },
+    {
+     "organization": "Baidu",
+     "kind": "Company",
+     "country": "China",
+     "papers": 7,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Beihang University",
+     "kind": "University",
+     "country": "China",
+     "papers": 7,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Central South University",
+     "kind": "University",
+     "country": "China",
+     "papers": 7,
+     "lat": 28.19874,
+     "lng": 112.97087
+    },
+    {
+     "organization": "City University of Hong Kong",
+     "kind": "University",
+     "country": "Hong Kong",
+     "papers": 7,
+     "lat": 22.27832,
+     "lng": 114.17469
+    },
+    {
+     "organization": "Huazhong University of Science and Technology",
+     "kind": "University",
+     "country": "China",
+     "papers": 7,
+     "lat": 30.58333,
+     "lng": 114.26667
+    },
+    {
+     "organization": "Mohamed bin Zayed University of Artificial Intelligence",
+     "kind": "University",
+     "country": "UAE",
+     "papers": 7,
+     "lat": 24.45118,
+     "lng": 54.39696
+    },
+    {
+     "organization": "Rice University",
+     "kind": "University",
+     "country": "US",
+     "papers": 7,
+     "lat": 29.76328,
+     "lng": -95.36327
+    },
+    {
+     "organization": "Stony Brook University",
+     "kind": "University",
+     "country": "US",
+     "papers": 7,
+     "lat": 40.92565,
+     "lng": -73.14094
+    },
+    {
+     "organization": "Thinking Machines Lab",
+     "kind": "Company",
+     "country": "US",
+     "papers": 7,
+     "lat": 37.42411,
+     "lng": -122.16608
+    },
+    {
+     "organization": "University of North Carolina",
+     "kind": "University",
+     "country": "US",
+     "papers": 7,
+     "lat": 35.9132,
+     "lng": -79.05584
+    },
+    {
+     "organization": "University of Sydney",
+     "kind": "University",
+     "country": "Australia",
+     "papers": 7,
+     "lat": -33.86785,
+     "lng": 151.20732
+    },
+    {
+     "organization": "Westlake University",
+     "kind": "University",
+     "country": "China",
+     "papers": 7,
+     "lat": 30.29365,
+     "lng": 120.16142
+    },
+    {
+     "organization": "Allen Institute for Artificial Intelligence",
+     "kind": "Research institute or other",
+     "country": "US",
+     "papers": 6,
+     "lat": 47.60621,
+     "lng": -122.33207
+    },
+    {
+     "organization": "Beijing University of Posts and Telecommunications",
+     "kind": "University",
+     "country": "China",
+     "papers": 6,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Dartmouth College",
+     "kind": "University",
+     "country": "US",
+     "papers": 6,
+     "lat": 43.70229,
+     "lng": -72.28954
+    },
+    {
+     "organization": "Michigan State University",
+     "kind": "University",
+     "country": "US",
+     "papers": 6,
+     "lat": 42.73698,
+     "lng": -84.48387
+    },
+    {
+     "organization": "National Taiwan University",
+     "kind": "University",
+     "country": "Taiwan",
+     "papers": 6,
+     "lat": 25.05306,
+     "lng": 121.52639
+    },
+    {
+     "organization": "OpenAI",
+     "kind": "Company",
+     "country": "US",
+     "papers": 6,
+     "lat": 37.77493,
+     "lng": -122.41942
+    },
+    {
+     "organization": "Oracle",
+     "kind": "Company",
+     "country": "US",
+     "papers": 6,
+     "lat": 39.95238,
+     "lng": -75.16362
+    },
+    {
+     "organization": "Queen Mary University of London",
+     "kind": "University",
+     "country": "UK",
+     "papers": 6,
+     "lat": 51.50853,
+     "lng": -0.12574
+    },
+    {
+     "organization": "Samsung",
+     "kind": "Company",
+     "country": "UK",
+     "papers": 6,
+     "lat": 51.75222,
+     "lng": -1.25596
+    },
+    {
+     "organization": "Texas A&M University",
+     "kind": "University",
+     "country": "US",
+     "papers": 6,
+     "lat": 30.62798,
+     "lng": -96.33441
+    },
+    {
+     "organization": "Toyota Technological Institute at Chicago",
+     "kind": "Research institute or other",
+     "country": "US",
+     "papers": 6,
+     "lat": 41.85003,
+     "lng": -87.65005
+    },
+    {
+     "organization": "UC Davis",
+     "kind": "University",
+     "country": "US",
+     "papers": 6,
+     "lat": 38.54491,
+     "lng": -121.74052
+    },
+    {
+     "organization": "University of London",
+     "kind": "University",
+     "country": "UK",
+     "papers": 6,
+     "lat": 51.43158,
+     "lng": -0.55239
+    },
+    {
+     "organization": "University of Minnesota",
+     "kind": "University",
+     "country": "US",
+     "papers": 6,
+     "lat": 44.97997,
+     "lng": -93.26384
+    },
+    {
+     "organization": "Yale University",
+     "kind": "University",
+     "country": "US",
+     "papers": 6,
+     "lat": 41.30815,
+     "lng": -72.92816
+    },
+    {
+     "organization": "Adobe",
+     "kind": "Company",
+     "country": "US",
+     "papers": 5,
+     "lat": 33.41477,
+     "lng": -111.90931
+    },
+    {
+     "organization": "Australian National University",
+     "kind": "University",
+     "country": "Australia",
+     "papers": 5,
+     "lat": -35.28346,
+     "lng": 149.12807
+    },
+    {
+     "organization": "Brown University",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 41.82399,
+     "lng": -71.41283
+    },
+    {
+     "organization": "Helmholtz Association",
+     "kind": "Research institute or other",
+     "country": "Germany",
+     "papers": 5,
+     "lat": 49.23262,
+     "lng": 7.00982
+    },
+    {
+     "organization": "King's College London",
+     "kind": "University",
+     "country": "UK",
+     "papers": 5,
+     "lat": 51.50853,
+     "lng": -0.12574
+    },
+    {
+     "organization": "Lehigh University",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 40.62593,
+     "lng": -75.37046
+    },
+    {
+     "organization": "Ohio State University",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 39.96118,
+     "lng": -82.99879
+    },
+    {
+     "organization": "Purdue University",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 41.1306,
+     "lng": -85.12886
+    },
+    {
+     "organization": "Sony",
+     "kind": "Company",
+     "country": "Japan",
+     "papers": 5,
+     "lat": 35.6895,
+     "lng": 139.69171
+    },
+    {
+     "organization": "Tokyo Institute of Technology",
+     "kind": "University",
+     "country": "Japan",
+     "papers": 5,
+     "lat": 35.6895,
+     "lng": 139.69171
+    },
+    {
+     "organization": "UC Santa Cruz",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 36.97412,
+     "lng": -122.0308
+    },
+    {
+     "organization": "University of British Columbia",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 5,
+     "lat": 49.24966,
+     "lng": -123.11934
+    },
+    {
+     "organization": "University of Central Florida",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 28.53834,
+     "lng": -81.37924
+    },
+    {
+     "organization": "University of Manchester",
+     "kind": "University",
+     "country": "UK",
+     "papers": 5,
+     "lat": 53.48095,
+     "lng": -2.23743
+    },
+    {
+     "organization": "University of Melbourne",
+     "kind": "University",
+     "country": "Australia",
+     "papers": 5,
+     "lat": -37.814,
+     "lng": 144.96332
+    },
+    {
+     "organization": "University of North Carolina at Chapel Hill",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 35.9132,
+     "lng": -79.05584
+    },
+    {
+     "organization": "University of Technology Sydney",
+     "kind": "University",
+     "country": "Australia",
+     "papers": 5,
+     "lat": -33.86785,
+     "lng": 151.20732
+    },
+    {
+     "organization": "University of Wisconsin-Madison",
+     "kind": "University",
+     "country": "US",
+     "papers": 5,
+     "lat": 43.07305,
+     "lng": -89.40123
+    },
+    {
+     "organization": "Allen Institute for AI",
+     "kind": "Research institute or other",
+     "country": "US",
+     "papers": 4,
+     "lat": 47.60621,
+     "lng": -122.33207
+    },
+    {
+     "organization": "Anthropic",
+     "kind": "Company",
+     "country": "US",
+     "papers": 4,
+     "lat": 37.77493,
+     "lng": -122.41942
+    },
+    {
+     "organization": "Cohere",
+     "kind": "Company",
+     "country": "Canada",
+     "papers": 4,
+     "lat": 43.70643,
+     "lng": -79.39864
+    },
+    {
+     "organization": "French National Centre for Scientific Research",
+     "kind": "Research institute or other",
+     "country": "France",
+     "papers": 4,
+     "lat": 48.85341,
+     "lng": 2.3488
+    },
+    {
+     "organization": "Hong Kong Polytechnic University",
+     "kind": "University",
+     "country": "Hong Kong",
+     "papers": 4,
+     "lat": 22.27832,
+     "lng": 114.17469
+    },
+    {
+     "organization": "Indian Institute of Technology Hyderabad",
+     "kind": "University",
+     "country": "India",
+     "papers": 4,
+     "lat": 17.62477,
+     "lng": 78.08669
+    },
+    {
+     "organization": "Institute of Science and Technology Austria",
+     "kind": "Research institute or other",
+     "country": "Austria",
+     "papers": 4,
+     "lat": 48.30521,
+     "lng": 16.32522
+    },
+    {
+     "organization": "Jilin University",
+     "kind": "University",
+     "country": "China",
+     "papers": 4,
+     "lat": 43.88,
+     "lng": 125.32278
+    },
+    {
+     "organization": "Johannes Kepler University Linz",
+     "kind": "University",
+     "country": "Austria",
+     "papers": 4,
+     "lat": 48.30639,
+     "lng": 14.28611
+    },
+    {
+     "organization": "KTH Royal Institute of Technology",
+     "kind": "University",
+     "country": "Sweden",
+     "papers": 4,
+     "lat": 59.32938,
+     "lng": 18.06871
+    },
+    {
+     "organization": "Ludwig Maximilian University of Munich",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 4,
+     "lat": 48.13743,
+     "lng": 11.57549
+    },
+    {
+     "organization": "Nankai University",
+     "kind": "University",
+     "country": "China",
+     "papers": 4,
+     "lat": 39.14222,
+     "lng": 117.17667
+    },
+    {
+     "organization": "Netflix",
+     "kind": "Company",
+     "country": "US",
+     "papers": 4,
+     "lat": 42.44063,
+     "lng": -76.49661
+    },
+    {
+     "organization": "North Carolina State University",
+     "kind": "University",
+     "country": "US",
+     "papers": 4,
+     "lat": 35.7721,
+     "lng": -78.63861
+    },
+    {
+     "organization": "Rutgers University",
+     "kind": "University",
+     "country": "US",
+     "papers": 4,
+     "lat": 40.48622,
+     "lng": -74.45182
+    },
+    {
+     "organization": "ShanghaiTech University",
+     "kind": "University",
+     "country": "China",
+     "papers": 4,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "Soochow University",
+     "kind": "University",
+     "country": "China",
+     "papers": 4,
+     "lat": 33.63611,
+     "lng": 116.97889
+    },
+    {
+     "organization": "Technical University of Darmstadt",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 4,
+     "lat": 49.87167,
+     "lng": 8.65027
+    },
+    {
+     "organization": "Tel Aviv University",
+     "kind": "University",
+     "country": "Israel",
+     "papers": 4,
+     "lat": 32.08088,
+     "lng": 34.78057
+    },
+    {
+     "organization": "UC Irvine",
+     "kind": "University",
+     "country": "US",
+     "papers": 4,
+     "lat": 33.66946,
+     "lng": -117.82311
+    },
+    {
+     "organization": "University of California",
+     "kind": "Research institute or other",
+     "country": "US",
+     "papers": 4,
+     "lat": 37.87159,
+     "lng": -122.27275
+    },
+    {
+     "organization": "University of Copenhagen",
+     "kind": "University",
+     "country": "Denmark",
+     "papers": 4,
+     "lat": 55.67594,
+     "lng": 12.56553
+    },
+    {
+     "organization": "University of Illinois Chicago",
+     "kind": "University",
+     "country": "US",
+     "papers": 4,
+     "lat": 41.85003,
+     "lng": -87.65005
+    },
+    {
+     "organization": "University of New South Wales",
+     "kind": "University",
+     "country": "Australia",
+     "papers": 4,
+     "lat": -33.86785,
+     "lng": 151.20732
+    },
+    {
+     "organization": "University of Rochester",
+     "kind": "University",
+     "country": "US",
+     "papers": 4,
+     "lat": 43.15478,
+     "lng": -77.61556
+    },
+    {
+     "organization": "University of Tübingen",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 4,
+     "lat": 48.52266,
+     "lng": 9.05222
+    },
+    {
+     "organization": "Virginia Tech",
+     "kind": "University",
+     "country": "US",
+     "papers": 4,
+     "lat": 37.22957,
+     "lng": -80.41394
+    },
+    {
+     "organization": "Wuhan University",
+     "kind": "University",
+     "country": "China",
+     "papers": 4,
+     "lat": 30.58333,
+     "lng": 114.26667
+    },
+    {
+     "organization": "Aalto University",
+     "kind": "University",
+     "country": "Finland",
+     "papers": 3,
+     "lat": 60.2052,
+     "lng": 24.6522
+    },
+    {
+     "organization": "Alan Turing Institute",
+     "kind": "Research institute or other",
+     "country": "UK",
+     "papers": 3,
+     "lat": 55.86515,
+     "lng": -4.25763
+    },
+    {
+     "organization": "Beijing Normal University",
+     "kind": "University",
+     "country": "China",
+     "papers": 3,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Broad Institute",
+     "kind": "Research institute or other",
+     "country": "US",
+     "papers": 3,
+     "lat": 42.3751,
+     "lng": -71.10561
+    },
+    {
+     "organization": "CSIRO",
+     "kind": "Research institute or other",
+     "country": "Australia",
+     "papers": 3,
+     "lat": -35.28346,
+     "lng": 149.12807
+    },
+    {
+     "organization": "College of William & Mary",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 37.2707,
+     "lng": -76.70746
+    },
+    {
+     "organization": "Communication University of China",
+     "kind": "University",
+     "country": "China",
+     "papers": 3,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Cornell Tech",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 40.71427,
+     "lng": -74.00597
+    },
+    {
+     "organization": "Courant Institute of Mathematical Sciences",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 40.71427,
+     "lng": -74.00597
+    },
+    {
+     "organization": "ELLIS Institute Tübingen",
+     "kind": "Research institute or other",
+     "country": "Germany",
+     "papers": 3,
+     "lat": 48.52266,
+     "lng": 9.05222
+    },
+    {
+     "organization": "Emory University",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 33.749,
+     "lng": -84.38798
+    },
+    {
+     "organization": "George Washington University",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 38.89511,
+     "lng": -77.03637
+    },
+    {
+     "organization": "Hebrew University of Jerusalem",
+     "kind": "University",
+     "country": "Israel",
+     "papers": 3,
+     "lat": 31.76904,
+     "lng": 35.21633
+    },
+    {
+     "organization": "Hong Kong Baptist University",
+     "kind": "University",
+     "country": "Hong Kong",
+     "papers": 3,
+     "lat": 22.27832,
+     "lng": 114.17469
+    },
+    {
+     "organization": "Hugging Face",
+     "kind": "Company",
+     "country": "US",
+     "papers": 3,
+     "lat": 40.71427,
+     "lng": -74.00597
+    },
+    {
+     "organization": "Indian Institute of Science",
+     "kind": "University",
+     "country": "India",
+     "papers": 3,
+     "lat": 12.97194,
+     "lng": 77.59369
+    },
+    {
+     "organization": "Indian Institute of Technology Madras",
+     "kind": "University",
+     "country": "India",
+     "papers": 3,
+     "lat": 13.08784,
+     "lng": 80.27847
+    },
+    {
+     "organization": "Kuaishou",
+     "kind": "Company",
+     "country": "China",
+     "papers": 3,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Monash University",
+     "kind": "University",
+     "country": "Australia",
+     "papers": 3,
+     "lat": -37.814,
+     "lng": 144.96332
+    },
+    {
+     "organization": "NYU Shanghai",
+     "kind": "University",
+     "country": "China",
+     "papers": 3,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "Nara Institute of Science and Technology",
+     "kind": "University",
+     "country": "Japan",
+     "papers": 3,
+     "lat": 34.68333,
+     "lng": 135.7
+    },
+    {
+     "organization": "Pohang University of Science and Technology",
+     "kind": "University",
+     "country": "South Korea",
+     "papers": 3,
+     "lat": 36.02917,
+     "lng": 129.36481
+    },
+    {
+     "organization": "Polytechnique Montréal",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 3,
+     "lat": 45.50884,
+     "lng": -73.58781
+    },
+    {
+     "organization": "Salesforce",
+     "kind": "Company",
+     "country": "US",
+     "papers": 3,
+     "lat": 37.42411,
+     "lng": -122.16608
+    },
+    {
+     "organization": "Simon Fraser University",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 3,
+     "lat": 49.26636,
+     "lng": -122.95263
+    },
+    {
+     "organization": "Snap Inc.",
+     "kind": "Company",
+     "country": "US",
+     "papers": 3,
+     "lat": 34.05223,
+     "lng": -118.24368
+    },
+    {
+     "organization": "Southern University of Science and Technology",
+     "kind": "University",
+     "country": "China",
+     "papers": 3,
+     "lat": 22.54554,
+     "lng": 114.0683
+    },
+    {
+     "organization": "StepFun",
+     "kind": "Company",
+     "country": "China",
+     "papers": 3,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "Technical University of Berlin",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 3,
+     "lat": 52.52437,
+     "lng": 13.41053
+    },
+    {
+     "organization": "Tianjin University",
+     "kind": "University",
+     "country": "China",
+     "papers": 3,
+     "lat": 39.14222,
+     "lng": 117.17667
+    },
+    {
+     "organization": "UC San Francisco",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 37.77493,
+     "lng": -122.41942
+    },
+    {
+     "organization": "University of Arizona",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 32.22174,
+     "lng": -110.92648
+    },
+    {
+     "organization": "University of Bath",
+     "kind": "University",
+     "country": "UK",
+     "papers": 3,
+     "lat": 51.3751,
+     "lng": -2.36172
+    },
+    {
+     "organization": "University of Illinois",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 40.11059,
+     "lng": -88.20727
+    },
+    {
+     "organization": "University of Warwick",
+     "kind": "University",
+     "country": "UK",
+     "papers": 3,
+     "lat": 52.40656,
+     "lng": -1.51217
+    },
+    {
+     "organization": "Washington University in St. Louis",
+     "kind": "University",
+     "country": "US",
+     "papers": 3,
+     "lat": 38.62727,
+     "lng": -90.19789
+    },
+    {
+     "organization": "Aarhus University",
+     "kind": "University",
+     "country": "Denmark",
+     "papers": 2,
+     "lat": 56.15674,
+     "lng": 10.21076
+    },
+    {
+     "organization": "Agency for Science, Technology and Research",
+     "kind": "Research institute or other",
+     "country": "Singapore",
+     "papers": 2,
+     "lat": 1.28967,
+     "lng": 103.85007
+    },
+    {
+     "organization": "Alberta Machine Intelligence Institute",
+     "kind": "Research institute or other",
+     "country": "Canada",
+     "papers": 2,
+     "lat": 43.70643,
+     "lng": -79.39864
+    },
+    {
+     "organization": "Auburn University",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 32.60986,
+     "lng": -85.48078
+    },
+    {
+     "organization": "Bandung Institute of Technology",
+     "kind": "University",
+     "country": "Indonesia",
+     "papers": 2,
+     "lat": -6.92222,
+     "lng": 107.60694
+    },
+    {
+     "organization": "Barcelona Supercomputing Center",
+     "kind": "Research institute or other",
+     "country": "Spain",
+     "papers": 2,
+     "lat": 41.38879,
+     "lng": 2.15899
+    },
+    {
+     "organization": "Cardiff University",
+     "kind": "University",
+     "country": "UK",
+     "papers": 2,
+     "lat": 51.48,
+     "lng": -3.18
+    },
+    {
+     "organization": "Case Western Reserve University",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 41.4995,
+     "lng": -81.69541
+    },
+    {
+     "organization": "Clemson University",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 34.68344,
+     "lng": -82.83737
+    },
+    {
+     "organization": "Colorado School of Mines",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 39.75554,
+     "lng": -105.2211
+    },
+    {
+     "organization": "Dalian University of Technology",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 38.91222,
+     "lng": 121.60222
+    },
+    {
+     "organization": "Drexel University",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 39.95238,
+     "lng": -75.16362
+    },
+    {
+     "organization": "East China Normal University",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 31.22222,
+     "lng": 121.45806
+    },
+    {
+     "organization": "Free University of Berlin",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 2,
+     "lat": 52.52437,
+     "lng": 13.41053
+    },
+    {
+     "organization": "Gaoling School of Artificial Intelligence",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "German Research Center for Artificial Intelligence",
+     "kind": "Research institute or other",
+     "country": "Germany",
+     "papers": 2,
+     "lat": 49.443,
+     "lng": 7.77161
+    },
+    {
+     "organization": "Higher School of Communication of Tunis",
+     "kind": "University",
+     "country": "Tunisia",
+     "papers": 2,
+     "lat": 36.86012,
+     "lng": 10.19337
+    },
+    {
+     "organization": "Hong Kong University of Science and Technology (Guangzhou)",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 23.11667,
+     "lng": 113.25
+    },
+    {
+     "organization": "Idiap Research Institute",
+     "kind": "Research institute or other",
+     "country": "Switzerland",
+     "papers": 2,
+     "lat": 46.07817,
+     "lng": 7.05099
+    },
+    {
+     "organization": "Indian Institute of Technology Kanpur",
+     "kind": "University",
+     "country": "India",
+     "papers": 2,
+     "lat": 26.46523,
+     "lng": 80.34975
+    },
+    {
+     "organization": "Indian Institute of Technology Roorkee",
+     "kind": "University",
+     "country": "India",
+     "papers": 2,
+     "lat": 29.86632,
+     "lng": 77.89118
+    },
+    {
+     "organization": "Indraprastha Institute of Information Technology Delhi",
+     "kind": "University",
+     "country": "India",
+     "papers": 2,
+     "lat": 28.65195,
+     "lng": 77.23149
+    },
+    {
+     "organization": "Institute for Interdisciplinary Information Sciences",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "JD.com",
+     "kind": "Company",
+     "country": "China",
+     "papers": 2,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "KT Corporation",
+     "kind": "Company",
+     "country": "South Korea",
+     "papers": 2,
+     "lat": 37.43861,
+     "lng": 127.13778
+    },
+    {
+     "organization": "Karlsruhe Institute of Technology",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 2,
+     "lat": 49.00937,
+     "lng": 8.40444
+    },
+    {
+     "organization": "King Abdullah University of Science and Technology",
+     "kind": "University",
+     "country": "Saudi Arabia",
+     "papers": 2,
+     "lat": 21.49012,
+     "lng": 39.18624
+    },
+    {
+     "organization": "Lancaster University",
+     "kind": "University",
+     "country": "UK",
+     "papers": 2,
+     "lat": 54.04649,
+     "lng": -2.79988
+    },
+    {
+     "organization": "Los Alamos National Laboratory",
+     "kind": "Research institute or other",
+     "country": "US",
+     "papers": 2,
+     "lat": 35.88808,
+     "lng": -106.30697
+    },
+    {
+     "organization": "Mass General Brigham",
+     "kind": "Research institute or other",
+     "country": "US",
+     "papers": 2,
+     "lat": 42.3751,
+     "lng": -71.10561
+    },
+    {
+     "organization": "Meituan",
+     "kind": "Company",
+     "country": "China",
+     "papers": 2,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "Nanjing University of Posts and Telecommunications",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 32.06167,
+     "lng": 118.77778
+    },
+    {
+     "organization": "Nanjing University of Science and Technology",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 32.06167,
+     "lng": 118.77778
+    },
+    {
+     "organization": "Pivotal Research",
+     "kind": "Company",
+     "country": "UK",
+     "papers": 2,
+     "lat": 51.3751,
+     "lng": -2.36172
+    },
+    {
+     "organization": "Politecnico di Milano",
+     "kind": "University",
+     "country": "Italy",
+     "papers": 2,
+     "lat": 45.46427,
+     "lng": 9.18951
+    },
+    {
+     "organization": "Polytechnic University of Valencia",
+     "kind": "University",
+     "country": "Spain",
+     "papers": 2,
+     "lat": 39.47391,
+     "lng": -0.37966
+    },
+    {
+     "organization": "Research Organization of Information and Systems",
+     "kind": "Research institute or other",
+     "country": "Japan",
+     "papers": 2,
+     "lat": 35.6895,
+     "lng": 139.69171
+    },
+    {
+     "organization": "Rochester Institute of Technology",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 43.15478,
+     "lng": -77.61556
+    },
+    {
+     "organization": "Saarland University",
+     "kind": "University",
+     "country": "Germany",
+     "papers": 2,
+     "lat": 49.23262,
+     "lng": 7.00982
+    },
+    {
+     "organization": "Santa Clara University",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 37.35411,
+     "lng": -121.95524
+    },
+    {
+     "organization": "Shandong University",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 36.66833,
+     "lng": 116.99722
+    },
+    {
+     "organization": "Singapore Management University",
+     "kind": "University",
+     "country": "Singapore",
+     "papers": 2,
+     "lat": 1.28967,
+     "lng": 103.85007
+    },
+    {
+     "organization": "Singapore University of Technology and Design",
+     "kind": "University",
+     "country": "Singapore",
+     "papers": 2,
+     "lat": 1.28967,
+     "lng": 103.85007
+    },
+    {
+     "organization": "Sorbonne University",
+     "kind": "University",
+     "country": "France",
+     "papers": 2,
+     "lat": 48.85341,
+     "lng": 2.3488
+    },
+    {
+     "organization": "South China Normal University",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 23.11667,
+     "lng": 113.25
+    },
+    {
+     "organization": "TU Wien",
+     "kind": "University",
+     "country": "Austria",
+     "papers": 2,
+     "lat": 48.20849,
+     "lng": 16.37208
+    },
+    {
+     "organization": "Together AI",
+     "kind": "Company",
+     "country": "US",
+     "papers": 2,
+     "lat": 30.26715,
+     "lng": -97.74306
+    },
+    {
+     "organization": "Tohoku University",
+     "kind": "University",
+     "country": "Japan",
+     "papers": 2,
+     "lat": 38.26667,
+     "lng": 140.86667
+    },
+    {
+     "organization": "Tribhuvan University",
+     "kind": "University",
+     "country": "Nepal",
+     "papers": 2,
+     "lat": 27.70169,
+     "lng": 85.3206
+    },
+    {
+     "organization": "UC Riverside",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 33.95335,
+     "lng": -117.39616
+    },
+    {
+     "organization": "University at Buffalo",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 42.65258,
+     "lng": -73.75623
+    },
+    {
+     "organization": "University of Bern",
+     "kind": "University",
+     "country": "Switzerland",
+     "papers": 2,
+     "lat": 46.94809,
+     "lng": 7.44744
+    },
+    {
+     "organization": "University of Birmingham",
+     "kind": "University",
+     "country": "UK",
+     "papers": 2,
+     "lat": 52.48142,
+     "lng": -1.89983
+    },
+    {
+     "organization": "University of Helsinki",
+     "kind": "University",
+     "country": "Finland",
+     "papers": 2,
+     "lat": 60.16952,
+     "lng": 24.93545
+    },
+    {
+     "organization": "University of International Business and Economics",
+     "kind": "University",
+     "country": "China",
+     "papers": 2,
+     "lat": 39.9075,
+     "lng": 116.39723
+    },
+    {
+     "organization": "University of Ljubljana",
+     "kind": "University",
+     "country": "Slovenia",
+     "papers": 2,
+     "lat": 46.05108,
+     "lng": 14.50513
+    },
+    {
+     "organization": "University of Notre Dame",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 41.70019,
+     "lng": -86.23793
+    },
+    {
+     "organization": "University of Ottawa",
+     "kind": "University",
+     "country": "Canada",
+     "papers": 2,
+     "lat": 45.41117,
+     "lng": -75.69812
+    },
+    {
+     "organization": "University of Pittsburgh",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 40.44062,
+     "lng": -79.99589
+    },
+    {
+     "organization": "University of Sheffield",
+     "kind": "University",
+     "country": "UK",
+     "papers": 2,
+     "lat": 53.38297,
+     "lng": -1.4659
+    },
+    {
+     "organization": "University of Texas at San Antonio",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 29.42412,
+     "lng": -98.49363
+    },
+    {
+     "organization": "University of Trento",
+     "kind": "University",
+     "country": "Italy",
+     "papers": 2,
+     "lat": 46.06787,
+     "lng": 11.12108
+    },
+    {
+     "organization": "University of Utah",
+     "kind": "University",
+     "country": "US",
+     "papers": 2,
+     "lat": 40.76078,
+     "lng": -111.89105
+    },
+    {
+     "organization": "University of Vienna",
+     "kind": "University",
+     "country": "Austria",
+     "papers": 2,
+     "lat": 48.20849,
+     "lng": 16.37208
+    },
+    {
+     "organization": "University of Zurich",
+     "kind": "University",
+     "country": "Switzerland",
+     "papers": 2,
+     "lat": 47.36667,
+     "lng": 8.55
+    },
+    {
+     "organization": "Xiamen University",
+     "kind": "University",
+     "country": "Malaysia",
+     "papers": 2,
+     "lat": 2.6931,
+     "lng": 101.7498
+    },
+    {
+     "organization": "Yonsei University",
+     "kind": "University",
+     "country": "South Korea",
+     "papers": 2,
+     "lat": 37.566,
+     "lng": 126.9784
+    },
+    {
+     "organization": "Zhejiang Lab",
+     "kind": "Research institute or other",
+     "country": "China",
+     "papers": 2,
+     "lat": 30.29365,
+     "lng": 120.16142
+    }
+   ],
+   "metadata": {
+    "organization": {
+     "type": "string",
+     "levels": []
+    },
+    "kind": {
+     "type": "string",
+     "levels": []
+    },
+    "country": {
+     "type": "string",
+     "levels": []
+    },
+    "papers": {
+     "type": "integer",
+     "levels": []
+    },
+    "lat": {
+     "type": "number",
+     "levels": []
+    },
+    "lng": {
+     "type": "number",
+     "levels": []
+    }
+   },
+   "derive": {
+    "code": "import duckdb\n\nout = duckdb.sql(\"\"\"\n    with microsoft as (\n        select distinct institution, organization\n        from read_parquet('data/institution_orgs.parquet')\n        where lower(coalesce(parent, '') || ' ' || organization) like '%microsoft%'\n           or lower(coalesce(parent, organization)) in ('github', 'linkedin')\n    ),\n        groups as (\n    select distinct a.paper_id, case regexp_replace(case when o.parent is not null and (o.kind <> 'university' or contains(o.organization, o.parent))\n             then replace(o.parent, 'Alphabet', 'Google') else o.organization end, '^The ', '') when 'Massachusetts Institute of Technology' then 'MIT' when 'Korea Advanced Institute of Science and Technology' then 'KAIST' when 'Mila' then 'Mila – Quebec AI Institute' when 'Mila - Quebec AI Institute' then 'Mila – Quebec AI Institute' when 'École Polytechnique Fédérale de Lausanne' then 'EPFL' else regexp_replace(case when o.parent is not null and (o.kind <> 'university' or contains(o.organization, o.parent))\n             then replace(o.parent, 'Alphabet', 'Google') else o.organization end, '^The ', '') end as organization, o.kind, o.country_code\n    from read_parquet('data/authorships.parquet') a\n    join read_parquet('data/institution_orgs.parquet') o using (institution)\n    where o.kind not in ('independent', 'other') and a.year >= 2020 and a.paper_id in (select paper_id from read_parquet('data/authorships.parquet') where institution in (select institution from microsoft))\n      and a.institution not in (select institution from microsoft)\n),\norganizations as (\n    select g.organization,\n           case mode(g.kind) when 'company' then 'Company' when 'university' then 'University'\n                else 'Research institute or other' end as kind,\n           mode(g.country_code) as country_code, count(distinct g.paper_id) as papers\n    from groups g group by g.organization\n),\nplaces as (\n    -- Where ROR places the organization's strings in its own country (not a subsidiary or lab abroad)\n    select og.organization, arg_max(i.ror_lat, i.authorships) as lat, arg_max(i.ror_lng, i.authorships) as lng\n    from read_parquet('data/institution_orgs.parquet') o\n    join read_parquet('data/institutions.parquet') i using (institution)\n    join organizations og on og.organization = case regexp_replace(case when o.parent is not null and (o.kind <> 'university' or contains(o.organization, o.parent))\n             then replace(o.parent, 'Alphabet', 'Google') else o.organization end, '^The ', '') when 'Massachusetts Institute of Technology' then 'MIT' when 'Korea Advanced Institute of Science and Technology' then 'KAIST' when 'Mila' then 'Mila – Quebec AI Institute' when 'Mila - Quebec AI Institute' then 'Mila – Quebec AI Institute' when 'École Polytechnique Fédérale de Lausanne' then 'EPFL' else regexp_replace(case when o.parent is not null and (o.kind <> 'university' or contains(o.organization, o.parent))\n             then replace(o.parent, 'Alphabet', 'Google') else o.organization end, '^The ', '') end\n    where o.org_index = 1 and i.ror_lat is not null and i.ror_country_code = og.country_code\n    group by og.organization\n)\nselect o.organization, o.kind, c.country, o.papers, p.lat, p.lng\nfrom organizations o left join places p using (organization)\nleft join read_parquet('data/countries.parquet') c using (country_code)\nwhere p.lat is not null and o.papers >= 2\norder by o.papers desc, o.organization\n\"\"\").df()\n",
+    "outputVariable": "out",
+    "source": [
+     "authorships",
+     "countries",
+     "institution_orgs",
+     "institutions"
+    ],
+    "trigger": {
+     "tableId": "authorships",
+     "resultTableId": "microsoft_partner_places",
+     "chart": {
+      "id": "chart-trigger-microsoft_partner_places",
+      "chartType": "Auto",
+      "encodingMap": {},
+      "tableRef": "authorships",
+      "source": "trigger"
+     }
+    }
+   },
+   "virtual": {
+    "tableId": "microsoft_partner_places",
+    "rowCount": 261
+   },
+   "description": "Organizations whose authors wrote NeurIPS papers with Microsoft authors, 2020–2026: papers together, the organization's kind and country, and where ROR places it. Organizations as an AI model read the institution strings. Source: NeurIPS proceedings and neurips.cc; affiliations from neurips.cc (2020 on) and OpenAlex; ROR. Only organizations with 2 or more papers together that ROR locates.",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794711100000_step_1",
+   "createdAt": 1794710806000
+  },
+  {
+   "kind": "table",
+   "id": "microsoft_areas_2026",
+   "displayId": "Microsoft's NeurIPS 2026 papers by topic area",
+   "names": [
+    "area",
+    "papers",
+    "all_papers",
+    "share"
+   ],
+   "rows": [
+    {
+     "area": "Applications",
+     "papers": 36,
+     "all_papers": 1774,
+     "share": 2.0
+    },
+    {
+     "area": "Computer Vision",
+     "papers": 33,
+     "all_papers": 1651,
+     "share": 2.0
+    },
+    {
+     "area": "Deep Learning",
+     "papers": 29,
+     "all_papers": 1229,
+     "share": 2.4
+    },
+    {
+     "area": "Social Aspects",
+     "papers": 24,
+     "all_papers": 866,
+     "share": 2.8
+    },
+    {
+     "area": "Data-centric AI",
+     "papers": 17,
+     "all_papers": 262,
+     "share": 6.5
+    },
+    {
+     "area": "Reinforcement Learning",
+     "papers": 16,
+     "all_papers": 616,
+     "share": 2.6
+    },
+    {
+     "area": "Theory",
+     "papers": 9,
+     "all_papers": 569,
+     "share": 1.6
+    },
+    {
+     "area": "General Machine Learning",
+     "papers": 8,
+     "all_papers": 672,
+     "share": 1.2
+    },
+    {
+     "area": "Optimization",
+     "papers": 7,
+     "all_papers": 500,
+     "share": 1.4
+    },
+    {
+     "area": "Probabilistic Methods",
+     "papers": 0,
+     "all_papers": 216,
+     "share": 0.0
+    }
+   ],
+   "metadata": {
+    "area": {
+     "type": "string",
+     "levels": []
+    },
+    "papers": {
+     "type": "integer",
+     "levels": []
+    },
+    "all_papers": {
+     "type": "integer",
+     "levels": []
+    },
+    "share": {
+     "type": "number",
+     "levels": []
+    }
+   },
+   "derive": {
+    "code": "import duckdb\n\nout = duckdb.sql(\"\"\"\n    with microsoft as (\n    select distinct institution, organization\n    from read_parquet('data/institution_orgs.parquet')\n    where lower(coalesce(parent, '') || ' ' || organization) like '%microsoft%'\n       or lower(coalesce(parent, organization)) in ('github', 'linkedin')\n),\n                    ms as (\n                        select distinct paper_id from read_parquet('data/authorships_2026.parquet')\n                        where institution in (select institution from microsoft)\n                    ),\n                    areas as (\n                        select topic_area as area, count(*) filter (where paper_id in (select paper_id from ms)) as papers,\n                               count(*) as all_papers\n                        from read_parquet('data/papers_2026.parquet')\n                        where topic_area is not null\n                        group by topic_area\n                    )\n                    select area, papers, all_papers, round(100.0 * papers / all_papers, 1) as share\n                    from areas\n                    order by papers desc, area\n\"\"\").df()\n",
+    "outputVariable": "out",
+    "source": [
+     "authorships_2026",
+     "institution_orgs",
+     "papers_2026"
+    ],
+    "trigger": {
+     "tableId": "authorships_2026",
+     "resultTableId": "microsoft_areas_2026",
+     "chart": {
+      "id": "chart-trigger-microsoft_areas_2026",
+      "chartType": "Auto",
+      "encodingMap": {},
+      "tableRef": "authorships_2026",
+      "source": "trigger"
+     }
+    }
+   },
+   "virtual": {
+    "tableId": "microsoft_areas_2026",
+    "rowCount": 10
+   },
+   "description": "NeurIPS 2026 papers per topic area (as authors chose it) with at least one Microsoft author, all of the area's papers, and Microsoft's share of them. Microsoft as an AI model read the institutions, its labs and companies included. Source: neurips.cc, NeurIPS 2026 schedule (November 2026).",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794711400000_step_1",
+   "createdAt": 1794710811000
+  },
+  {
+   "kind": "table",
+   "id": "microsoft_topics_2026",
+   "displayId": "The 10 topics with the most Microsoft NeurIPS 2026 papers",
+   "names": [
+    "area",
+    "topic",
+    "papers"
+   ],
+   "rows": [
+    {
+     "area": "Applications",
+     "topic": "Language, Speech and Dialog",
+     "papers": 16
+    },
+    {
+     "area": "Computer Vision",
+     "topic": "Vision Models & Multimodal",
+     "papers": 15
+    },
+    {
+     "area": "Data-centric AI",
+     "topic": "Data-centric AI methods and tools",
+     "papers": 13
+    },
+    {
+     "area": "Reinforcement Learning",
+     "topic": "Reinforcement Learning (other)",
+     "papers": 11
+    },
+    {
+     "area": "Deep Learning",
+     "topic": "Generative Models and Autoencoders",
+     "papers": 10
+    },
+    {
+     "area": "Computer Vision",
+     "topic": "Image and Video Generation",
+     "papers": 10
+    },
+    {
+     "area": "Deep Learning",
+     "topic": "Algorithms",
+     "papers": 8
+    },
+    {
+     "area": "Social Aspects",
+     "topic": "Trustworthy Machine Learning",
+     "papers": 8
+    },
+    {
+     "area": "Social Aspects",
+     "topic": "Fairness, Equity, Justice and Safety",
+     "papers": 7
+    },
+    {
+     "area": "Applications",
+     "topic": "Applications (other)",
+     "papers": 5
+    }
+   ],
+   "metadata": {
+    "area": {
+     "type": "string",
+     "levels": []
+    },
+    "topic": {
+     "type": "string",
+     "levels": []
+    },
+    "papers": {
+     "type": "integer",
+     "levels": []
+    }
+   },
+   "derive": {
+    "code": "import duckdb\n\nout = duckdb.sql(\"\"\"\n    with microsoft as (\n    select distinct institution, organization\n    from read_parquet('data/institution_orgs.parquet')\n    where lower(coalesce(parent, '') || ' ' || organization) like '%microsoft%'\n       or lower(coalesce(parent, organization)) in ('github', 'linkedin')\n),\n                     ms as (\n                         select distinct paper_id from read_parquet('data/authorships_2026.parquet')\n                         where institution in (select institution from microsoft)\n                     )\n                     select topic_area as area,\n                            case split_part(topic, '->', 2) when '' then topic_area || ' (general)'\n                                 when 'Everything Else' then topic_area || ' (other)'\n                                 else split_part(topic, '->', 2) end as topic,\n                            count(*) as papers\n                     from read_parquet('data/papers_2026.parquet')\n                     where topic_area is not null and paper_id in (select paper_id from ms)\n                     group by all\n                     order by papers desc, topic\n                     limit 10\n\"\"\").df()\n",
+    "outputVariable": "out",
+    "source": [
+     "authorships_2026",
+     "institution_orgs",
+     "papers_2026"
+    ],
+    "trigger": {
+     "tableId": "authorships_2026",
+     "resultTableId": "microsoft_topics_2026",
+     "chart": {
+      "id": "chart-trigger-microsoft_topics_2026",
+      "chartType": "Auto",
+      "encodingMap": {},
+      "tableRef": "authorships_2026",
+      "source": "trigger"
+     }
+    }
+   },
+   "virtual": {
+    "tableId": "microsoft_topics_2026",
+    "rowCount": 10
+   },
+   "description": "NeurIPS 2026 papers with at least one Microsoft author per topic (as authors chose it), with its area; the 10 biggest. Source: neurips.cc, NeurIPS 2026 schedule (November 2026).",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794711400000_step_2",
+   "createdAt": 1794710813000
+  }
+ ],
+ "charts": [
+  {
+   "id": "chart-f22db9908ab3",
+   "chartType": "Bar Chart",
+   "encodingMap": {
+    "x": {
+     "fieldID": "concept-year-844318892481-0.7177790942522153239",
+     "dtype": "ordinal"
+    },
+    "y": {
+     "fieldID": "concept-papers-965168509067-0.16028619707025755083",
+     "dtype": "quantitative"
+    },
+    "color": {
+     "channel": "color",
+     "bin": false
+    },
+    "opacity": {
+     "channel": "opacity",
+     "bin": false
+    },
+    "column": {
+     "channel": "column",
+     "bin": false
+    },
+    "row": {
+     "channel": "row",
+     "bin": false
+    }
+   },
+   "tableRef": "microsoft_by_year",
+   "source": "user",
+   "title": "Microsoft's NeurIPS papers by year",
+   "subtitle": "Papers with at least one Microsoft author since 1995; NeurIPS proceedings, neurips.cc and OpenAlex",
+   "unread": false,
+   "themeId": "datawrapper",
+   "titleKey": "Bar Chart|color::|column::|opacity::|row::|x:concept-year-844318892481-0.7177790942522153239:|y:concept-papers-965168509067-0.16028619707025755083:"
+  },
+  {
+   "id": "chart-4aadd3cc5d7c",
+   "chartType": "Bar Chart",
+   "encodingMap": {
+    "x": {
+     "fieldID": "concept-papers-965168509067-0.16028619707025755083",
+     "dtype": "quantitative"
+    },
+    "y": {
+     "fieldID": "concept-area-214089292200-0.10571181391521226330",
+     "dtype": "nominal",
+     "sortBy": "x",
+     "sortOrder": "descending"
+    },
+    "color": {
+     "channel": "color",
+     "bin": false
+    },
+    "opacity": {
+     "channel": "opacity",
+     "bin": false
+    },
+    "column": {
+     "channel": "column",
+     "bin": false
+    },
+    "row": {
+     "channel": "row",
+     "bin": false
+    }
+   },
+   "tableRef": "microsoft_areas_2026",
+   "source": "user",
+   "title": "Microsoft's NeurIPS 2026 papers by topic area",
+   "subtitle": "Papers with at least one Microsoft author, by the area authors chose; neurips.cc, NeurIPS 2026 schedule (November 2026)",
+   "unread": false,
+   "themeId": "datawrapper",
+   "titleKey": "Bar Chart|color::|column::|opacity::|row::|x:concept-papers-965168509067-0.16028619707025755083:|y:concept-area-214089292200-0.10571181391521226330:"
+  },
+  {
+   "id": "chart-20081ced1f91",
+   "chartType": "Bar Chart",
+   "encodingMap": {
+    "x": {
+     "fieldID": "concept-share-342585997826-0.5781085362296804897",
+     "dtype": "quantitative"
+    },
+    "y": {
+     "fieldID": "concept-area-214089292200-0.10571181391521226330",
+     "dtype": "nominal",
+     "sortBy": "x",
+     "sortOrder": "descending"
+    },
+    "color": {
+     "channel": "color",
+     "bin": false
+    },
+    "opacity": {
+     "channel": "opacity",
+     "bin": false
+    },
+    "column": {
+     "channel": "column",
+     "bin": false
+    },
+    "row": {
+     "channel": "row",
+     "bin": false
+    }
+   },
+   "tableRef": "microsoft_areas_2026",
+   "source": "user",
+   "title": "Microsoft's share of each area's papers",
+   "subtitle": "NeurIPS 2026 papers in the area with at least one Microsoft author, %; neurips.cc, NeurIPS 2026 schedule (November 2026)",
+   "unread": false,
+   "themeId": "datawrapper",
+   "titleKey": "Bar Chart|color::|column::|opacity::|row::|x:concept-share-342585997826-0.5781085362296804897:|y:concept-area-214089292200-0.10571181391521226330:"
+  },
+  {
+   "id": "chart-57c105a72edf",
+   "chartType": "Bar Chart",
+   "encodingMap": {
+    "x": {
+     "fieldID": "concept-papers-965168509067-0.16028619707025755083",
+     "dtype": "quantitative"
+    },
+    "y": {
+     "fieldID": "concept-topic-431205190113-0.6839994496406400012",
+     "dtype": "nominal",
+     "sortBy": "x",
+     "sortOrder": "descending"
+    },
+    "color": {
+     "fieldID": "concept-area-214089292200-0.10571181391521226330",
+     "dtype": "nominal"
+    },
+    "opacity": {
+     "channel": "opacity",
+     "bin": false
+    },
+    "column": {
+     "channel": "column",
+     "bin": false
+    },
+    "row": {
+     "channel": "row",
+     "bin": false
+    }
+   },
+   "tableRef": "microsoft_topics_2026",
+   "source": "user",
+   "title": "The topics Microsoft publishes most on",
+   "subtitle": "Microsoft's NeurIPS 2026 papers by topic, the 10 biggest; neurips.cc, NeurIPS 2026 schedule (November 2026)",
+   "unread": false,
+   "themeId": "datawrapper",
+   "titleKey": "Bar Chart|color:concept-area-214089292200-0.10571181391521226330:|column::|opacity::|row::|x:concept-papers-965168509067-0.16028619707025755083:|y:concept-topic-431205190113-0.6839994496406400012:"
+  }
+ ],
+ "conceptShelfItems": [
+  {
+   "id": "concept-year-844318892481-0.7177790942522153239",
+   "name": "year",
+   "source": "custom",
+   "tableRef": "custom"
+  },
+  {
+   "id": "concept-papers-965168509067-0.16028619707025755083",
+   "name": "papers",
+   "source": "custom",
+   "tableRef": "custom"
+  },
+  {
+   "id": "concept-area-214089292200-0.10571181391521226330",
+   "name": "area",
+   "source": "custom",
+   "tableRef": "custom"
+  },
+  {
+   "id": "concept-share-342585997826-0.5781085362296804897",
+   "name": "share",
+   "source": "custom",
+   "tableRef": "custom"
+  },
+  {
+   "id": "concept-topic-431205190113-0.6839994496406400012",
+   "name": "topic",
+   "source": "custom",
+   "tableRef": "custom"
+  }
+ ],
+ "textTurns": [
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794710800000_prompt",
+   "displayId": "textTurn_exploreDataFromNL_1794710800000_prompt",
+   "textKind": "explain",
+   "content": "",
+   "prompt": "How many NeurIPS papers has Microsoft been on each year? Show it in a chart.",
+   "parentNodeId": "conversation-root:6e93f513-7af0-5094-b87c-7d56aea2240f",
+   "actionId": "exploreDataFromNL_1794710800000",
+   "createdAt": 1794710800000
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794710800000_step_1",
+   "displayId": "textTurn_exploreDataFromNL_1794710800000_step_1",
+   "textKind": "explain",
+   "content": "Counting Microsoft papers each year to see how its presence grew.",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794710800000_prompt",
+   "actionId": "exploreDataFromNL_1794710800000",
+   "createdAt": 1794710801000,
+   "startedAt": 1794710800000,
+   "progressSteps": [
+    {
+     "id": "progress-exploreDataFromNL_1794710800000-1-1",
+     "kind": "tool",
+     "status": "completed",
+     "tool": "create_data",
+     "label": "Querying: authorships, institution_orgs"
+    },
+    {
+     "id": "progress-exploreDataFromNL_1794710800000-1-2",
+     "kind": "info",
+     "status": "completed",
+     "label": "Chart created: Microsoft's NeurIPS papers by year"
+    }
+   ]
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794710800000_closing_turn",
+   "displayId": "textTurn_exploreDataFromNL_1794710800000_closing",
+   "textKind": "explain",
+   "content": "**Microsoft authors are on 205 NeurIPS 2026 papers, up from 15 in 2016.** That is 2.3% of this year's papers; its share peaked at 7.1% in 2017 and has fallen since as NeurIPS grew faster still. Microsoft includes its labs and companies such as GitHub and LinkedIn, as an AI model read the authors' institutions.",
+   "parentNodeId": "microsoft_by_year",
+   "actionId": "exploreDataFromNL_1794710800000",
+   "createdAt": 1794710803000,
+   "startedAt": 1794710800000,
+   "answered": true
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794711100000_prompt",
+   "displayId": "textTurn_exploreDataFromNL_1794711100000_prompt",
+   "textKind": "explain",
+   "content": "",
+   "prompt": "Show the organizations Microsoft writes NeurIPS papers with on a map.",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794710800000_closing_turn",
+   "actionId": "exploreDataFromNL_1794711100000",
+   "createdAt": 1794710804000
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794711100000_step_1",
+   "displayId": "textTurn_exploreDataFromNL_1794711100000_step_1",
+   "textKind": "explain",
+   "content": "Mapping every organization Microsoft writes NeurIPS papers with, sized by papers together.",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794711100000_prompt",
+   "actionId": "exploreDataFromNL_1794711100000",
+   "createdAt": 1794710805000,
+   "startedAt": 1794710804000,
+   "progressSteps": [
+    {
+     "id": "progress-exploreDataFromNL_1794711100000-1-1",
+     "kind": "tool",
+     "status": "completed",
+     "tool": "create_data",
+     "label": "Querying: authorships, countries, institution_orgs, institutions"
+    },
+    {
+     "id": "progress-exploreDataFromNL_1794711100000-1-2",
+     "kind": "info",
+     "status": "completed",
+     "label": "Map created: Where Microsoft's NeurIPS co-authors work"
+    }
+   ]
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794711100000_closing_turn",
+   "displayId": "textTurn_exploreDataFromNL_1794711100000_closing",
+   "textKind": "explain",
+   "content": "**Since 2020, Microsoft authors wrote 2 or more NeurIPS papers with 261 organizations in 29 countries, 206 of them universities.** The largest bubbles are Google, Tsinghua University and Peking University; hover a bubble for its papers together, or zoom in to find yours.",
+   "parentNodeId": "file-microsoft_partners.map.json",
+   "actionId": "exploreDataFromNL_1794711100000",
+   "createdAt": 1794710808000,
+   "startedAt": 1794710804000,
+   "answered": true
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794711400000_prompt",
+   "displayId": "textTurn_exploreDataFromNL_1794711400000_prompt",
+   "textKind": "explain",
+   "content": "",
+   "prompt": "Write a data story about Microsoft's research areas at NeurIPS 2026, with paper counts.",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794711100000_closing_turn",
+   "actionId": "exploreDataFromNL_1794711400000",
+   "createdAt": 1794710809000
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794711400000_step_1",
+   "displayId": "textTurn_exploreDataFromNL_1794711400000_step_1",
+   "textKind": "explain",
+   "content": "Counting this year's Microsoft papers in each topic area, against the area's size.",
+   "parentNodeId": "textTurn_exploreDataFromNL_1794711400000_prompt",
+   "actionId": "exploreDataFromNL_1794711400000",
+   "createdAt": 1794710810000,
+   "startedAt": 1794710809000,
+   "progressSteps": [
+    {
+     "id": "progress-exploreDataFromNL_1794711400000-1-1",
+     "kind": "tool",
+     "status": "completed",
+     "tool": "create_data",
+     "label": "Querying: authorships_2026, institution_orgs, papers_2026"
+    },
+    {
+     "id": "progress-exploreDataFromNL_1794711400000-1-2",
+     "kind": "info",
+     "status": "completed",
+     "label": "Chart created: Microsoft's NeurIPS 2026 papers by topic area"
+    },
+    {
+     "id": "progress-exploreDataFromNL_1794711400000-1-3",
+     "kind": "info",
+     "status": "completed",
+     "label": "Chart created: Microsoft's share of each area's papers"
+    }
+   ]
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794711400000_step_2",
+   "displayId": "textTurn_exploreDataFromNL_1794711400000_step_2",
+   "textKind": "explain",
+   "content": "Then the topics inside those areas, to see what the papers are about.",
+   "parentNodeId": "microsoft_areas_2026",
+   "actionId": "exploreDataFromNL_1794711400000",
+   "createdAt": 1794710812000,
+   "startedAt": 1794710809000,
+   "progressSteps": [
+    {
+     "id": "progress-exploreDataFromNL_1794711400000-2-1",
+     "kind": "tool",
+     "status": "completed",
+     "tool": "create_data",
+     "label": "Querying: authorships_2026, institution_orgs, papers_2026"
+    },
+    {
+     "id": "progress-exploreDataFromNL_1794711400000-2-2",
+     "kind": "info",
+     "status": "completed",
+     "label": "Chart created: The topics Microsoft publishes most on"
+    }
+   ]
+  },
+  {
+   "kind": "text",
+   "id": "textTurn_exploreDataFromNL_1794711400000_closing_turn",
+   "displayId": "textTurn_exploreDataFromNL_1794711400000_closing",
+   "textKind": "explain",
+   "content": "**Microsoft's 205 NeurIPS 2026 papers span 9 topic areas, led by Applications (36) and Computer Vision (33).** [The data story](session://reports/report-a7b17639634e) counts the papers in each area, shows where Microsoft's share is highest (Data-centric AI, 6.5% of its papers), the topics inside, and who it works with.",
+   "parentNodeId": "report-a7b17639634e",
+   "actionId": "exploreDataFromNL_1794711400000",
+   "createdAt": 1794710815000,
+   "startedAt": 1794710809000,
+   "answered": true
+  }
+ ],
+ "tableSemantics": [
+  {
+   "tableId": "microsoft_by_year",
+   "fields": {
+    "year": {
+     "semanticType": "Year",
+     "displayName": "Year",
+     "authored": {
+      "semanticType": "Year",
+      "displayName": "Year"
+     }
+    },
+    "papers": {
+     "semanticType": "Count",
+     "displayName": "Papers with Microsoft authors",
+     "authored": {
+      "semanticType": "Count",
+      "displayName": "Papers with Microsoft authors"
+     }
+    },
+    "share": {
+     "semanticType": "Percentage",
+     "unit": "%",
+     "displayName": "Share of papers",
+     "authored": {
+      "semanticType": "Percentage",
+      "unit": "%",
+      "displayName": "Share of papers"
+     }
+    }
+   }
+  },
+  {
+   "tableId": "microsoft_partner_places",
+   "fields": {
+    "organization": {
+     "semanticType": "Name",
+     "displayName": "Organization",
+     "authored": {
+      "semanticType": "Name",
+      "displayName": "Organization"
+     }
+    },
+    "kind": {
+     "semanticType": "Category",
+     "displayName": "Kind",
+     "authored": {
+      "semanticType": "Category",
+      "displayName": "Kind"
+     }
+    },
+    "country": {
+     "semanticType": "Country",
+     "displayName": "Country",
+     "authored": {
+      "semanticType": "Country",
+      "displayName": "Country"
+     }
+    },
+    "papers": {
+     "semanticType": "Count",
+     "displayName": "Papers",
+     "authored": {
+      "semanticType": "Count",
+      "displayName": "Papers"
+     }
+    },
+    "lat": {
+     "semanticType": "Latitude"
+    },
+    "lng": {
+     "semanticType": "Longitude"
+    }
+   }
+  },
+  {
+   "tableId": "microsoft_areas_2026",
+   "fields": {
+    "area": {
+     "semanticType": "Category",
+     "displayName": "Topic area",
+     "authored": {
+      "semanticType": "Category",
+      "displayName": "Topic area"
+     }
+    },
+    "papers": {
+     "semanticType": "Count",
+     "displayName": "Papers with Microsoft authors",
+     "authored": {
+      "semanticType": "Count",
+      "displayName": "Papers with Microsoft authors"
+     }
+    },
+    "all_papers": {
+     "semanticType": "Count",
+     "displayName": "All papers in the area",
+     "authored": {
+      "semanticType": "Count",
+      "displayName": "All papers in the area"
+     }
+    },
+    "share": {
+     "semanticType": "Percentage",
+     "unit": "%",
+     "displayName": "Microsoft's share",
+     "authored": {
+      "semanticType": "Percentage",
+      "unit": "%",
+      "displayName": "Microsoft's share"
+     }
+    }
+   }
+  },
+  {
+   "tableId": "microsoft_topics_2026",
+   "fields": {
+    "area": {
+     "semanticType": "Category",
+     "displayName": "Topic area",
+     "authored": {
+      "semanticType": "Category",
+      "displayName": "Topic area"
+     }
+    },
+    "topic": {
+     "semanticType": "Category",
+     "displayName": "Topic",
+     "authored": {
+      "semanticType": "Category",
+      "displayName": "Topic"
+     }
+    },
+    "papers": {
+     "semanticType": "Count",
+     "displayName": "Papers with Microsoft authors",
+     "authored": {
+      "semanticType": "Count",
+      "displayName": "Papers with Microsoft authors"
+     }
+    }
+   }
+  }
+ ],
+ "fileNodes": [
+  {
+   "kind": "file",
+   "id": "file-microsoft_partners.map.json",
+   "path": "microsoft_partners.map.json",
+   "displayName": "Where Microsoft's NeurIPS co-authors work",
+   "contentHash": "76271665f230ea14e8125299faa497ead91c3bd0d721fab90cf90114ba91012d",
+   "parentNodeId": "microsoft_partner_places",
+   "createdAt": 1794710807000
+  }
+ ],
+ "generatedReports": [
+  {
+   "id": "report-a7b17639634e",
+   "title": "Microsoft's research areas at NeurIPS 2026",
+   "content": "---\nstyle: notes\n---\n\n# Microsoft's research areas at NeurIPS 2026\n\n:::summary\n- Microsoft authors are on **205** NeurIPS 2026 papers; 179 of them name a topic area, spread over **9** of the 10 areas.\n- **Applications** (36 papers) and **Computer Vision** (33) lead, followed by Deep Learning (29).\n- Relative to its size, **Data-centric AI** stands out: 6.5% of its papers have a Microsoft author, against 2.3% of all papers.\n:::\n\n:::metrics\n- **205** NeurIPS 2026 papers with a Microsoft author\n- **9** topic areas they span\n- **36** papers in Applications, the biggest area\n- **6.5%** of Data-centric AI papers have a Microsoft author\n:::\n\n## Where Microsoft's papers are\n\n![Microsoft's NeurIPS 2026 papers by topic area](session://charts/chart-4aadd3cc5d7c)\n\n:::finding\nApplications, Computer Vision and Deep Learning hold 98 of the 179 papers with a topic area. None are in Probabilistic Methods.\n:::\n\n## Where it stands out\n\n![Microsoft's share of each area's papers](session://charts/chart-20081ced1f91)\n\n:::finding\nMicrosoft is on 2.3% of all NeurIPS 2026 papers, but on 6.5% of those in Data-centric AI (17 of 262): its share there is 2.8 times its share overall.\n:::\n\n## The topics inside\n\n![The topics Microsoft publishes most on](session://charts/chart-57c105a72edf)\n\nThe biggest single topic is language, speech and dialog (16 papers, in Applications). See [every topic area](session://tables/microsoft_areas_2026) for the counts behind these charts.\n\n## Who it works with\n\n![Where Microsoft's NeurIPS co-authors work](files/microsoft_partners.map.json)\n\nThe work is shared: since 2020, Microsoft authors wrote 2 or more papers with 261 organizations, from Google, Tsinghua University and Peking University to small labs worldwide. Its papers grew from 15 in 2016 to 205 this year.\n\n:::caveat\nTopic areas are the ones authors chose for their papers; 26 Microsoft papers name none and are left out of the area counts. Microsoft includes its labs and companies such as GitHub and LinkedIn, as an AI model read the authors' institutions.\n:::\n\nSource: neurips.cc, NeurIPS 2026 schedule (November 2026); co-authors from NeurIPS proceedings and neurips.cc; affiliations from neurips.cc (2020 on) and OpenAlex; ROR.\n",
+   "selectedChartIds": [
+    "chart-4aadd3cc5d7c",
+    "chart-20081ced1f91",
+    "chart-57c105a72edf"
+   ],
+   "createdAt": 1794710814000,
+   "status": "completed",
+   "prompt": "Write a data story about Microsoft's research areas at NeurIPS 2026, with paper counts.",
+   "parentNodeId": "microsoft_topics_2026",
+   "triggerTableId": "microsoft_topics_2026",
+   "style": "notes"
+  }
+ ],
+ "focusedId": {
+  "type": "chart",
+  "chartId": "chart-f22db9908ab3"
+ },
+ "canvasTabs": [
+  {
+   "key": "file:microsoft_partners.map.json",
+   "target": {
+    "type": "file",
+    "fileName": "microsoft_partners.map.json"
+   },
+   "addedAt": 1794700000000,
+   "viewedAt": 1794700000000
+  },
+  {
+   "key": "chart:chart-f22db9908ab3",
+   "target": {
+    "type": "chart",
+    "chartId": "chart-f22db9908ab3"
+   },
+   "addedAt": 1794700000001,
+   "viewedAt": 1794700000004
+  },
+  {
+   "key": "report:report-a7b17639634e",
+   "target": {
+    "type": "report",
+    "reportId": "report-a7b17639634e"
+   },
+   "addedAt": 1794700000002,
+   "viewedAt": 1794700000002
+  }
+ ],
+ "canvasTabActive": "chart:chart-f22db9908ab3"
+}

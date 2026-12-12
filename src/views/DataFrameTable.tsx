@@ -16,6 +16,7 @@ import React from 'react';
 import { Box, Tooltip, Typography, useTheme } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { textVar } from '../app/layout';
+import { borderColor, ink, paper, sunkSurface, weight } from '../app/tokens';
 
 const CODE_FONT = 'var(--df-font-mono)';
 
@@ -134,6 +135,8 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                 borderSpacing: 0,
                 fontSize,
                 fontFamily: CODE_FONT,
+                // On the table, not each cell, so a cell's own quieter colour (index, null, ellipsis) wins.
+                color: 'text.primary',
                 width: autoWidth ? 'max-content' : '100%',
                 minWidth: autoWidth ? '100%' : undefined,
                 tableLayout: autoWidth ? 'auto' : 'fixed',
@@ -143,28 +146,29 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 },
                 '& th': {
-                    fontWeight: 600,
+                    fontWeight: weight(600),
                     color: 'text.secondary',
                     fontSize: headerFontSize,
                     position: 'sticky',
-                    top: 0,
+                    // Stuck at 0, Chromium leaves the cells' top edge
+                    // unpainted and the row beneath shows through; tuck that
+                    // edge (within the cell padding) above the scroll box.
+                    top: -3,
                     // Matches .table-header-container / .data-view-header-cell
                     // so a scrolled row passes cleanly beneath the header.
                     bgcolor: simple
                         ? 'background.paper'
-                        : theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.06)' : '#fafafa',
-                    borderBottom: simple ? '1px solid' : '2px solid',
-                    borderColor: 'divider',
+                        : theme.palette.mode === 'dark' ? paper(0.06) : sunkSurface,
+                    borderBottom: `1px solid ${borderColor.card}`,
                     zIndex: 2,
                 },
-                '& td': { color: 'text.primary' },
                 '& tr:last-child td': { borderBottom: 'none' },
                 '& tbody tr:nth-of-type(even)': {
                     bgcolor: simple
                         ? 'transparent'
                         : theme.palette.mode === 'dark'
-                        ? 'rgba(255,255,255,0.02)'
-                        : 'rgba(0,0,0,0.02)',
+                        ? paper(0.02)
+                        : ink(0.02),
                 },
             }}>
                 <thead>
@@ -172,7 +176,7 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                         {showIndex && (
                             <Typography component="th" variant="caption"
                                 sx={{
-                                    fontWeight: 600, fontSize: headerFontSize, color: 'text.disabled', textAlign: 'right',
+                                    fontWeight: weight(600), fontSize: headerFontSize, color: 'text.disabled', textAlign: 'right',
                                     width: simple ? 24 : undefined, minWidth: simple ? 24 : 28, maxWidth: simple ? 24 : undefined,
                                     px: simple ? 0.5 : undefined,
                                 }}>
@@ -184,7 +188,7 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                                 return (
                                     <Tooltip key={i} title={desc} placement="top" enterDelay={400}>
                                         <Typography component="th" variant="caption"
-                                            sx={{ fontWeight: 600, fontSize: headerFontSize,
+                                            sx={{ fontWeight: weight(600), fontSize: headerFontSize,
                                                 cursor: 'help', textDecoration: 'underline', textDecorationStyle: 'dotted', textUnderlineOffset: 2,
                                             }}>
                                             {col}
@@ -195,7 +199,7 @@ export const DataFrameTable: React.FC<DataFrameTableProps> = ({
                             return (
                                 <Typography component="th" key={i} variant="caption"
                                     title={col}
-                                    sx={{ fontWeight: 600, fontSize: headerFontSize, ...(col === '\u2026' ? ellipsisColSx : {}) }}>
+                                    sx={{ fontWeight: weight(600), fontSize: headerFontSize, ...(col === '\u2026' ? ellipsisColSx : {}) }}>
                                     {col}
                                 </Typography>
                             );
