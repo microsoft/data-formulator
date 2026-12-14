@@ -37,6 +37,19 @@ describe('SpacePage', () => {
         expect(within(about).getByRole('link', { name: 'UIS' })).toHaveAttribute('href', 'https://uis.example/');
     });
 
+    it('labels the lines at the foot: who made the space, what it is, Data Formulator and its data', () => {
+        page({ ...space(), intro: undefined, about: ['[Data Formulator](https://df.example/) is a tool.', 'One [space](https://s.example/).'],
+            attribution: 'Data: [UIS](https://uis.example/bdds), {release} release.', data_label: 'UIS Data', collaboration: 'A and B.' });
+        const about = screen.getByRole('region', { name: 'About this space' });
+        const terms = within(about).getAllByRole('term').map(term => term.textContent);
+        expect(terms).toEqual(['Collaboration', 'About', 'Data Formulator', 'UIS Data']);
+        // An older profile's own Data Formulator point is not repeated.
+        expect(within(about).getAllByRole('definition')[1]).toHaveTextContent(/^One space\.$/);
+        const data = within(about).getAllByRole('definition')[3];
+        expect(data).toHaveTextContent(/^UIS, February 2026 release\.$/);
+        expect(within(data).getByRole('link', { name: 'UIS' })).toHaveAttribute('href', 'https://uis.example/bdds');
+    });
+
     it("shows the visitor's sessions and the footer note from the profile", () => {
         page({ ...space(), disclaimer: 'Check the [source](https://data.example/).' }, { sessions: 'My session' });
         expect(screen.getByRole('region', { name: 'Your sessions' })).toHaveTextContent('My session');

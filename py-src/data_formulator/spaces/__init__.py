@@ -453,6 +453,8 @@ def space_frontend_config(space_id: str) -> dict[str, Any]:
         # The world boundaries its maps draw, when the space names its own (``boundaries``).
         **({"boundaries": boundaries} if (boundaries := _boundaries_config(space_id, profile, content)) else {}),
         "attribution": profile.get("attribution", ""),
+        "data_label": profile.get("data_label", ""),
+        "collaboration": profile.get("collaboration", ""),
         "disclaimer": profile.get("disclaimer", ""),
         "install_note": profile.get("install_note", ""),
         "links": list(profile.get("links") or []),

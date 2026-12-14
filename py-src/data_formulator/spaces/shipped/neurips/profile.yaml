@@ -11,17 +11,6 @@ share:
   hashtags: "#NeurIPS2026"
 tagline: Explore 40 years of NeurIPS papers with AI.
 chat_placeholder: Ask about NeurIPS papers, topics and where their authors work…
-about:
-  - >-
-    [Data Formulator](https://github.com/microsoft/data-formulator) is an open-source AI tool from
-    Microsoft Research for exploring data with charts, maps, reports and dashboards.
-  - >-
-    This site holds every paper published at NeurIPS from 1987 to 2026, about 40,000, with their
-    abstracts, authors and where the authors work, and the schedule of NeurIPS 2026 in Sydney, Atlanta
-    and Paris.
-intro: >-
-  Ask a question above and the AI analyst loads the data it needs, or open an example session to see
-  a question it already answered, on a map or a small dashboard, and keep asking your own.
 release: "2026-11"
 workspace_collapsed: true
 # Where its data comes from: the datasets' tables, extracted on install into the release's data/ folder and offered
@@ -78,22 +67,16 @@ analyst_rules: >-
   institutions' coordinates) with a ranking chart beside it; when it has a few parts that belong
   together, show them in one small dashboard made with the html_app skill. Cite the source with each
   result, for example "Source: neurips.cc; OpenAlex".
+# The foot of the page is labelled lines (Data Formulator, Data), then the disclaimer in small print.
 attribution: >-
-  Data: NeurIPS virtual site and schedule (neurips.cc) and proceedings (papers.nips.cc), collected
-  November 2026; OpenAlex and the Research Organization Registry (ROR), CC0. Topics for every year and
-  readings of affiliations are by an AI model and marked as such.
+  Every paper published at NeurIPS from 1987 to 2026, about 40,000, from the
+  [proceedings](https://papers.nips.cc/), and the [NeurIPS 2026](https://neurips.cc/virtual/2026/index.html) schedule
+  in Sydney, Atlanta and Paris, collected November 2026; where the authors work from
+  [OpenAlex](https://openalex.org/) and [ROR](https://ror.org/) (CC0). Topics and readings of affiliations are by an
+  AI model and marked as such.
 disclaimer: >-
-  An independent space, not affiliated with or endorsed by NeurIPS or the NeurIPS Foundation. The
-  analyses are by an AI analyst and can be wrong; check them against the papers on neurips.cc.
-links:
-  - label: NeurIPS 2026
-    url: https://neurips.cc/virtual/2026/index.html
-  - label: NeurIPS proceedings
-    url: https://papers.nips.cc/
-  - label: OpenAlex
-    url: https://openalex.org/
-  - label: ROR
-    url: https://ror.org/
+  An independent space, not affiliated with NeurIPS or the NeurIPS Foundation. AI analyses can be wrong;
+  check them against the papers on neurips.cc.
 
 starters:
   - id: neurips-2026
