@@ -486,6 +486,52 @@ const MIN_HEAD = 0.6;
 const MIN_HEAD_PX = 3;
 /** How far a line runs into its head: a hair, so no seam shows, yet a translucent head does not show the line through it. */
 const INTO_HEAD = 0.5;
+/** Flow crowding is measured on a grid of this many px. */
+const CROWD_CELL = 24;
+
+/**
+ * How crowded each flow's run is: the mean, over the grid cells it crosses, of the line ink in the cell (the
+ * widths of every line through it, over the cell's size). 1 is a cell as full of line as it is wide.
+ */
+export function flowCrowding(runs: Map<string, ScreenPoint[]>, widthOf: (key: string) => number): Map<string, number> {
+    const cellsOf = new Map<string, Set<number>>();
+    const ink = new Map<number, number>();
+    for (const [key, points] of runs) {
+        const cells = new Set<number>();
+        for (let index = 1; index < points.length; index++) {
+            const [x0, y0] = points[index - 1];
+            const [x1, y1] = points[index];
+            const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (CROWD_CELL / 4)));
+            for (let step = 0; step <= steps; step++) {
+                const x = x0 + (x1 - x0) * step / steps;
+                const y = y0 + (y1 - y0) * step / steps;
+                cells.add(Math.floor(x / CROWD_CELL) * 100003 + Math.floor(y / CROWD_CELL));
+            }
+        }
+        cellsOf.set(key, cells);
+        const width = widthOf(key);
+        for (const cell of cells) ink.set(cell, (ink.get(cell) ?? 0) + width);
+    }
+    // A line's crowding is that of the busier stretches it runs through (its 80th percentile cell): a long line
+    // crossing a crowd and then open sea is still part of the crowd where it is seen with it.
+    return new Map(Array.from(cellsOf, ([key, cells]) => {
+        const values = Array.from(cells, cell => (ink.get(cell) ?? 0) / CROWD_CELL).sort((a, b) => a - b);
+        return [key, values.length ? values[Math.min(values.length - 1, Math.floor(values.length * 0.8))] : 0];
+    }));
+}
+
+/**
+ * A flow's opacity from its crowding: 0.92 where it runs nearly alone (0.5), down to 0.75 where its cells hold 2.5 times
+ * their width in line. A narrow range: it multiplies with a busy map's fade-in, and more turns lines washed out.
+ */
+export const crowdOpacity = (crowding: number) => 0.92 - 0.17 * Math.min(1, Math.max(0, (crowding - 0.5) / 2));
+
+/** Where a busy map's flows fade in from, as a share of their opacity: enough that a line stays a line at its origin. */
+const FADE_FROM = 0.4;
+
+/** A flow map with at most this many places names them, and marks where its flows start with hollow rings. */
+const NAMED_PLACES = 40;
+
 /** Lines (and their heads) thinner than this, in px, take no halo. */
 const HALO_MIN_WIDTH = 1.5;
 /** A place this many flows arrive at takes their heads on a ring round it. */
@@ -2270,11 +2316,16 @@ export class MapRenderer {
             // White on light styles and the page's dark on dark ones, flat or globe: a halo in the water's colour
             // would trace a blue outline over the land.
             const halo = this.style.mode === 'dark' ? this.style.page : '#ffffff';
+            // Origin-to-destination flows (not routes or tracks) drawn with heads or plain: no casing, heads only where
+            // few flows arrive (lines converging on a place already show where they go, and a pile of heads hides it), and
+            // either a fade from origin to destination (a busy map) or hollow rings at their origins (a map whose places
+            // are few enough to name). A taper or animation shows the way on its own and keeps its own drawing.
+            const plain = layer.type === 'flows' && (direction === 'arrow' || direction === 'none');
 
             // Flows start and end at places: a node dot at each, once per place, drawn under the lines.
             // Flows anchored to nodes are read far more accurately than ones fading into an area. A hub (the
             // place most flows share) gets a larger dot and a bold name, as editorial route maps do.
-            type Node = { x: number; y: number; color: string; dim: boolean; name: string; flows: number; volume: number };
+            type Node = { x: number; y: number; color: string; dim: boolean; name: string; flows: number; volume: number; starts: number };
             const nodes = new Map<string, Node>();
             const nodeKey = (point: ScreenPoint) => `${Math.round(point[0])},${Math.round(point[1])}`;
             if (flows) {
@@ -2285,8 +2336,9 @@ export class MapRenderer {
                         if (!point) return;
                         const key = nodeKey(point);
                         const dim = this.markState(model, mark).dim;
-                        const node = nodes.get(key) ?? { x: point[0], y: point[1], color: ink(mark), dim, name: mark.ends?.[index] ?? '', flows: 0, volume: 0 };
+                        const node = nodes.get(key) ?? { x: point[0], y: point[1], color: ink(mark), dim, name: mark.ends?.[index] ?? '', flows: 0, volume: 0, starts: 0 };
                         node.flows += 1;
+                        if (index === 0) node.starts += 1;
                         node.volume += Number(mark.sizeValue) || 1;
                         if (node.dim && !dim) Object.assign(node, { dim, color: ink(mark) });
                         nodes.set(key, node);
@@ -2295,6 +2347,7 @@ export class MapRenderer {
             }
             const ranked = Array.from(nodes.values()).sort((a, b) => b.flows - a.flows);
             const hub = ranked.length > 3 && ranked[0].flows >= 3 && ranked[0].flows > 2 * (ranked[1]?.flows ?? 0) ? ranked[0] : null;
+            const sparse = ranked.length <= NAMED_PLACES;
             const nodeRadius = (node: Node) => node === hub ? 4.5 : 2.6;
             const nodeStroke = (node: Node) => node === hub ? 1.5 : 1;
             // Where several flows arrive at one place, their heads stop on a ring round it and fan out, rather
@@ -2342,7 +2395,8 @@ export class MapRenderer {
                 const course = direction === 'taper' || direction === 'arrow' || !flows ? courseOf(mark) : null;
                 if (direction === 'taper') d = course ? taperPath(course.points, Math.max(1, model.size.size(mark.sizeValue))) : '';
                 else {
-                    if (course && direction === 'arrow' && !headless.has(mark.key)) arrow = fitArrow(course, model.size.size(mark.sizeValue), ringOf(mark), crowdOf(mark));
+                    const wantsHead = !plain || arrivingAt(mark) < RING_ARRIVALS;
+                    if (course && direction === 'arrow' && wantsHead && !headless.has(mark.key)) arrow = fitArrow(course, model.size.size(mark.sizeValue), ringOf(mark), crowdOf(mark));
                     // A line with a head ends at the head's base (a hair inside it), so the two read as one arrow.
                     if (arrow && course) d = course.upTo(arrow.cut);
                     else if (!flows && mark.line) d = path({ type: 'LineString', coordinates: mark.line } as never) ?? '';
@@ -2360,18 +2414,23 @@ export class MapRenderer {
             }).filter(item => item.d);
             // Small flows over large ones (Dent; Jenny et al. 2017), so the big ones never bury the rest.
             const sorted = lineData.sort((a, b) => model.size.size(b.mark.sizeValue) - model.size.size(a.mark.sizeValue));
+            const runs = new Map<string, ScreenPoint[]>();
             for (const item of sorted) {
                 if (this.markState(model, item.mark).hidden) continue;
                 const points = item.points.length ? item.points : courseOf(item.mark)?.points ?? [];
+                runs.set(item.mark.key, points);
                 if (points.length > 1) this.lineTraces.push({ points, half: Math.max(0.5, model.size.size(item.mark.sizeValue)) / 2 + 1 });
             }
-            // Lines stay nearly opaque, as most published flow maps draw them; crossings separate by a casing
-            // in the frame colour under each line, not by transparency. Only crowded maps fade (to 0.65): their widths already thin with their number.
-            const shown = sorted.filter(item => !this.markState(model, item.mark).hidden).length;
-            // A layer the author gives its own opacity is faded by that alone: the two would multiply to a muddy line.
-            const base = layer.opacity !== undefined ? 0.92 : Math.max(0.65, Math.min(0.92, 0.92 - 0.11 * Math.log2(Math.max(1, shown / 12))));
+            // Lines stay nearly opaque where they run alone, as most published flow maps draw them, and fade where they
+            // crowd, so a map scales with its density: each line's opacity follows how much line ink shares the cells it
+            // crosses (flowCrowding). A layer the author gives its own opacity is faded by that alone: the two would
+            // multiply to a muddy line.
+            const widths = new Map(sorted.map(item => [item.mark.key, Math.max(0.5, model.size.size(item.mark.sizeValue))]));
+            const crowding = layer.opacity !== undefined ? null : flowCrowding(runs, key => widths.get(key) ?? 0);
+            const baseOf = (mark: Mark) => crowding ? crowdOpacity(crowding.get(mark.key) ?? 0) : 0.92;
             // Dashed (animated) lines show the map through their gaps; a casing would fill them white.
-            const cased = direction !== 'taper' && direction !== 'animate';
+            // Plain flows take none: over a crowd of lines it turns them into pale tubes and hides the map under them.
+            const cased = direction !== 'taper' && direction !== 'animate' && !plain;
             // A line ending at its head ends square, flush with the head's base (a round end would show inside a
             // translucent head); corners stay round, as do lines without heads.
             const headed = new Map(sorted.map(item => [item.mark.key, !!item.arrow]));
@@ -2382,7 +2441,7 @@ export class MapRenderer {
                 .data(cased ? sorted.filter(item => !this.markState(model, item.mark).hidden && haloed(item.mark)) : [], item => item.mark.key)
                 .join('path').attr('class', 'df-map-casing').attr('fill', 'none').attr('stroke-linejoin', 'round')
                 .style('pointer-events', 'none').attr('stroke-linecap', item => cap(item.mark.key))
-                .attr('d', item => item.d).attr('stroke', halo).attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, base + 0.05))
+                .attr('d', item => item.d).attr('stroke', halo).attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, baseOf(item.mark) + 0.05))
                 // A hairline each side, never wider than the line itself: a thin line in a broad dark sleeve reads as dark.
                 .attr('stroke-width', item => {
                     const width = Math.max(0.5, model.size.size(item.mark.sizeValue));
@@ -2394,14 +2453,30 @@ export class MapRenderer {
             const ds = new Map(sorted.map(item => [item.mark.key, item.d]));
             const opacity = (mark: Mark) => {
                 const state = this.markState(model, mark);
-                return state.hidden ? 0 : state.dim ? 0.12 : state.selected ? 1 : base;
+                return state.hidden ? 0 : state.dim ? 0.12 : state.selected ? 1 : baseOf(mark);
             };
             const tapered = direction === 'taper';
+            // On a busy map, each plain flow fades in along its run, from origin to destination: where many lines meet,
+            // the strong ends show which way they go without a head on each.
+            const fades = plain && !sparse ? sorted.filter(item => !this.markState(model, item.mark).hidden && item.mark.at && item.mark.to) : [];
+            const fadeId = (mark: Mark) => `df-fade-${model.layer.id}-${mark.key}`.replace(/[^\w-]/g, '_');
+            const gradients = group.selectAll<SVGLinearGradientElement, { mark: Mark }>('linearGradient.df-map-fade').data(fades, item => item.mark.key)
+                .join(enter => enter.append('linearGradient').attr('class', 'df-map-fade').attr('gradientUnits', 'userSpaceOnUse'))
+                .attr('id', item => fadeId(item.mark))
+                .each(function (item) {
+                    const from = project(item.mark.at!);
+                    const to = project(item.mark.to!);
+                    const node = d3.select(this).attr('x1', from?.[0] ?? 0).attr('y1', from?.[1] ?? 0).attr('x2', to?.[0] ?? 0).attr('y2', to?.[1] ?? 0);
+                    node.selectAll('stop').data([0, 1]).join('stop').attr('offset', d => d).attr('stop-color', ink(item.mark))
+                        .attr('stop-opacity', d => d === 0 ? FADE_FROM : 1);
+                });
+            const faded = new Set(fades.map(item => item.mark.key));
+            gradients.lower();
             lines.attr('d', mark => ds.get(mark.key) ?? '')
                 // A taper is a filled outline; the other lines are strokes.
                 .attr('fill', mark => tapered ? ink(mark) : 'none').attr('fill-opacity', mark => tapered ? opacity(mark) : null)
                 // A taper's casing is a thin halo around its outline.
-                .attr('stroke', mark => tapered ? halo : ink(mark)).attr('paint-order', tapered ? 'stroke' : null)
+                .attr('stroke', mark => tapered ? halo : faded.has(mark.key) ? `url(#${fadeId(mark)})` : ink(mark)).attr('paint-order', tapered ? 'stroke' : null)
                 .attr('stroke-width', mark => tapered ? 1.5 : Math.max(0.5, model.size.size(mark.sizeValue)))
                 .attr('stroke-opacity', mark => opacity(mark))
                 .attr('stroke-dasharray', direction === 'animate' ? '6 9' : null)
@@ -2435,20 +2510,28 @@ export class MapRenderer {
                     if (point) marked.add(nodeKey(point));
                 }
             }
-            const dotted = Array.from(nodes).filter(([key, node]) => node === hub || (!marked.has(key) && (named(node) || !tipped.has(key))));
+            // Plain flows: on a busy map only the hub keeps a dot (the fade shows the ends); on a sparse one a hollow ring
+            // marks where flows start (as a track starts), and a named place no head reaches keeps a dot for its name.
+            const dotted = Array.from(nodes).filter(([key, node]) => node === hub || (!marked.has(key) && (plain
+                ? sparse && (node.starts > 0 || (named(node) && !tipped.has(key)))
+                : named(node) || !tipped.has(key))));
+            const hollow = (node: Node) => plain && node !== hub && node.starts > 0;
             // Two passes, as a road map draws its casings: the heads' halos, then the places' dots, then the heads,
             // so a halo parts an arrow from the ground but never cuts the dot it lands on.
-            const rims = group.selectAll<SVGPathElement, Headed>('path.df-map-arrow-halo').data(arrows.filter(item => haloed(item.mark)), item => item.mark.key)
+            const rims = group.selectAll<SVGPathElement, Headed>('path.df-map-arrow-halo').data(plain ? [] : arrows.filter(item => haloed(item.mark)), item => item.mark.key)
                 .join('path').attr('class', 'df-map-arrow-halo').style('pointer-events', 'none').attr('fill', 'none')
                 .attr('d', item => item.arrow!.sides).attr('stroke', halo).attr('stroke-width', 2).attr('stroke-linejoin', 'round')
-                .attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, base + 0.05));
+                .attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, baseOf(item.mark) + 0.05));
             rims.order().each(function () { parent.appendChild(this); });
             // The places' dots over the lines' starts (a square start hides under its dot) and under the arrowheads.
             group.selectAll<SVGCircleElement, [string, Node]>('circle.df-map-node')
                 .data(dotted, ([key]) => key)
                 .join('circle').attr('class', 'df-map-node').style('pointer-events', 'none')
                 .attr('cx', ([, node]) => node.x).attr('cy', ([, node]) => node.y).attr('r', ([, node]) => nodeRadius(node))
-                .attr('fill', ([, node]) => node === hub ? this.style.text : node.color).attr('stroke', halo).attr('stroke-width', ([, node]) => nodeStroke(node))
+                .classed('df-map-start-ring', ([, node]) => hollow(node))
+                .attr('fill', ([, node]) => node === hub ? this.style.text : hollow(node) ? halo : node.color)
+                .attr('stroke', ([, node]) => hollow(node) ? node.color : halo)
+                .attr('stroke-width', ([, node]) => hollow(node) ? 1.3 : plain && node !== hub ? 0 : nodeStroke(node))
                 .attr('opacity', ([, node]) => node.dim ? 0.2 : 1)
                 .raise();
             const heads = group.selectAll<SVGPathElement, Headed>('path.df-map-arrow').data(arrows, item => item.mark.key)

@@ -234,6 +234,8 @@ export interface Layer extends Location {
     data?: string;
     filter?: Filter[];
     visible?: boolean;
+    /** Shown only while a control's param holds one of `in` (one switch trades, say, shaded shares for sized counts). */
+    when?: LayerWhen;
     opacity?: number;
     color?: ColorEncoding;
     size?: SizeEncoding;
@@ -274,6 +276,12 @@ export interface Layer extends Location {
     u?: string;
     v?: string;
 }
+
+export interface LayerWhen { param: string; in: unknown[] }
+
+/** Whether a layer's `when` lets it show under these params (a layer without one always may). */
+export const layerSwitchedOn = (layer: Layer, params: Record<string, unknown>) => !layer.when
+    || layer.when.in.some(value => JSON.stringify(value) === JSON.stringify(params[layer.when!.param]));
 
 export const FLOW_DIRECTIONS = ['arrow', 'taper', 'animate', 'none'] as const;
 export type FlowDirection = typeof FLOW_DIRECTIONS[number];
@@ -548,6 +556,10 @@ export function parseMapSpec(text: string): ParsedMap {
         if ((layer.u === undefined) !== (layer.v === undefined)) errors.push(`${where}: u and v go together.`);
         if (layer.selectionFilter !== undefined && !(isRecord(layer.selectionFilter) && typeof layer.selectionFilter.layer === 'string'
             && typeof layer.selectionFilter.field === 'string')) errors.push(`${where}.selectionFilter needs layer and field.`);
+        if (layer.when !== undefined && !(isRecord(layer.when) && typeof layer.when.param === 'string' && Array.isArray(layer.when.in))) {
+            errors.push(`${where}.when needs param and in, the list of values that show the layer.`);
+            delete layer.when;
+        }
         if (layer.filter !== undefined && !Array.isArray(layer.filter)) { errors.push(`${where}.filter must be a list.`); layer.filter = []; }
         for (const filter of layer.filter ?? []) {
             if (!isRecord(filter) || !filter.field) errors.push(`${where}: each filter needs a field.`);
@@ -590,6 +602,7 @@ export function parseMapSpec(text: string): ParsedMap {
     layers.forEach(layer => {
         checkRef(layer.color?.field, `${layer.id}.color.field`);
         checkRef(layer.size?.field, `${layer.id}.size.field`);
+        if (layer.when) checkRef({ param: layer.when.param }, `${layer.id}.when`);
         (layer.filter ?? []).forEach(filter => { checkRef(filter.field, `${layer.id}.filter`); checkRef(filter.value, `${layer.id}.filter`); });
     });
 

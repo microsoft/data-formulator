@@ -310,6 +310,9 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
         link = layer.get("selectionFilter")
         if link is not None and not (isinstance(link, dict) and isinstance(link.get("layer"), str) and isinstance(link.get("field"), str)):
             errors.append(f"{where}.selectionFilter needs layer and field.")
+        when = layer.get("when")
+        if when is not None and not (isinstance(when, dict) and isinstance(when.get("param"), str) and isinstance(when.get("in"), list)):
+            errors.append(f"{where}.when needs param and in, the list of values that show the layer.")
         for encoding in (color, layer.get("size")):
             if isinstance(encoding, dict) and "aggregate" in encoding and encoding["aggregate"] not in AGGREGATES:
                 errors.append(f"{where}: aggregate must be one of {', '.join(AGGREGATES)}.")
@@ -370,6 +373,8 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
         for key in ("color", "size"):
             if isinstance(layer.get(key), dict):
                 check_ref(layer[key].get("field"), f"layers[{index}].{key}.field")
+        if isinstance(layer.get("when"), dict) and isinstance(layer["when"].get("param"), str):
+            check_ref({"param": layer["when"]["param"]}, f"layers[{index}].when")
         for item in layer.get("filter", []) if isinstance(layer.get("filter"), list) else []:
             if isinstance(item, dict):
                 check_ref(item.get("field"), f"layers[{index}].filter")

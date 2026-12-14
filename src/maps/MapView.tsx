@@ -40,7 +40,7 @@ import { buildLayer, controlDomain, initialParams, type LayerModel, type Mark, t
 import { formatter, toNumber, type LegendModel } from './scales';
 import type { FieldAnnotation } from './semantics';
 import { frameBackground, themeInk, viewStyle } from './styles';
-import { isParamRef, streetTiles, type Control, type MapSpec, type Row, type TooltipField } from './spec';
+import { isParamRef, layerSwitchedOn, streetTiles, type Control, type MapSpec, type Row, type TooltipField } from './spec';
 import { bottomInset, chooseLayout, EDGE, fitWidths, panelTop, ROW_GAP, ROW_PADDING, rowFit, rowRoom, topRightPanelTop, TOGGLE_SPACE, WIDGET_WIDTH, WIDTH_RANGE, ZOOM_SPACE,
     type Box as PanelBox, type MapLayout, type Size } from './layout';
 import { ambientShadow, weight } from '../app/tokens';
@@ -376,8 +376,10 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         });
     }, [controlsKey, data]);
 
-    const layers = useMemo(() => spec.layers.map(layer => layerVisibility[layer.id] === undefined ? layer : { ...layer, visible: layerVisibility[layer.id] }),
-        [spec.layers, layerVisibility]);
+    // A layer its `when` switches off is hidden whatever the layers control says; otherwise the viewer's toggle wins.
+    const layers = useMemo(() => spec.layers.map(layer => !layerSwitchedOn(layer, params) ? { ...layer, visible: false }
+        : layerVisibility[layer.id] === undefined ? layer : { ...layer, visible: layerVisibility[layer.id] }),
+        [spec.layers, layerVisibility, params]);
     // Layers with a selectionFilter follow the selection in the layer they name.
     const linked = spec.layers.some(layer => layer.selectionFilter);
     const baseModels = useMemo(() => layers.map(layer => buildLayer(spec, layer, data, params, geoSets, null, context)), [spec, layers, data, params, geoSets, context]);
@@ -814,7 +816,10 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             if (!selected.length) return t('map.none');
             return selected.map(option => option.label ?? String(option.value)).join(', ');
         }
-        if (control.type === 'layers') return `${t('map.layers')} ${models.filter(model => model.layer.visible !== false).length}/${models.length}`;
+        if (control.type === 'layers') {
+            const toggled = models.filter(model => layerSwitchedOn(model.layer, params));
+            return `${t('map.layers')} ${toggled.filter(model => model.layer.visible !== false).length}/${toggled.length}`;
+        }
         return t('map.search');
     };
 
@@ -1294,7 +1299,8 @@ const ControlWidget: FC<{
         </Labeled>;
     }
     if (control.type === 'layers') {
-        return <LayersControl label={label || t('map.layers')} models={models} onToggle={onLayerToggle} />;
+        // Layers a switch has turned off are the switch's to show, not the viewer's.
+        return <LayersControl label={label || t('map.layers')} models={models.filter(model => layerSwitchedOn(model.layer, params))} onToggle={onLayerToggle} />;
     }
     if (control.type === 'search') {
         const targets = models.filter(model => !control.layer || model.layer.id === control.layer)

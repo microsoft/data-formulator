@@ -30,10 +30,13 @@ describe('map spec', () => {
         const { errors } = parseMapSpec(JSON.stringify({
             data: { d: { values: [] } },
             layers: [{ type: 'regions', data: 'd' }, { type: 'points', data: 'nope', lon: 'x', lat: 'y' },
-                { type: 'bubbles', data: 'd', key: 'k', color: { field: { param: 'metric' } } }],
+                { type: 'bubbles', data: 'd', key: 'k', color: { field: { param: 'metric' } } },
+                { type: 'bubbles', data: 'd', key: 'k', when: { param: 'other' } }, { type: 'bubbles', data: 'd', key: 'k', when: { param: 'gone', in: [1] } }],
             controls: [{ type: 'select', param: 'other' }],
         }));
         expect(errors).toEqual(expect.arrayContaining([
+            expect.stringMatching(/when needs param and in/),
+            expect.stringMatching(/param "gone", which no control defines/),
             expect.stringMatching(/regions need key/),
             expect.stringMatching(/reads data "nope"/),
             expect.stringMatching(/param "metric", which no control defines/),
