@@ -66,6 +66,7 @@ MAP_FRAME = """() => {
         group.style.visibility = 'hidden';
     };
     canvas.querySelectorAll('h2').forEach(hide);
+    canvas.querySelectorAll('[data-map-legend-items]').forEach(hide);
     canvas.querySelectorAll('a[href*="worldbank"]').forEach(hide);
     Array.from(canvas.querySelectorAll('p')).filter(p => /^UIS, /.test(p.textContent)).forEach(hide);
     const frame = svg.getBoundingClientRect();
@@ -112,7 +113,9 @@ def picture(page, out: Path, title: str) -> None:
     page.get_by_role("tab", name=re.compile("^" + re.escape(title) + r"(\s|$)")).first.click()
     page.wait_for_timeout(3000)
     page.evaluate(HIDE_CHROME, CHROME)
-    page.evaluate("() => document.querySelector('[aria-label=\"View system messages\"]')?.style.setProperty('visibility', 'hidden')")
+    # Buttons floating over the page: the system messages and the space's feedback.
+    page.evaluate("() => document.querySelectorAll('[aria-label=\"View system messages\"], [data-space-feedback]')"
+                  ".forEach(button => button.style.setProperty('visibility', 'hidden'))")
     found = page.evaluate(MAP_FRAME)
     page.wait_for_timeout(300)
     if found:

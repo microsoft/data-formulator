@@ -100,8 +100,10 @@ STEP_MESSAGES = {
     'african_schools_without_basic_services': 'Zooming in on sub-Saharan Africa, where water, toilets and power are scarcest.',
     'out_of_school_children': 'Counting children and young people out of school in each country.',
     'most_out_of_school_children': 'Then the 15 countries that account for most of them.',
-    'international_students_hosted': 'Measuring how many international students each country hosts.',
-    'international_students_trend': 'Following the biggest hosts since 2010 to see who is gaining.',
+    'student_flows': 'Tracing where each country\'s international students come from, host by host.',
+    'student_balance': 'Setting the students each country hosts against those it sends abroad.',
+    'studying_abroad_by_region': 'Following, region by region, the share of students who study abroad.',
+    'mobility_trend': 'And following students coming in and going abroad in six countries since 2010.',
     'adult_illiteracy_by_sex': 'First the world picture for adults who cannot read, women and men apart.',
     'adult_illiteracy_by_region': 'Breaking it down by region to see where it concentrates.',
     'adults_who_cannot_read_by_country': 'And country by country, for the map.',
@@ -272,10 +274,12 @@ class Story:
                             "fields": fields, "frame": frame, "sources": sources})
         return frame
 
-    def chart(self, table_id: str, chart_type: str, encodings: dict[str, dict], title: str, subtitle: str) -> None:
-        """A canvas chart of one of the story's tables (``encodings``: channel -> {field, dtype, …})."""
+    def chart(self, table_id: str, chart_type: str, encodings: dict[str, dict], title: str, subtitle: str,
+              config: dict | None = None) -> None:
+        """A canvas chart of one of the story's tables (``encodings``: channel -> {field, dtype, …}; ``sortBy`` may be a
+        JSON list of the values in order); ``config`` sets its template's properties (e.g. ``showValueLabels``)."""
         self.charts.append({"table": table_id, "type": chart_type, "encodings": encodings, "title": title,
-                            "subtitle": subtitle})
+                            "subtitle": subtitle, **({"config": config} if config else {})})
 
     def ranking(self, table_id: str, value: str, title: str, subtitle: str, *, lowest_first: bool = False) -> None:
         self.chart(table_id, "Bar Chart", {
@@ -413,7 +417,7 @@ def seed_state(story: Story, index: int, prompt: str, answer: str, headline: str
                 **{channel: {"channel": channel, "bin": False} for channel in EMPTY_CHANNELS if channel not in spec["encodings"]},
             },
             "tableRef": spec["table"], "source": "user", "title": spec["title"], "subtitle": spec["subtitle"],
-            "unread": False, "themeId": "datawrapper",
+            "unread": False, "themeId": "datawrapper", **({"config": spec["config"]} if spec.get("config") else {}),
         }
         chart["titleKey"] = _fingerprint(chart)
         charts.append(chart)
@@ -743,59 +747,257 @@ The map sizes each country's circle by its number; hover a circle for the figure
     }
 
 
-@story("education-opri-o21")
-def students_abroad(s: Story) -> dict[str, str]:
-    years, indicator = (2021, 2026), "26637"
-    fields = {**COUNTRY, **LATEST,
-              "international_students": {"semanticType": "Count", "displayName": "International students hosted"}}
-    description = (f"Inbound internationally mobile students in higher education, both sexes, each host country's latest "
-                   f"figure in {years[0]}–{years[1]} (latest_year). Source: {s.source(indicator)}.")
-    s.table("international_students_hosted", "International students hosted by country", description,
-            latest_code("opri_national", indicator, years, "international_students", digits=0), fields)
-    subtitle = f"International students in higher education, by host country; latest figure, {years[0]}–{years[1]}"
-    bubbles(s, "international_students_hosted.map.json", "Where students from abroad study", subtitle,
-            "international_students_hosted", "international_students", fields, s.source(indicator))
-    s.table("international_students_trend", "International students in the five largest host countries, since 2010",
-            f"International students in higher education hosted each year since 2010 by the five largest hosts (by their "
-            f"latest figure in {years[0]}–{years[1]}). Source: {s.source(indicator)}.",
-            _with_short_names(f"""
-    with v as (
-        select COUNTRY_ID as country_id, country, year, value
-        from read_parquet('data/opri_national.parquet')
-        where indicator_id = '{indicator}' and value is not null
-          and coalesce(magnitude, '') not in {EXCLUDED_MAGNITUDES}
+# Origins as the inbound indicators name them ("Students from the Netherlands") where the country list names them
+# differently; leading "the" is dropped first.
+ORIGIN_NAMES = {
+    "Cape Verde": "Cabo Verde", "Turkey": "Türkiye",
+    "Hong Kong, Special Administrative Region of China": "China, Hong Kong Special Administrative Region",
+    "Macao, Special Administrative Region of China": "China, Macao Special Administrative Region",
+    "United States": "United States of America",
+    "United Kingdom": "United Kingdom of Great Britain and Northern Ireland",
+    "Netherlands": "Netherlands (Kingdom of the)", "Plurinational State of Bolivia": "Bolivia (Plurinational State of)",
+    "Bolivarian Republic of Venezuela": "Venezuela (Bolivarian Republic of)",
+    "Islamic Republic of Iran": "Iran (Islamic Republic of)",
+    "Federated States of Micronesia": "Micronesia (Federated States of)",
+}
+# Students coming in and going abroad: one colour each wherever they appear (the map's arrows, the chart's lines).
+COMING_IN, GOING_ABROAD = "#0069b4", "#eb6608"
+DIRECTION = {"semanticType": "Category", "displayName": "Direction",
+             "colors": {"Coming in": COMING_IN, "Going abroad": GOING_ABROAD}}
+STUDENTS = {"semanticType": "Count", "displayName": "Students"}
+# One scale for both shares on the map (% of a country's students in higher education), so its switch compares them.
+MOBILITY_SHARES = [1, 2.5, 5, 10, 20]
+# Flows from hosts whose latest figures by origin are this recent, and at least this many students.
+FLOWS_FROM, MIN_FLOW = 2019, 500
+# The trend's countries: the largest hosts, then the largest senders.
+TREND_COUNTRIES = ("USA", "GBR", "AUS", "CAN", "CHN", "IND")
+# SDG regions that do not overlap, and the world (the heatmap orders them by their latest share, the world last).
+MOBILITY_REGIONS = ("Central Asia", "Sub-Saharan Africa", "Western Asia", "Northern Africa", "Southern Asia",
+                    "Europe", "Eastern Asia", "South-Eastern Asia", "Oceania (excluding Australia and New Zealand)",
+                    "Latin America and the Caribbean", "Australia and New Zealand", "Northern America", "World")
+
+FLOWS_CODE = '''import duckdb
+
+# Origins as the indicators name them, where the country list names them differently ("the" dropped first).
+RENAMED = __RENAMED__
+con = duckdb.connect()
+origins = con.sql("""
+    select indicator_id,
+           regexp_replace(regexp_extract(indicator, 'Students from (.*), both sexes', 1), '^the ', '') as origin
+    from read_parquet('data/opri_indicators.parquet')
+    where indicator like 'Inbound internationally mobile students from %: Students from %, both sexes (number)'
+""").df()
+origins['origin'] = origins.origin.replace(RENAMED)
+con.register('origins', origins)
+out = con.sql("""
+    with flows as (
+        select n.COUNTRY_ID as host_id, n.country as host, n.year, c.COUNTRY_ID as origin_id, c.country as origin,
+               n.value as students
+        from read_parquet('data/opri_national.parquet') n
+        join origins o using (indicator_id)
+        join read_parquet('data/countries.parquet') c on c.country = o.origin
+        where n.value > 0 and coalesce(n.magnitude, '') not in __EXCLUDED__ and n.COUNTRY_ID <> c.COUNTRY_ID
     ),
-    top as (
-        select country_id, value from v where year between {years[0]} and {years[1]}
-        qualify row_number() over (partition by country_id order by year desc) = 1
-        order by value desc limit 5
+    latest as (select host_id, max(year) as year from flows group by host_id having max(year) >= __FROM__),
+    pairs as (
+        select host_id, host, origin_id, origin, year, round(students) as students
+        from flows join latest using (host_id, year)
+        where students >= __MIN__
     )
-    select v.country_id, v.country, v.year, round(v.value) as international_students
-    from v join top using (country_id)
-    where v.year >= 2010
-    order by v.country, v.year"""),
-            {**COUNTRY, "year": {"semanticType": "Year", "displayName": "Year"},
-             "international_students": fields["international_students"]})
-    s.app("international_students.app.jsx", "The largest hosts of students from abroad",
-          ["international_students_hosted", "international_students_trend"], s.source(indicator))
-    top = s.sql("select * from read_parquet('data/international_students_hosted.parquet') "
-                "order by international_students desc limit 5")
-    first, second = top.iloc[0], top.iloc[1]
-    thousands = lambda value: f"{round(value / 1000):,}"
+    -- Each pair twice: for its host (students coming in) and for its home country (students going abroad).
+    select host as country, 'Coming in' as direction, * from pairs
+    union all
+    select origin as country, 'Going abroad' as direction, * from pairs
+    order by students desc, country, direction
+""").df()
+for column in ('country', 'host', 'origin'):
+    out[column] = out[column].replace(__SHORT__)
+'''
+
+
+@story("education-opri-o21")
+def student_mobility(s: Story) -> dict[str, str]:
+    years, inbound, outbound, ratio, rate = (2019, 2026), "26637", "OE.5T8.40510", "MOR.5T8.40510", "MSEP.5T8"
+    source = s.source(inbound, outbound)
+    flows = s.table(
+        "student_flows", "International students by host and country of origin",
+        f"International students in higher education by host country and country of origin: each host's latest year "
+        f"of figures by origin, from {FLOWS_FROM} on (year); pairs of at least {MIN_FLOW} students. Each pair is listed "
+        f"twice, for each of its countries (country): as students coming in to the host and going abroad from the home "
+        f"country (direction). Hosts report where their students come from; China and some other countries do not. "
+        f"Source: UIS, {s.release} release; inbound internationally mobile students by country of origin.",
+        FLOWS_CODE.replace("__RENAMED__", repr(ORIGIN_NAMES)).replace("__EXCLUDED__", EXCLUDED_MAGNITUDES)
+        .replace("__FROM__", str(FLOWS_FROM)).replace("__MIN__", str(MIN_FLOW)).replace("__SHORT__", repr(SHORT_NAMES)),
+        {"country": {"semanticType": "Country", "displayName": "Country"}, "direction": DIRECTION,
+         "host_id": {"semanticType": "ID", "displayName": "Host country code"},
+         "host": {"semanticType": "Country", "displayName": "Studying in"},
+         "origin_id": {"semanticType": "ID", "displayName": "Home country code"},
+         "origin": {"semanticType": "Country", "displayName": "From"},
+         "year": {"semanticType": "Year", "displayName": "Year"}, "students": STUDENTS})
+    balance = s.table(
+        "student_balance", "International students coming in and going abroad, by country",
+        f"International students in higher education each country hosts (coming_in) and sends abroad (going_abroad, a "
+        f"UIS estimate from the hosts' figures), and the same as shares of its own students in higher education: "
+        f"from abroad (inbound mobility rate) and studying abroad (outbound mobility ratio); each its latest figure in "
+        f"{years[0]}–{years[1]}. net is coming in minus going abroad, where both are known. Territories under 100,000 "
+        f"people left out. Source: {s.source(inbound, outbound, rate, ratio)}.",
+        _with_short_names(f"""
+    with {_latest_cte('coming', 'opri_national', inbound, years)},
+    {_latest_cte('going', 'opri_national', outbound, years)},
+    {_latest_cte('rate_in', 'opri_national', rate, years)},
+    {_latest_cte('rate_out', 'opri_national', ratio, years)},
+    {_population_cte()},
+    countries as (
+        select country_id, country from coming union select country_id, country from going
+        union select country_id, country from rate_in union select country_id, country from rate_out
+    )
+    select k.country_id, k.country, round(c.value) as coming_in, round(g.value) as going_abroad,
+           round(c.value - g.value) as net, round(i.value, 1) as from_abroad, round(o.value, 1) as studying_abroad,
+           greatest(c.year, g.year, i.year, o.year) as latest_year
+    from countries k
+    join population p using (country_id)
+    left join coming c using (country_id) left join going g using (country_id)
+    left join rate_in i using (country_id) left join rate_out o using (country_id)
+    where p.thousands >= {MIN_POPULATION}
+    order by net nulls last, k.country"""),
+        {**COUNTRY, **LATEST, "coming_in": {**STUDENTS, "displayName": "Coming in"},
+         "going_abroad": {**STUDENTS, "displayName": "Going abroad"},
+         "net": {**STUDENTS, "displayName": "Coming in minus going abroad"},
+         "from_abroad": {**PERCENT, "displayName": "Students from abroad"},
+         "studying_abroad": {**PERCENT, "displayName": "Students studying abroad"}})
+    regions = ", ".join(f"'SDG: {region}'" for region in MOBILITY_REGIONS)
+    by_region = s.table(
+        "studying_abroad_by_region", "Share of students studying abroad, by region, since 2010",
+        f"Outbound mobility ratio: students from each SDG region studying abroad, as a share (%) of the region's "
+        f"students in higher education, 2010–2024 (UIS estimate). Source: {s.source(ratio)}.",
+        f'''import duckdb
+
+out = duckdb.sql("""
+    select replace(region, 'SDG: ', '') as region, year, round(value, 1) as studying_abroad
+    from read_parquet('data/opri_regional.parquet')
+    where indicator_id = '{ratio}' and region_group = 'SDG' and year between 2010 and 2024
+      and region in ({regions})
+    order by region, year
+""").df()
+out['region'] = out.region.replace({{'Oceania (excluding Australia and New Zealand)': 'Pacific islands'}})
+''',
+        {"region": {"semanticType": "Region", "displayName": "Region"},
+         "year": {"semanticType": "Year", "displayName": "Year"},
+         "studying_abroad": {**PERCENT, "displayName": "Students studying abroad"}})
+    countries_sql = ", ".join(f"'{code}'" for code in TREND_COUNTRIES)
+    trend = s.table(
+        "mobility_trend", "International students coming in and going abroad in six countries, since 2010",
+        f"International students in higher education each year since 2010: hosted (Coming in) and sent abroad "
+        f"(Going abroad, a UIS estimate), for the four largest hosts and the two largest senders. Source: {source}.",
+        _with_short_names(f"""
+    select COUNTRY_ID as country_id, country, year,
+           case indicator_id when '{inbound}' then 'Coming in' else 'Going abroad' end as direction,
+           round(value) as students
+    from read_parquet('data/opri_national.parquet')
+    where indicator_id in ('{inbound}', '{outbound}') and COUNTRY_ID in ({countries_sql})
+      and year between 2010 and 2024 and value is not null and coalesce(magnitude, '') not in {EXCLUDED_MAGNITUDES}
+    order by country, direction, year"""),
+        {**COUNTRY, "year": {"semanticType": "Year", "displayName": "Year"}, "direction": DIRECTION,
+         "students": STUDENTS})
+    expect(set(trend.country_id) == set(TREND_COUNTRIES), f"mobility_trend lacks {set(TREND_COUNTRIES) - set(trend.country_id)}")
+    panels = [trend.loc[trend.country_id == code, "country"].iloc[0] for code in TREND_COUNTRIES]
+
+    # The map: countries shaded by a share of their students, or circles sized by their numbers (one switch); the chosen
+    # country's students coming in and going abroad as arrows.
+    focus = "India"
+    pairs = flows[flows.direction == "Coming in"]
+    choices = sorted(set(flows.country))
+    expect(focus in choices, f"{focus} has no flows")
+    flow_tooltip = ["origin", "host", "students", "year"]
+    country_tooltip = ["country", "coming_in", "going_abroad", "from_abroad", "studying_abroad", "latest_year"]
+    s.map("student_mobility.map.json", "Where students go to study abroad", {
+        "subtitle": (f"Arrows: the chosen country's students going abroad (orange) and coming in (blue). Shading: the "
+                     f"share of each country's higher-education students from abroad; switch to numbers for circles sized "
+                     f"by students coming in or going abroad. Latest figures, {years[0]}–{years[1]}"),
+        "source": s.source(inbound, outbound, rate, ratio),
+        "view": MAP_VIEW,
+        "data": {"flows": {"table": "student_flows"}, "balance": {"table": "student_balance"}},
+        "layers": [
+            {"id": "countries", "type": "regions", "name": "Countries", "data": "balance",
+             "key": "country_id", "keyType": "iso3", "opacity": 0.7,
+             "color": {"field": {"param": "share"}, "method": "threshold", "thresholds": MOBILITY_SHARES,
+                       "scheme": "purples", "suffix": "%"},
+             "when": {"param": "share", "in": ["from_abroad", "studying_abroad"]}, "tooltip": country_tooltip},
+            *({"id": field, "type": "bubbles", "name": "Countries", "data": "balance", "key": "country_id",
+               "keyType": "iso3", "opacity": 0.45, "color": {"value": colour},
+               "size": {"field": field, "title": f"Students {label.lower()}"},
+               "when": {"param": "share", "in": [field]}, "tooltip": country_tooltip}
+              for field, label, colour in (("coming_in", "Coming in", COMING_IN), ("going_abroad", "Going abroad", GOING_ABROAD))),
+            {"id": "students", "type": "flows", "name": "Students", "data": "flows",
+             "from": {"key": "origin_id", "keyType": "iso3"}, "to": {"key": "host_id", "keyType": "iso3"},
+             "filter": [{"field": "country", "op": "==", "value": {"param": "country"}}],
+             "size": {"field": "students"}, "color": {"field": "direction"}, "direction": "arrow",
+             "tooltip": flow_tooltip},
+        ],
+        "controls": [
+            {"type": "select", "param": "country", "label": "Arrows for", "value": focus,
+             "options": [{"value": name} for name in choices]},
+            {"type": "select", "param": "share", "label": "Countries by", "value": "from_abroad",
+             "options": [{"label": "Students from abroad (%)", "value": "from_abroad"},
+                         {"label": "Students studying abroad (%)", "value": "studying_abroad"},
+                         {"label": "Students coming in (number)", "value": "coming_in"},
+                         {"label": "Students going abroad (number)", "value": "going_abroad"}]},
+            {"type": "layers"},
+        ],
+        "fields": {"students": STUDENTS, "direction": DIRECTION,
+                   "from_abroad": {**PERCENT, "displayName": "Students from abroad"},
+                   "studying_abroad": {**PERCENT, "displayName": "Students studying abroad"},
+                   "latest_year": LATEST["latest_year"],
+                   "coming_in": {**STUDENTS, "displayName": "Coming in"},
+                   "going_abroad": {**STUDENTS, "displayName": "Going abroad"},
+                   "origin": {"semanticType": "Country", "displayName": "From"},
+                   "host": {"semanticType": "Country", "displayName": "Studying in"},
+                   "year": {"semanticType": "Year", "displayName": "Year"}},
+    })
+    latest_shares = by_region[by_region.year == by_region.year.max()].set_index("region").studying_abroad
+    rows = [region for region in latest_shares.sort_values(ascending=False).index if region != "World"] + ["World"]
+    s.chart("studying_abroad_by_region", "Heatmap", {
+        "x": {"field": "year", "dtype": "ordinal"},
+        "y": {"field": "region", "dtype": "nominal", "sortBy": json.dumps(rows)},
+        "color": {"field": "studying_abroad", "dtype": "quantitative"},
+    }, "Central Asia sends the largest share of its students abroad",
+        f"Students studying abroad as a share of each region's students in higher education (%), 2010–2024; "
+        f"{s.source(ratio)}", config={"showValueLabels": True})
+    s.chart("mobility_trend", "Line Chart", {
+        "x": {"field": "year", "dtype": "temporal"},
+        "y": {"field": "students", "dtype": "quantitative"},
+        "color": {"field": "direction", "dtype": "nominal"},
+        "column": {"field": "country", "dtype": "nominal", "sortBy": json.dumps(panels)},
+    }, "Hosts draw more students each year; China and India send more",
+        f"International students in higher education coming in and going abroad, 2010–2024; {source}")
+    s.lead = "student_mobility.map.json"
+
+    corridors = pairs.head(3)
+    focus_out = pairs[pairs.origin == focus].head(4)
+    focus_in = pairs[pairs.host == focus].head(3)
+    known = balance.dropna(subset=["net"])
+    biggest_sender, biggest_host = known.iloc[0], known.iloc[-1]
+    second_sender, second_host = known.iloc[1], known.iloc[-2]
+    central_peak = by_region[by_region.region == "Central Asia"].studying_abroad.max()
+    thousands = lambda value: f"{round(value / 1000):,},000"
+    corridor = lambda row: f"{the(row.origin, True)} to {the(row.host)} ({thousands(row.students)}, {row.year})"
     return {
-        "headline": f"{names([the(first.country, True), the(second.country)])} host the most students from abroad",
-        "dek": (f"{the(first.country, True)} hosts {thousands(first.international_students)},000 international "
-                f"students ({first.latest_year}) and {the(second.country)} {thousands(second.international_students)},000 "
-                f"({second.latest_year}), followed by {countries(top.country[2:5])}."),
+        "headline": f"{names([the(biggest_sender.country, True), the(second_sender.country)])} send the most students "
+                    f"abroad; {names([the(biggest_host.country), the(second_host.country)])} host the most",
+        "dek": (f"{the(biggest_sender.country, True)} sends {thousands(-biggest_sender.net)} more students abroad than it "
+                f"hosts, {the(second_sender.country)} {thousands(-second_sender.net)}; {the(biggest_host.country)} hosts "
+                f"{thousands(biggest_host.net)} more than it sends."),
         "answer": f"""
-**{names([the(first.country, True), the(second.country)])} host the most international students:** {thousands(first.international_students)},000 and {thousands(second.international_students)},000. The largest hosts:
+**{names([the(biggest_sender.country, True), the(second_sender.country)])} send the most students abroad, and {names([the(biggest_host.country), the(second_host.country)])} host the most.** The busiest routes are {', '.join(corridor(row) for row in corridors.itertuples())}.
 
-{bullets(top.head(5).assign(thousands=top.international_students / 1000), 'thousands', ',000', digits=0)}
+- **Net senders:** {the(biggest_sender.country)} sends {thousands(-biggest_sender.net)} more students abroad than it hosts, {the(second_sender.country)} {thousands(-second_sender.net)}.
+- **Net hosts:** {the(biggest_host.country)} hosts {thousands(biggest_host.net)} more than it sends, {the(second_host.country)} {thousands(second_host.net)}.
+- **{the(focus, True)}'s students** go mostly to {countries(focus_out.host)}; its students from abroad come mostly from {countries(focus_in.origin)}.
+- **By region,** {fmt(latest_shares['Central Asia'])}% of Central Asia's students study abroad (up to {fmt(central_peak)}% in 2022), against {fmt(latest_shares['World'])}% worldwide.
 
-These are students who crossed a border to study in higher education. The dashboard ranks the largest hosts and shows how the five largest grew since 2010; the map beside it sizes every host country by its number. Each country's latest figure from {years[0]}–{years[1]}. Source: {s.source(indicator)}.
+The map opens on {the(focus)}: choose another country to see its students coming in (blue) and going abroad (orange), and switch "Countries by" from shares to numbers for circles sized by each country's students coming in or going abroad. The heatmap follows each region's share studying abroad since 2010, and the line chart students coming in and going abroad in six countries. Hosts report where their students come from; China and some others do not, so their students from abroad are missing from the arrows. Source: {source}; inbound students by country of origin.
 """,
     }
-
 
 
 SDG_REGIONS = ("Sub-Saharan Africa", "Northern Africa and Western Asia", "Central and Southern Asia",
