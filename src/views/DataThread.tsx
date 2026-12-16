@@ -3248,7 +3248,11 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         const entryHeightUpdates: Record<string, number> = {};
         for (const element of threadScrollRef.current?.querySelectorAll<HTMLElement>('[data-thread-entry]') || []) {
             const key = element.dataset.threadEntry!;
-            if (element.offsetHeight <= 0 || (!relayout && key in measuredEntryHeights)) continue;
+            // Skip already-measured entries before reading offsetHeight:
+            // the read forces a layout, and during streaming this loop
+            // runs on every render (BUG_FINDINGS #15). The skip set is
+            // unchanged; only the order of the checks moved.
+            if ((!relayout && key in measuredEntryHeights) || element.offsetHeight <= 0) continue;
             const style = getComputedStyle(element);
             const height = Math.ceil((element.offsetHeight + parseFloat(style.marginTop || '0') + parseFloat(style.marginBottom || '0')) / 24) * 24;
             if (measuredEntryHeights[key] !== height) entryHeightUpdates[key] = height;
@@ -3258,9 +3262,14 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         for (const element of threadScrollRef.current?.querySelectorAll<HTMLElement>('[data-thread-nodes]') || []) {
             const ids = (element.dataset.threadNodes || '').split(' ').filter(Boolean);
             const key = element.dataset.threadFlowBlock;
-            if (!key || !ids.length || element.offsetHeight <= 0) continue;
+            if (!key || !ids.length) continue;
             const known = measuredFlowBlocks[key];
-            if (!known || (relayout && (Math.abs(known.height - element.offsetHeight) >= 12 || known.ids.join() !== ids.join()))) {
+            // A known block can only update on a relayout, so skip it
+            // before the offsetHeight read forces a layout (same
+            // reordering as the entry loop above).
+            if (known && !relayout) continue;
+            if (element.offsetHeight <= 0) continue;
+            if (!known || (Math.abs(known.height - element.offsetHeight) >= 12 || known.ids.join() !== ids.join())) {
                 blockUpdates[key] = { ids, height: element.offsetHeight };
             }
         }

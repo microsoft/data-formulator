@@ -362,19 +362,40 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     // Opened by a cut list's "N more": the legend panel enlarges to show every entry, over the map (which stays put).
     const [legendExpanded, setLegendExpanded] = useState(false);
     const [legendSize, setLegendSize] = useState<Size>({ width: 0, height: 0 });
+    // The legend observer is installed once per element, not rebuilt on
+    // every render (this effect previously had no dependency array -
+    // BUG_FINDINGS #15). The legend box mounts in one of three places
+    // depending on layout, so the effect re-runs each render but only
+    // touches the observer when the element actually changes.
+    const legendObserverRef = useRef<{ element: HTMLDivElement, observer: ResizeObserver } | null>(null);
     useEffect(() => {
         // Opened, the legend keeps the size it had for the layout, so its place and the controls do not move.
-        if (legendExpanded) return;
+        if (legendExpanded) {
+            legendObserverRef.current?.observer.disconnect();
+            legendObserverRef.current = null;
+            return;
+        }
         const element = legendRef.current;
-        if (!element) { setLegendSize(current => current.width || current.height ? { width: 0, height: 0 } : current); return; }
+        if (!element) {
+            legendObserverRef.current?.observer.disconnect();
+            legendObserverRef.current = null;
+            setLegendSize(current => current.width || current.height ? { width: 0, height: 0 } : current);
+            return;
+        }
+        if (legendObserverRef.current?.element === element) return;
+        legendObserverRef.current?.observer.disconnect();
         const observer = new ResizeObserver(() => {
             const box = element.getBoundingClientRect();
             const next = { width: Math.ceil(box.width), height: Math.ceil(box.height) };
             setLegendSize(current => current.width === next.width && current.height === next.height ? current : next);
         });
         observer.observe(element);
-        return () => observer.disconnect();
+        legendObserverRef.current = { element, observer };
     });
+    useEffect(() => () => {
+        legendObserverRef.current?.observer.disconnect();
+        legendObserverRef.current = null;
+    }, []);
     const zoomRef = useRef<HTMLDivElement>(null);
 
     // New data or controls (a reload, an edit) reset params that no longer apply. A param the reader set is kept; one

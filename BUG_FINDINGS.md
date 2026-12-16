@@ -29,7 +29,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Fixed locally |
 | 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Fixed locally |
 | 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Escalated as issue draft |
-| 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Confirmed in code |
+| 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Fixed locally |
 | 16 | Low–Medium | CI | CI never runs the frontend unit tests | Confirmed in code |
 | 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Plausible |
 | 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Confirmed in code |
@@ -399,6 +399,10 @@ Escalated as an issue draft, not fixed locally: the remedy is an auth-design dec
 ### Suggested Fix
 
 - Give these effects dependency arrays scoped to the inputs they actually measure, or move the measurement behind a callback ref / observer that is installed once per element.
+
+### Resolution (2026-12-16)
+
+Fixed, with the DataThread scope stated precisely. SessionMenu: the effect now depends on `[activeWorkspace]`, the workspace whose name it measures; the observer covers size changes between switches. (One accepted cosmetic edge: a late font load that changes the name's scrollWidth without resizing its box or changing the workspace no longer refreshes the overflow fade until the next switch or resize; the old per-render effect covered that incidentally.) MapView legend sizing: the observer is now installed once per element and held in a ref; the effect still runs per render but no-ops unless the legend element changes, is expanded, or disappears, and a mount-only cleanup disconnects on unmount. DataThread: deliberately NOT given a dependency array, and the improvement is narrower than this finding's wording. Entry heights can change for reasons outside the component's inputs, and the design re-measures whenever no run is active; that behavior is retained. What changed is the order of the skip checks in both measurement loops (verified outcome-identical across the full truth table in the adversarial review): already-measured entries and known flow blocks are now skipped before the `offsetHeight` read that forces layout, so during streaming renders with a stable layout signature the sweeps no longer force a reflow per entry. The two `querySelectorAll` traversals, the shelf read, and full re-measurement on idle renders remain, by design. tsc clean; 91 frontend tests pass across the MapView, SessionMenu, and thread suites.
 
 ---
 

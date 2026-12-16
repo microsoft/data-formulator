@@ -48,7 +48,12 @@ export const SessionMenu: React.FC = () => {
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
         observer?.observe(element);
         return () => observer?.disconnect();
-    });
+        // The measured element renders the active workspace's name; the
+        // ResizeObserver covers size changes between workspace switches,
+        // so the effect only needs to re-run when the workspace changes.
+        // (Previously it had no dependency array and rebuilt the observer
+        // on every render - BUG_FINDINGS #15.)
+    }, [activeWorkspace]);
     const refresh = useCallback(() => {
         listWorkspaces().then(setSessions).catch(() => { /* the list is best-effort */ });
     }, []);
