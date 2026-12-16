@@ -28,7 +28,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Fixed locally |
 | 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Fixed locally |
 | 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Fixed locally |
-| 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Confirmed in code |
+| 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Escalated as issue draft |
 | 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Confirmed in code |
 | 16 | Low–Medium | CI | CI never runs the frontend unit tests | Confirmed in code |
 | 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Plausible |
@@ -375,6 +375,10 @@ Fixed. The route now raises `ACCESS_DENIED` unless `is_local_mode()`, before the
 ### Suggested Fix
 
 - Require proof of control of the source identity before migration or cleanup (for example a credential issued with that identity, not the identifier alone), and consider defaulting `ALLOW_ANONYMOUS` off for hosted deployments.
+
+### Disposition (2026-12-16)
+
+Escalated as an issue draft, not fixed locally: the remedy is an auth-design decision (a server-issued proof token for anonymous identities, most plausibly reusing the HMAC facility in `security/code_signing.py`), and anonymous mode is a deliberate, documented profile (DEVELOPMENT.md Profile 4), so the trade-off belongs to the maintainers. Draft: `data-formulator-issue-draft-14-anonymous-migration.md`, adversarially reviewed before filing; filing is Fabio's call. The review widened the scope in two ways that the draft now carries: the session list endpoint (`GET /api/sessions/list?source_identity=`) shares the same two prefix checks in read-only form and the migration dialog depends on it, and both POST handlers log the full source identity at INFO level, writing the bearer value to the deployment's logs. One adjacent observation was flagged but explicitly NOT verified and is not part of the issue: `migrate`/`cleanup`/`list` pass `source_id` to `get_workspace_manager()` after only a `startswith` check, without `_validate_identity_value`; whether the workspace manager sanitizes it as a path component needs its own check before anyone relies on it either way.
 
 ---
 
