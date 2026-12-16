@@ -980,7 +980,7 @@ To stop the container: `docker compose down`
 
 Workspace data (uploaded files, sessions) is persisted in a Docker volume (`data_formulator_home`) so it survives container restarts.
 
-Compose publishes the port on `127.0.0.1` only and sets `DF_SINGLE_USER=1`, so you get single-user local mode (no login, all local features). To share the container with other machines, remove both: other clients then get separate anonymous workspaces instead of acting as you.
+Compose publishes the port on `127.0.0.1` only and sets `DF_SINGLE_USER=1`, so you get single-user local mode (no login, all local features). To share the container with other machines, remove both: other clients then get separate anonymous workspaces instead of acting as you. If those machines reach the container over plain HTTP, also set `DF_SESSION_COOKIE_SECURE=false`: the session cookie is Secure by default, so browsers will not store or send it over HTTP, and session-backed features (SSO and service-token flows) will not persist until you do.
 
 ### Build the image manually
 

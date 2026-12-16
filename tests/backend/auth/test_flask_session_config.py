@@ -43,3 +43,13 @@ class TestSessionConfig:
     def test_session_cookie_samesite(self):
         from data_formulator.app import app
         assert app.config["SESSION_COOKIE_SAMESITE"] == "Lax"
+
+    def test_session_cookie_secure_by_default(self, monkeypatch):
+        monkeypatch.delenv("DF_SESSION_COOKIE_SECURE", raising=False)
+        app = _reload_app()
+        assert app.config["SESSION_COOKIE_SECURE"] is True
+
+    def test_session_cookie_secure_opt_out(self, monkeypatch):
+        monkeypatch.setenv("DF_SESSION_COOKIE_SECURE", "false")
+        app = _reload_app()
+        assert app.config["SESSION_COOKIE_SECURE"] is False

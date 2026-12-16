@@ -34,7 +34,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Fixed locally |
 | 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Fixed locally |
 | 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Fixed locally |
-| 20 | Low | Auth | Flask session cookie has no `Secure` flag | Confirmed in code |
+| 20 | Low | Auth | Flask session cookie has no `Secure` flag | Fixed locally |
 | 21 | Low | Snowflake | `account` parameter unvalidated | Plausible |
 | 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Plausible |
 | 23 | Low | Infra | Version drift and small frontend / test-infra items | Confirmed in code |
@@ -512,6 +512,10 @@ The session cookie is configured with `HttpOnly` and `SameSite=Lax` only. The se
 ### Suggested Fix
 
 - Set `Secure` on the session cookie when the deployment is served over HTTPS (or unconditionally, with a documented local-HTTP exception).
+
+### Resolution (2026-12-16)
+
+Fixed. `SESSION_COOKIE_SECURE` now defaults to on, with a documented opt-out (`DF_SESSION_COOKIE_SECURE=false`) for deployments genuinely served over plain HTTP; the variable is documented in `.env.template` and in DEVELOPMENT.md's container-sharing paragraph, the one documented setup the new default affects. The flag reaches the emitted cookie through both the flask-session server-side backend and the plain cookie-session fallback, and a sweep confirms the session cookie is the only cookie the app sets, so the coverage is complete. Local browser flows are unaffected (localhost is a trustworthy origin for Secure cookies); the desktop shell's webview handling of a Secure cookie from 127.0.0.1 is unverified, though desktop local mode does not depend on the session cookie for its identity. Config-level tests pin the default and the opt-out.
 
 ---
 

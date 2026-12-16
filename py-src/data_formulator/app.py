@@ -54,6 +54,13 @@ app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024  # 500 MB
 app.config['PERMANENT_SESSION_LIFETIME'] = 60 * 60 * 24 * 365
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+# Secure by default: the session backs SSO and service-token flows, so
+# the cookie must not travel over plain HTTP. Browsers still accept
+# Secure cookies on localhost, so local development is unaffected;
+# a deployment genuinely served over plain HTTP (e.g. a trusted LAN
+# dev instance) can opt out with DF_SESSION_COOKIE_SECURE=false.
+app.config['SESSION_COOKIE_SECURE'] = os.environ.get(
+    'DF_SESSION_COOKIE_SECURE', 'true').lower() == 'true'
 
 # Server-side session via flask-session (filesystem / cachelib backend).
 # Stores SSO tokens + service tokens without hitting the 4 KB cookie limit.
