@@ -166,6 +166,29 @@ def reject_credentials_path_in_hosted_mode(params: dict[str, Any]) -> None:
         )
 
 
+def reject_aws_profile_in_hosted_mode(params: dict[str, Any]) -> None:
+    """Refuse a user-supplied ``aws_profile`` outside local mode.
+
+    The profile name selects credentials from the server process's own
+    ``~/.aws/credentials`` and ``~/.aws/config``, including SSO profiles.
+    In a hosted (multi-user) deployment, accepting it would let any user
+    who can create a connector run queries as any AWS identity configured
+    for the server, and probe which profiles exist. Hosted deployments
+    should authenticate with credentials issued for the individual user.
+    """
+    if not params.get("aws_profile"):
+        return
+    from data_formulator.auth.identity import is_local_mode
+
+    if not is_local_mode():
+        raise ValueError(
+            "aws_profile is not available in hosted (multi-user) mode: "
+            "it would select credentials from the server's own AWS "
+            "configuration. Supply per-user AWS credentials, or run "
+            "in local mode."
+        )
+
+
 def _merge_source_metadata(
     table_metadata: "TableMetadata",
     source_meta: dict[str, Any],

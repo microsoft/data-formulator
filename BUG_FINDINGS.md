@@ -23,7 +23,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Fixed (runtime-verified on Node v26.13.0) |
 | 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Issue drafted (not filed) |
 | 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Fixed locally |
-| 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Confirmed in code |
+| 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Fixed locally |
 | 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Confirmed in code |
 | 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Confirmed in code |
 | 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Plausible |
@@ -255,6 +255,10 @@ Fixed per the first suggestion. `_validate_connection_string_endpoints()` in `az
 
 - Disable or hide `aws_profile` when `not is_local_mode()`, or restrict it to an allowlist of profiles configured by the server operator.
 - In managed mode, prefer credentials issued for the individual user (for example via the per-user credential vault) over server-side shared profiles.
+
+### Resolution (2026-12-16)
+
+Fixed per the first suggestion, mirroring finding 2's gate: `reject_aws_profile_in_hosted_mode()` in `external_data_loader.py` refuses a non-empty `aws_profile` when `not is_local_mode()`, and `AthenaDataLoader.__init__` calls it before anything else. Adversarial review confirmed Athena is the only loader where a user parameter names an entry in the server's own credential store (tree-wide sweep; the S3 loader's ambient default chain and Azure Blob's `credential_chain` selector grant no identity a user could not already invoke and stay as-is). Disclosures: the gate's advice names per-user credentials or local mode only, because this loader has no default-credential-chain fallback (with neither a profile nor explicit keys it requires the keys). Migration effect, same as finding 2: a hosted deployment with saved Athena connectors that use `aws_profile` will fail construction on reconnect, and the auto-reconnect path clears the stored credentials after retries; operator-configured shared connectors are not exempt. Local mode is untouched. 3 new tests pass.
 
 ---
 

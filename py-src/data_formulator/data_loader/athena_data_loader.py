@@ -7,7 +7,7 @@ import boto3
 import botocore.exceptions
 from pyarrow import fs as pa_fs
 
-from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name
+from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name, reject_aws_profile_in_hosted_mode
 from data_formulator.data_loader import probe_utils
 from typing import Any
 
@@ -108,6 +108,7 @@ class AthenaDataLoader(ExternalDataLoader):
     AUTH_GUIDE = "athena.md"
 
     def __init__(self, params: dict[str, Any]):
+        reject_aws_profile_in_hosted_mode(params)
         self.params = params
 
         # Extract parameters
