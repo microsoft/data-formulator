@@ -35,7 +35,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Fixed locally |
 | 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Fixed locally |
 | 20 | Low | Auth | Flask session cookie has no `Secure` flag | Fixed locally |
-| 21 | Low | Snowflake | `account` parameter unvalidated | Plausible |
+| 21 | Low | Snowflake | `account` parameter unvalidated | Fixed locally |
 | 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Plausible |
 | 23 | Low | Infra | Version drift and small frontend / test-infra items | Confirmed in code |
 | 24 | Medium | Infra | Dockerfile omits `vite-plugins/`, so the documented Docker build fails | Runtime-checked |
@@ -532,6 +532,10 @@ Fixed. `SESSION_COOKIE_SECURE` now defaults to on, with a documented opt-out (`D
 ### Suggested Fix
 
 - Validate `account` against the expected Snowflake account format, as `database` and `schema` are already validated.
+
+### Resolution (2026-12-16)
+
+Fixed, with the premise corrected. `database` and `schema` are not validated; they are normalized by `_normalize_ident` and made safe by double-quoting at emission. `account` cannot be protected that way: it is not a SQL identifier but a value the connector builds a host from, so an allowlist is the only available mechanism. The constructor now rejects any account that is not dot-separated alphanumeric segments (hyphens and underscores allowed inside segments), which covers the documented forms (org-account, bare locator, locator with region and cloud segments, privatelink), plus a specific rejection of values ending in `.snowflakecomputing.com`, the common paste-the-hostname mistake (the bare string `snowflakecomputing.com` without a leading label still passes the shape check and simply fails to connect). The check runs in the loader's only connection path, before connecting. Consistent with this finding's restraint, no SSRF claim is made or closed: the validation guarantees the value can only ever become a subdomain chain under Snowflake's own domain. 21 tests pass in the loader's suite, 13 of them new.
 
 ---
 
