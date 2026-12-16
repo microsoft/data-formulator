@@ -41,7 +41,7 @@ export interface Scene {
     fitVersion?: number;
     /** Floating panels ([x0, y0, x1, y1] in pixels): the map may nudge aside, but stays naturally sized. */
     obstacles?: [number, number, number, number][];
-    /** The title and subtitle's box: unlike the panels it has no backing, so a street map's names must leave it clear. */
+    /** The title and subtitle's box: only a faint wash backs it, so the fit makes room for it and a street map's names leave it clear. */
     title?: [number, number, number, number];
     /**
      * Finer boundaries for the scale being drawn (`worldWidth`: the projected width of 360°): the same regions with
@@ -1262,7 +1262,7 @@ export class MapRenderer {
         const obstacles = scene.obstacles ?? [];
         const framing = JSON.stringify([name, view.center, view.zoom, view.rotate, view.area, view.streets, this.width, this.height,
             scene.geography?.name, scene.fitVersion ?? 0]);
-        const key = JSON.stringify([framing, obstacles]);
+        const key = JSON.stringify([framing, obstacles, scene.title]);
         // Panels that resize (a legend gaining a line as a slider steps) move a map the viewer has not touched; once
         // they have zoomed or panned, their view stays, and the panels' new places count at the next refit.
         // Moved by the viewer: away from where the fit itself left it (a tiled map opens zoomed in, which is not a move).
@@ -1278,7 +1278,7 @@ export class MapRenderer {
         this.fitted = fitted;
         const tiled = name === 'mercator' && !!streetTiles(view);
         const shape = fitted && collision && (obstacles.length || tiled) ? this.fitShape(projection, fitted, collision) : null;
-        const placed = shape && this.placeAround(shape, obstacles, tiled);
+        const placed = shape && this.placeAround(shape, obstacles, tiled, scene.title);
         if (placed) projection.scale(placed.scale).translate([placed.tx, placed.ty]);
         else if (fitted && tiled) this.snapFitToTileLevel(projection, fitted);
         this.base = {
@@ -1320,7 +1320,7 @@ export class MapRenderer {
             const places = this.dataPlaces(projection);
             return arrangements.map(boxes => {
                 const tiled = viewProjection(scene.view) === 'mercator' && !!streetTiles(scene.view);
-                const placed = shape && (boxes.length || tiled) ? this.placeAround(shape, boxes, tiled) : null;
+                const placed = shape && (boxes.length || tiled) ? this.placeAround(shape, boxes, tiled, scene.title) : null;
                 const { scale, tx, ty } = placed ?? { scale: scale0, tx: tx0, ty: ty0 };
                 const k = scale / scale0;
                 const inside = ([x, y]: [number, number]) => {
@@ -1515,9 +1515,11 @@ export class MapRenderer {
      * charged for the data it hides (under a panel or past the panel's edge), for shrinking the map, and for moving
      * it off its natural place: a map shrinks a little or slides aside to clear a panel when that shows data, and
      * keeps its natural fit when the panels only cover empty land. A tiled map (street tiles) takes the whole tile level
-     * below its natural zoom, so its data stays framed; it slides to clear the panels.
+     * below its natural zoom, so its data stays framed; it slides to clear the panels. The title is no panel to read
+     * through: data under it counts as data cropped, so the map makes room for it wherever it can.
      */
-    private placeAround(shape: FitShape, obstacles: [number, number, number, number][], tiled = false): { scale: number; tx: number; ty: number } {
+    private placeAround(shape: FitShape, obstacles: [number, number, number, number][], tiled = false,
+        title?: [number, number, number, number]): { scale: number; tx: number; ty: number } {
         const { scale, translate: [tx, ty] } = shape;
         const [bx0, by0, bx1, by1] = shape.bounds;
         // The data's middle on screen: the map shrinks about it.
@@ -1527,7 +1529,9 @@ export class MapRenderer {
         const step = Math.max(1, Math.floor(shape.outline.length / 1200));
         const outline = shape.outline.filter((_, index) => index % step === 0).map(([ux, uy]) => [ux * scale + tx - cx, uy * scale + ty - cy] as const);
         const margin = 6;
-        // Data under a panel, and (counting for more: out of reach until panned) past the panel's edge.
+        const under = (x: number, y: number, [x0, y0, x1, y1]: [number, number, number, number]) =>
+            x >= x0 - margin && x <= x1 + margin && y >= y0 - margin && y <= y1 + margin;
+        // Data under a panel, and (counting for more: out of reach until panned, or under the title) past the panel's edge.
         const hidden = (factor: number, dx: number, dy: number) => {
             if (!outline.length) return 0;
             let covered = 0;
@@ -1535,8 +1539,8 @@ export class MapRenderer {
             for (const [ox, oy] of outline) {
                 const x = cx + ox * factor + dx;
                 const y = cy + oy * factor + dy;
-                if (x < 2 || x > this.width - 2 || y < 2 || y > this.height - 2) cropped++;
-                else if (obstacles.some(([x0, y0, x1, y1]) => x >= x0 - margin && x <= x1 + margin && y >= y0 - margin && y <= y1 + margin)) covered++;
+                if (x < 2 || x > this.width - 2 || y < 2 || y > this.height - 2 || (title && under(x, y, title))) cropped++;
+                else if (obstacles.some(box => under(x, y, box))) covered++;
             }
             return (covered + PLACE_CROP_COST * cropped) / outline.length;
         };

@@ -67,9 +67,8 @@ export const ShareDialog: FC<{ open: boolean; onClose: () => void; target: ViewT
     const sharesOnline = useSelector((state: DataFormulatorState) => !!state.serverConfig.SHARE_LINKS);
     const [picture, setPicture] = useState<Picture | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
-    // The card's shape (the one the picture fills best until one is picked) and words (its title to start with).
-    // Maps already show their title inside the picture, so leave the footer caption blank unless edited;
-    // file names and share metadata still fall back to `title`.
+    // The card's shape (the one the picture fills best until one is picked) and words: its title to start with, none for
+    // a map, whose picture shows its title already (its file name and share metadata still take the title).
     const initialWords = target.kind === 'map' ? '' : title;
     const [shape, setShape] = useState<CardShape | undefined>(undefined);
     const [words, setWords] = useState(initialWords);
@@ -83,7 +82,7 @@ export const ShareDialog: FC<{ open: boolean; onClose: () => void; target: ViewT
         if (!open) return;
         setPicture(null); setFailure(null); setCard(null); setShape(undefined); setWords(initialWords); setSettledWords(initialWords);
         setOnline({ step: 'idle' }); setCopied(false); setRound(value => value + 1);
-    }, [open, initialWords]);
+    }, [open]);
     // A map can take any shape: it is drawn for the card's, shortened to the map (a card that fits it then fits the
     // map), and drawn again when the shape changes. Other pictures keep their own.
     const isMap = target.kind === 'map';

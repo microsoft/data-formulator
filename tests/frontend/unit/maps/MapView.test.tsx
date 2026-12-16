@@ -875,6 +875,26 @@ it('slides or shrinks the map off data a panel would hide, rather than drawing u
     }
 });
 
+it('makes room for the title over data a panel would only partly hide', () => {
+    const grid = Array.from({ length: 100 }, (_, index) => ({ lon: -120 + (index % 10) * 6, lat: 10 + Math.floor(index / 10) * 5.5 }));
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator' }, data: { d: { values: grid } },
+        layers: [{ id: 'p', type: 'points', data: 'd', lon: 'lon', lat: 'lat' }] })).spec!;
+    const title: [number, number, number, number] = [16, 12, 316, 60];
+    const scene = (titled: boolean): Scene => ({ view: spec.view, geography: null, models: spec.layers.map(layer => buildLayer(spec, layer, { d: grid }, {}, {})),
+        selection: null, hidden: {}, highlight: null, interactive: true, title: titled ? title : undefined });
+    const renderer = new MapRenderer(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), document.createElement('canvas'),
+        { onHover: () => {}, onClick: () => {} });
+    try {
+        // As a panel the title box may cover a corner of the data; as the title it is kept clear.
+        const [panel] = renderer.measureLayouts(scene(false), 900, 600, [[title]]);
+        const [titled] = renderer.measureLayouts(scene(true), 900, 600, [[title]]);
+        expect(panel!.covered).toBeGreaterThan(0);
+        expect(titled!.covered).toBe(0);
+    } finally {
+        renderer.destroy();
+    }
+});
+
 it('shares one colour ramp between layers that split a field by a filter, but not between different ramps', async () => {
     const rows = pipelineRows.map((row, index) => ({ ...row, high: 20 + index * 10 }));
     const layers = (dryDomain: [number, number]) => parseMapSpec(JSON.stringify({ data: { d: { values: rows } }, layers: [
@@ -1023,23 +1043,6 @@ it('puts a still picture\'s legend in a thin strip under the map, not over it', 
     expect(container.querySelector('[data-map-view]')!.contains(strip)).toBe(false);
     unmount();
     panelSize = { width: 900, height: 600 };
-});
-
-it('places a still picture\'s title and subtitle above the map rather than over it', async () => {
-    const titled = { ...map, subtitle: 'Across countries' };
-    const { container, unmount } = render(<MapView spec={titled} data={{ d: rows }} geoSets={{ countries }} still legendBelow />);
-    await flush();
-    const stillRoot = container.querySelector('[data-map-still]') as HTMLElement;
-    const header = container.querySelector('[data-map-header]') as HTMLElement;
-    const view = container.querySelector('[data-map-view]') as HTMLElement;
-    expect(header).not.toBeNull();
-    expect(within(header).getByRole('heading', { name: 'Indicators' })).toBeInTheDocument();
-    expect(within(header).getByText('Across countries')).toBeInTheDocument();
-    // The header sits in the still column above the map canvas, not inside [data-map-view].
-    expect(view.contains(header)).toBe(false);
-    expect(header.compareDocumentPosition(view) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(stillRoot.firstElementChild).toBe(header);
-    unmount();
 });
 
 it('folds the legend into a chip on a small interactive map, and keeps a compact one in a small still picture', async () => {

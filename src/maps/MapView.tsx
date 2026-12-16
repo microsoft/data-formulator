@@ -58,8 +58,8 @@ export interface MapViewProps {
      */
     still?: boolean;
     /**
-     * With `still`: the title and subtitle sit above the map and the legends, source and boundaries credit sit in a thin
-     * strip under the map instead of floating over it, so a picture's map is whole and uncovered.
+     * With `still`: the legends, source and boundaries credit in a thin strip under the map instead of a card over it,
+     * so a picture's map is whole and uncovered.
      */
     legendBelow?: boolean;
     /**
@@ -317,7 +317,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         });
         observer.observe(element);
         return () => observer.disconnect();
-    }, [spec.title, spec.subtitle, interactive, below]);
+    }, [spec.title, spec.subtitle, interactive]);
     const widgetsRef = useRef<HTMLDivElement>(null);
     const sideRef = useRef<HTMLDivElement>(null);
     const widgetsOverflow = useRealOverflow(widgetsRef);
@@ -455,8 +455,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const timeControlIndex = spec.controls.findIndex((control, index) => control.type === 'slider' && isTimeLike(control, domains[index] ?? []));
     const columnControls = spec.controls.filter((control, index) => index !== timeControlIndex && control.type !== 'details' && control.type !== 'stats');
     const sideControls = spec.controls.filter(control => control.type === 'details' || control.type === 'stats');
-    const hasOverlayHeader = panels && !below && (spec.title || spec.subtitle);
-    const headerHeight = hasOverlayHeader ? measuredHeader.height + 4 : 0;
+    const headerHeight = panels && (spec.title || spec.subtitle) ? measuredHeader.height + 4 : 0;
     // Where the title sits (top 12, left 16; see the header below), for the street map's names to keep clear of.
     const titleBox = useMemo<[number, number, number, number] | undefined>(() => headerHeight && measuredHeader.width
         ? [16, 12, 16 + measuredHeader.width, 12 + measuredHeader.height] : undefined, [headerHeight, measuredHeader.width, measuredHeader.height]);
@@ -733,7 +732,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     // Choose the layout: when the map opens, when what it shows changes (its projection, layers, data, controls,
     // legend, title), or when the panel is resized by more than a third; never on a filter, a frame, or a zoom.
     const decisionKey = JSON.stringify([fitVersion, viewProjection(spec.view), spec.view.area, spec.view.streets,
-        spec.view.center, spec.view.zoom, spec.view.rotate, pin ?? 'auto', controlsKey, hasLegendCard, footerLine, !!hasOverlayHeader]);
+        spec.view.center, spec.view.zoom, spec.view.rotate, pin ?? 'auto', controlsKey, hasLegendCard, footerLine, !!(spec.title || spec.subtitle)]);
     useLayoutEffect(() => {
         const renderer = rendererRef.current;
         const container = containerRef.current;
@@ -746,7 +745,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             const box = element?.getBoundingClientRect();
             return box && box.width > 0 && box.height > 0 ? { width: Math.ceil(box.width), height: Math.ceil(box.height) } : null;
         };
-        const header = hasOverlayHeader ? measure(headerRef.current) ?? { width: 280, height: spec.title && spec.subtitle ? 44 : 24 } : null;
+        const hasHeader = !!(spec.title || spec.subtitle);
+        const header = hasHeader ? measure(headerRef.current) ?? { width: 280, height: spec.title && spec.subtitle ? 44 : 24 } : null;
         const elements = Array.from(widgetsRef.current?.querySelectorAll<HTMLElement>('[data-map-item]') ?? []);
         const items = rowOrder.map((item, index) => ({ width: preferredWidths[index], minWidth: minimumWidths[index],
             height: elements[index]?.offsetHeight || ESTIMATED_HEIGHT[item === 'timeline' ? 'timeline' : item.type] || ESTIMATED_HEIGHT.select }));
@@ -757,7 +757,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         const zoomBox: PanelBox = zoom && zoom.width > 0
             ? [zoom.left - origin.left, zoom.top - origin.top, zoom.right - origin.left, zoom.bottom - origin.top].map(Math.round) as PanelBox
             : [size.width - EDGE - 34, size.height - bottomRight - reserveBottomRight - 170, size.width - EDGE, size.height - bottomRight - reserveBottomRight];
-        const scene: Scene = { view: spec.view, geography: basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion };
+        const scene: Scene = { view: spec.view, geography: basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion,
+            title: header ? [EDGE, 12, EDGE + header.width, 12 + header.height] : undefined };
         const next = chooseLayout({
             width: size.width, height: size.height, header, items, legend, stats, fixed: interactive ? [zoomBox] : [], creditLine: creditLines, reserveTopRight, bottomRight, pin,
             timelineOnly: rowOrder.length === 1 && rowOrder[0] === 'timeline',
@@ -871,9 +872,11 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         <svg ref={svgRef} role="img" aria-label={spec.title ?? t('map.map')} style={{ position: 'absolute', inset: 0, touchAction: 'none' }} />
         <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
 
-        {/* Only the title's line shares the top with the host's buttons; the subtitle below them runs the full width. */}
-        {hasOverlayHeader && <Box ref={headerRef} data-map-header data-map-obstacle sx={{ position: 'absolute', top: 12, left: 16, width: 'fit-content',
-            maxWidth: 'calc(100% - 32px)', pointerEvents: 'none' }}>
+        {/* Only the title's line shares the top with the host's buttons; the subtitle below them runs the full width. A soft
+            wash of the map's background keeps the words readable over whatever the fit could not move off them. */}
+        {panels && (spec.title || spec.subtitle) && <Box ref={headerRef} data-map-header data-map-obstacle sx={{ position: 'absolute', top: 12, left: 16, width: 'fit-content',
+            maxWidth: 'calc(100% - 32px)', pointerEvents: 'none', borderRadius: '6px',
+            bgcolor: alpha(style.background, 0.72), boxShadow: `0 0 10px 6px ${alpha(style.background, 0.72)}` }}>
             {spec.title && <Typography component="h2" sx={{ fontSize: '1.05rem', fontWeight: 650, color: titleInk?.primary ?? 'text.primary', lineHeight: 1.3,
                 maxWidth: reserveTopRight && size.width ? size.width - 16 - reserveTopRight : undefined,
                 fontFamily: titleInk?.font, letterSpacing: '-0.005em', textShadow: titleHalo }}>{spec.title}</Typography>}
@@ -1032,11 +1035,6 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     // A still picture's legends under the map: one thin row, its notes (source, boundaries) at the end.
     const notes = !!spec.source || worldBoundaries || !!footer;
     return <Box data-map-still sx={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', bgcolor: style.background, color: 'text.primary' }}>
-        {panels && (spec.title || spec.subtitle) && <Box ref={headerRef} data-map-header sx={{ px: 2, pt: 1.5, pb: 0.75, flexShrink: 0 }}>
-            {spec.title && <Typography component="h2" sx={{ fontSize: '1.05rem', fontWeight: 650, color: titleInk?.primary ?? 'text.primary', lineHeight: 1.3,
-                fontFamily: titleInk?.font, letterSpacing: '-0.005em' }}>{spec.title}</Typography>}
-            {spec.subtitle && <Typography sx={{ fontSize: '0.8rem', color: titleInk?.secondary ?? 'text.secondary', fontFamily: titleInk?.font }}>{spec.subtitle}</Typography>}
-        </Box>}
         <Box sx={{ flex: 1, minHeight: 0, position: 'relative' }}>{mapBox}</Box>
         {(hasLegendItems || worldBoundaries || !!spec.source) && <Box data-map-strip sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', columnGap: 3, rowGap: 1,
             mx: 2, pt: 1, pb: 1.25, borderTop: '1px solid', borderColor: 'divider' }}>
