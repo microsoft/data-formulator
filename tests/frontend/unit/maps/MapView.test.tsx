@@ -1025,6 +1025,23 @@ it('puts a still picture\'s legend in a thin strip under the map, not over it', 
     panelSize = { width: 900, height: 600 };
 });
 
+it('places a still picture\'s title and subtitle above the map rather than over it', async () => {
+    const titled = { ...map, subtitle: 'Across countries' };
+    const { container, unmount } = render(<MapView spec={titled} data={{ d: rows }} geoSets={{ countries }} still legendBelow />);
+    await flush();
+    const stillRoot = container.querySelector('[data-map-still]') as HTMLElement;
+    const header = container.querySelector('[data-map-header]') as HTMLElement;
+    const view = container.querySelector('[data-map-view]') as HTMLElement;
+    expect(header).not.toBeNull();
+    expect(within(header).getByRole('heading', { name: 'Indicators' })).toBeInTheDocument();
+    expect(within(header).getByText('Across countries')).toBeInTheDocument();
+    // The header sits in the still column above the map canvas, not inside [data-map-view].
+    expect(view.contains(header)).toBe(false);
+    expect(header.compareDocumentPosition(view) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(stillRoot.firstElementChild).toBe(header);
+    unmount();
+});
+
 it('folds the legend into a chip on a small interactive map, and keeps a compact one in a small still picture', async () => {
     panelSize = { width: 360, height: 260 };
     const interactive = render(<MapView spec={map} data={{ d: rows }} geoSets={{ countries }} />);

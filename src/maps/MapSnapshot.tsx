@@ -63,6 +63,35 @@ async function inlineTiles(element: HTMLElement) {
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+export interface SnapshotCropInput {
+    bounds: [number, number, number, number];
+    viewTop: number;
+    mapHeight: number;
+    totalHeight: number;
+    headerInView: boolean;
+    titleEnd: number;
+}
+
+/**
+ * Compute the vertical `[top, bottom]` CSS-pixel bands to preserve when cropping empty margin above and below a
+ * fitted map while keeping the header band (above or inside the view) and the bottom legend strip intact.
+ */
+export function keptSnapshotRows({ bounds, viewTop, mapHeight, totalHeight, headerInView, titleEnd }: SnapshotCropInput): [number, number][] | null {
+    const mapTop = Math.max(titleEnd, Math.floor(bounds[1]) - 12);
+    const mapBottom = Math.min(mapHeight, Math.ceil(bounds[3]) + 12);
+    if (mapBottom <= mapTop || (mapTop - titleEnd) + (mapHeight - mapBottom) < 24) return null;
+    const rows: [number, number][] = [];
+    if (headerInView) {
+        if (titleEnd > 0) rows.push([0, titleEnd]);
+        rows.push([mapTop, mapBottom]);
+    } else {
+        if (viewTop > 0) rows.push([0, viewTop]);
+        rows.push([viewTop + mapTop, viewTop + mapBottom]);
+    }
+    if (viewTop + mapHeight < totalHeight) rows.push([viewTop + mapHeight, totalHeight]);
+    return rows;
+}
+
 export const MapSnapshot: FC<{
     /** The map's session path, `files/<name>.map.json`. */
     path: string;
@@ -117,20 +146,29 @@ export const MapSnapshot: FC<{
         };
     }, []);
     /**
-     * The rows (CSS pixels) of the picture to keep: the title, the map's own rows, and what is under the map (the
-     * legends), leaving out the empty bands a map fitted by its width leaves above and below it. Null keeps all.
+     * The rows (CSS pixels) of the picture to keep: the title band above the map, the map's own rows, and what is
+     * under the map (the legends), leaving out the empty bands a map fitted by its width leaves above and below it.
+     * Null keeps all.
      */
     const keptRows = (element: HTMLElement): [number, number][] | null => {
         const bounds = drawn.current?.fittedBounds();
         const view = element.querySelector<HTMLElement>('[data-map-view]');
         if (!bounds || !view) return null;
         const header = element.querySelector<HTMLElement>('[data-map-header]');
-        const titleEnd = header ? header.offsetTop + header.offsetHeight + 8 : 0;
-        const mapHeight = view.clientHeight;
-        const mapTop = Math.max(titleEnd, Math.floor(bounds[1]) - 12);
-        const mapBottom = Math.min(mapHeight, Math.ceil(bounds[3]) + 12);
-        if (mapBottom <= mapTop || (mapTop - titleEnd) + (mapHeight - mapBottom) < 24) return null;
-        return [[0, titleEnd], [mapTop, mapBottom], [mapHeight, element.offsetHeight]];
+        const elementTop = element.getBoundingClientRect().top;
+        const viewRect = view.getBoundingClientRect();
+        const headerInView = !!(header && view.contains(header));
+        const viewTop = headerInView ? 0 : viewRect.top > elementTop
+            ? Math.round(viewRect.top - elementTop) : (header?.offsetHeight ?? 0);
+        const titleEnd = headerInView ? header!.offsetTop + header!.offsetHeight + 8 : 0;
+        return keptSnapshotRows({
+            bounds,
+            viewTop,
+            mapHeight: view.clientHeight,
+            totalHeight: element.offsetHeight,
+            headerInView,
+            titleEnd,
+        });
     };
     /** The picture with only `rows` of it, one under another. */
     const keepRows = (canvas: HTMLCanvasElement, rows: [number, number][]) => {
