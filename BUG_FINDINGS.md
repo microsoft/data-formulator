@@ -20,7 +20,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 3 | Medium | Socrata | `dataset_id` over-scan, no validation, SoQL `nan`/`inf`, domain parsing | Confirmed in code |
 | 4 | Medium | Frontend | `MapView` `useRealOverflow` recreates `ResizeObserver` every render | Confirmed in code |
 | 5 | Low–Medium | CKAN | Unescaped quotes in Solr `fq` (sort half cleared on review) | Partially fixed |
-| 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Plausible mechanism |
+| 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Fixed (runtime-verified on Node v26.13.0) |
 | 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Runtime-checked |
 | 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Confirmed in code |
 | 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Confirmed in code |
@@ -181,6 +181,10 @@ Validation notes (2026-12-15), which narrow this finding:
 - Configure a clean `localStorage` shim in `tests/frontend/setup.ts` or pass `--no-experimental-webstorage` / upgrade Vitest/jsdom to a version that isolates Node's Web Storage API.
 - Guard the import-time access at `src/app/dfSlice.tsx:578` the way the same file already guards its other `localStorage` accesses.
 - Pin the supported Node range (`engines` / `.nvmrc`) so the forward-compatibility gap is explicit; see finding 23.
+
+### Resolution (2026-12-16, adversarial review)
+
+Fixed and runtime-verified on Node v26.13.0 (the reported version): the failure reproduced verbatim before the fix (`TypeError` at `dfSlice.tsx:578` during collection) and the suite runs after it. `tests/frontend/setup.ts` now probes the ambient storage and, when it is missing or unusable, installs an in-memory `MemoryStorage`; `dfSlice.tsx` reads the stored model id through a guarded helper matching the file's existing pattern. Two corrections to the original framing, both from the review: (1) the mechanism is that Vitest does not populate the storage globals from the jsdom window in this version, so on Node 25+ the global test code sees is Node's own unusable one — there is no jsdom storage to restore, and the in-memory implementation is the operative path; (2) `MemoryStorage` stores entries out-of-band and exposes them through a proxy, because repo code enumerates cache keys with `Object.keys(localStorage)` (`liveDataPick.ts`) and entry names must not collide with Storage members. The Node-range pin stays with finding 23, which owns it. Closing this finding does not close finding 19: the production-code cluster of unguarded storage accesses remains open there; the shim only restores the test side to the status quo the pinned toolchain always had.
 
 ---
 

@@ -568,6 +568,13 @@ export interface DataFormulatorState {
     starterQuestionsStatus: { [tableId: string]: 'idle' | 'loading' | 'error' };
 }
 
+function readStoredSelectedModelId(): string | undefined {
+    try {
+        return localStorage.getItem('df_selected_model') || undefined;
+    } catch { /* localStorage unavailable */ }
+    return undefined;
+}
+
 // Define the initial state using that type
 const initialState: DataFormulatorState = {
     __stateVersion: DF_STATE_VERSION,
@@ -575,7 +582,7 @@ const initialState: DataFormulatorState = {
     identity: { type: 'browser', id: getBrowserId() },
     globalModels: [],
     models: [],
-    selectedModelId: localStorage.getItem('df_selected_model') || undefined,
+    selectedModelId: readStoredSelectedModelId(),
     testedModels: [],
 
     inputTables: [],
