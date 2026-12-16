@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 import urllib.parse
@@ -64,6 +65,7 @@ def normalize_portal_domain(value: Any) -> str:
     host = (parsed.hostname or "").lower()
     if (parsed.scheme != "https" or parsed.username or parsed.password
             or parsed.port not in (None, 443) or parsed.path not in ("", "/")
+            or parsed.query or parsed.fragment
             or "." not in host):
         raise ValueError("Enter a portal domain such as data.cityofnewyork.us, without a path or a port.")
     return host
@@ -96,10 +98,17 @@ def _soql_literal(value: Any, column: "_Column") -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if column.kind == "number":
+        if isinstance(value, int):
+            # Exact path: routing a large int through float() would
+            # silently round it before it reaches the SoQL literal.
+            return str(value)
         try:
-            return str(int(value)) if float(value).is_integer() else repr(float(value))
+            number = float(value)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Filter {column.name!r} expects a number, not {value!r}.") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"Filter {column.name!r} expects a finite number, not {value!r}.")
+        return str(int(number)) if number.is_integer() else repr(number)
     return "'" + str(value).replace("'", "''") + "'"
 
 
@@ -219,7 +228,12 @@ class SocrataDataLoader(ExternalDataLoader):
     # -- Catalog --------------------------------------------------------------
 
     def test_connection(self) -> bool:
-        self._catalog_page(0, 1)
+        if self.dataset_id:
+            # Validate the pinned dataset itself, like the CKAN loader does;
+            # a catalog probe alone would pass a nonexistent dataset id.
+            self._dataset(self.dataset_id)
+        else:
+            self._catalog_page(0, 1)
         return True
 
     def _catalog_page(self, offset: int, limit: int, query: str | None = None) -> dict[str, Any]:
@@ -236,6 +250,27 @@ class SocrataDataLoader(ExternalDataLoader):
 
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         needle = (table_filter or "").strip()
+        if self.dataset_id:
+            # Fetch the pinned dataset directly instead of scanning the
+            # catalog: the scan caps at _CATALOG_MAX_DATASETS, so a valid
+            # pin past that offset silently listed nothing. The entry is
+            # built from the same fields the catalog path uses (dataset
+            # name, description, updated instant), keeping the shape the
+            # catalog consumers already receive.
+            _columns, info = self._dataset(self.dataset_id)
+            metadata: dict[str, Any] = {"dataset_id": self.dataset_id}
+            if info["name"] and info["name"] != self.dataset_id:
+                metadata["display_name"] = info["name"]
+            if info["description"]:
+                metadata["description"] = info["description"]
+            if info.get("updated_at"):
+                metadata["updated_at"] = info["updated_at"]
+            if needle:
+                haystack = " ".join([self.dataset_id, info["name"], info["description"]]).lower()
+                if needle.lower() not in haystack:
+                    return []
+            return [{"name": self.dataset_id, "table_key": self.dataset_id,
+                     "path": [self.dataset_id], "metadata": metadata}]
         tables: list[dict[str, Any]] = []
         offset = 0
         while True:
