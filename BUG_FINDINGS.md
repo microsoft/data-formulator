@@ -27,7 +27,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Fixed locally |
 | 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Fixed locally |
 | 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Fixed locally |
-| 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Confirmed in code |
+| 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Fixed locally |
 | 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Confirmed in code |
 | 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Confirmed in code |
 | 16 | Low–Medium | CI | CI never runs the frontend unit tests | Confirmed in code |
@@ -351,6 +351,10 @@ Fixed, and the verification changed the finding's stated effect. Every interpola
 ### Suggested Fix
 
 - Gate the route with `is_local_mode()`, as the comparable routes already do, and do not return the server's absolute home path to a remote caller.
+
+### Resolution (2026-12-16)
+
+Fixed. The route now raises `ACCESS_DENIED` unless `is_local_mode()`, before the backend check and before any filesystem or subprocess work; `ACCESS_DENIED` is one of the three codes this app's error contract maps to a real HTTP status (403). Two recorded decisions from the adversarial review. First, the route still returns the home path in local mode: the caller there is the machine's owner and the path is the feature's confirmation, so the suggested fix's second half is taken as "no remote caller receives it", which the gate now guarantees, rather than removing the return. (The frontend constant for this endpoint currently has no call site in `src/`.) Second, a systemic residual, not specific to this route: `is_local_mode()` is also true when an operator sets `DF_SINGLE_USER=1` on a non-loopback host, a mode whose startup warning states that every client that can reach the server acts as the local user; a local-mode instance behind a reverse proxy inherits the same exposure at every `is_local_mode()` gate in the app (logs, model endpoints, browser, connector dialogs), so it is recorded here once for the whole class rather than fixed route by route. A sweep of the routes package found no other ungated subprocess or home-path disclosure. 3 new tests.
 
 ---
 

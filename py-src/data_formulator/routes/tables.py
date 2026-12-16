@@ -15,7 +15,7 @@ from data_formulator.error_handler import json_ok
 from data_formulator.errors import AppError, ErrorCode
 import pandas as pd
 from pathlib import Path
-from data_formulator.auth.identity import get_identity_id
+from data_formulator.auth.identity import get_identity_id, is_local_mode
 from data_formulator.datalake.workspace import Workspace
 from data_formulator.workspace_factory import get_workspace as _create_workspace
 from data_formulator.datalake.parquet_utils import sanitize_table_name as parquet_sanitize_table_name, safe_data_filename, normalize_dtype_to_app_type, df_to_safe_records
@@ -472,6 +472,15 @@ def open_workspace():
     from flask import current_app
     from data_formulator.datalake.workspace import get_data_formulator_home
     import subprocess, platform
+
+    # Opening a file manager on the server and disclosing its home
+    # path are local-machine affordances. The backend check below is
+    # not a substitute: 'local' is the default backend and is also
+    # what anonymous hosted deployments run (BUG_FINDINGS #13). The
+    # comparable routes (logs, model endpoints, browser) all gate on
+    # is_local_mode().
+    if not is_local_mode():
+        raise AppError(ErrorCode.ACCESS_DENIED, "Workspace folder access is only available in local mode")
 
     if current_app.config.get('CLI_ARGS', {}).get('workspace_backend', 'local') != 'local':
         raise AppError(ErrorCode.INVALID_REQUEST, "Workspace folder access is only available for local backend")
