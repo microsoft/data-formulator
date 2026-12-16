@@ -3,6 +3,9 @@
     "type": "module",
     "version": "0.1.0",
     "private": true,
+    "engines": {
+        "node": ">=22.12"
+    },
     "resolutions": {
         "lodash": "^4.18.1",
         "vite": "^7.3.5",

@@ -37,7 +37,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 20 | Low | Auth | Flask session cookie has no `Secure` flag | Fixed locally |
 | 21 | Low | Snowflake | `account` parameter unvalidated | Fixed locally |
 | 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Fixed locally |
-| 23 | Low | Infra | Version drift and small frontend / test-infra items | Confirmed in code |
+| 23 | Low | Infra | Version drift and small frontend / test-infra items | Partially fixed locally |
 | 24 | Medium | Infra | Dockerfile omits `vite-plugins/`, so the documented Docker build fails | Runtime-checked |
 
 ---
@@ -573,6 +573,10 @@ Fixed. `_request` now goes through `request_following_safe_redirects` (the findi
 ### Suggested Fix
 
 - Pin the Node and Python ranges in the repo (`engines` / `.nvmrc`, one Python version story), remove the dead `pytest.ini` entry, and memoise or move the per-render work listed above.
+
+### Resolution (2026-12-16)
+
+Item-by-item dispositions. (1) Node: `package.json` gains `engines: node >=22.12` (matching the README's stated requirement) and a `.nvmrc` pinning 22, agreeing with both CI workflows and the Dockerfile frontend stage. Two parts deliberately not done: `@types/node` stays at `^20` because `package.json` and `yarn.lock` must move together for CI's frozen-lockfile install and a lockfile regeneration is out of proportion for a types-only lag, and no `packageManager` field is added (Yarn Classic is in use; `engines` plus `.nvmrc` carry the pin). (2) Python: `.python-version` moves to 3.12, matching CI; `pyproject.toml`'s `>=3.11` stays as the library floor. The Dockerfile runtime stage remains on `python:3.11-slim`, legal under that floor; the dev/CI drift this item flagged is closed, the Docker base image is unchanged. (3) The dead `tests/frontend` entry is removed from `pytest.ini`; no Python tests or collection behavior depended on it. (4) DataThread: the thread-breaks storage write moved out of the state updater; the merge effect now builds on a latest-state ref that the workspace-load effect updates earlier in the same effect pass, so a workspace switch cannot merge on the previous workspace's state, and the write no longer runs inside render-phase bookkeeping. (5) The unmemoised per-render work is NOT changed and remains open: the finding itself rates it plausible and unsized without a runtime profile, and memoising either site blind carries stale-cache risk. (6) The MapView `onDrawn` item is cleared on review, not fixed: its only consumer, `MapSnapshot`, uses each invocation to reset a settle-debounce timer and captures only after invocations stop, so the per-render call is the settle mechanism itself.
 
 ---
 

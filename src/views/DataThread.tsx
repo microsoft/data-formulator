@@ -2746,6 +2746,11 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     // Where each long thread breaks into sub-threads (the turns that start them), kept once made. Breaks made by the
     // column height (`df_thread_segments`) split nearly every request off, so those are dropped.
     const [threadBreaks, setThreadBreaks] = useState<Record<string, string[]>>({});
+    // Latest breaks, mirrored for the merge effect below: on a workspace
+    // switch the load effect updates this ref in the same effect pass,
+    // before the merge effect runs, so the merge never builds on the
+    // previous workspace's state.
+    const threadBreaksRef = useRef<Record<string, string[]>>({});
     // Breaks found during render; the effect below keeps them.
     const pendingBreaksRef = useRef<Record<string, string[]>>({});
     useEffect(() => {
@@ -2755,19 +2760,25 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
             const saved = JSON.parse(safeStorageGet(`df_thread_breaks:${workspaceId}`) || '{}');
             const valid = Object.entries(saved ?? {}).filter((entry): entry is [string, string[]] =>
                 Array.isArray(entry[1]) && entry[1].every(id => typeof id === 'string'));
-            setThreadBreaks(Object.fromEntries(valid));
+            const loaded = Object.fromEntries(valid);
+            threadBreaksRef.current = loaded;
+            setThreadBreaks(loaded);
         } catch { /* ignore unreadable entries */ }
     }, [workspaceId]);
     useEffect(() => {
         const pending = pendingBreaksRef.current;
         if (!workspaceId || !Object.keys(pending).length) return;
         pendingBreaksRef.current = {};
-        setThreadBreaks(previous => {
-            const next = { ...previous, ...pending };
-            const own = Object.entries(next).filter(([key]) => key.startsWith(`${workspaceId}:`));
-            safeStorageSet(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
-            return next;
-        });
+        // Merging here (instead of inside the updater) keeps the
+        // storage write out of render-phase bookkeeping, where
+        // StrictMode may invoke an updater more than once. The merge
+        // builds on the ref, which the load effect has already updated
+        // in this same effect pass on a workspace switch.
+        const next = { ...threadBreaksRef.current, ...pending };
+        const own = Object.entries(next).filter(([key]) => key.startsWith(`${workspaceId}:`));
+        safeStorageSet(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
+        threadBreaksRef.current = next;
+        setThreadBreaks(next);
     });
     const [containerWidth, setContainerWidth] = useState(0);
     const [measuredPanelHeight, setThreadPanelHeight] = useState<number>();
