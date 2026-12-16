@@ -21,7 +21,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 4 | Medium | Frontend | `MapView` `useRealOverflow` recreates `ResizeObserver` every render | Confirmed in code |
 | 5 | Low–Medium | CKAN | Unescaped quotes in Solr `fq` (sort half cleared on review) | Partially fixed |
 | 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Fixed (runtime-verified on Node v26.13.0) |
-| 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Runtime-checked |
+| 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Issue drafted (not filed) |
 | 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Confirmed in code |
 | 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Confirmed in code |
 | 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Confirmed in code |
@@ -207,6 +207,10 @@ Fixed and runtime-verified on Node v26.13.0 (the reported version): the failure 
 
 - In non-local / multi-user mode (`not is_local_mode()`), require enforce mode, or block loopback and private-network `api_base` values by default, in the same way cloud metadata addresses are always blocked.
 - Keep open mode available for local single-user deployments, where reaching a local model server is an intended use.
+
+### Disposition (2026-12-16)
+
+Issue-first, per the audit gate: private-network reachability is a deliberate design decision for local model servers, so this goes to the maintainers as an issue rather than a unilateral code change. Draft prepared and adversarially reviewed (verdict Conditional, all conditions applied): `data-formulator-issue-draft-7-api-base-ssrf.md` in the working files. Review corrections folded in: the user-reachable call site is `routes/agents.py` only (the `configurations.py` site is administrator-gated); exposure is profile-dependent (non-managed hosted is exposed by default; a fresh managed install disables user models until an administrator enables them); reflection is an oracle plus error text, with full reflection only against LLM-shaped internal endpoints; the proposal discloses the `is_local_mode()` edges it inherits and the enforce-mode migration cost for internal-gateway deployments, and offers an explicit hosted opt-in (`DF_ALLOW_PRIVATE_API_BASES`) as an acceptable alternative shape. Not filed anywhere yet.
 
 ---
 
