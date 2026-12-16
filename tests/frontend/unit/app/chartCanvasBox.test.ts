@@ -22,6 +22,21 @@ describe("canvas box contract", () => {
     expect(chartCanvasBox(spec)).toEqual({ width: 600, height: 450 });
   });
 
+  it("keeps a chart that fits in its box", () => {
+    const spec = assembleVegaChart("Bar Chart", encodings, fields, rows, metadata, 400, 300, false, undefined, 1, 1.5);
+    expect(chartCanvasBox(spec)).toEqual({ width: 600, height: 450 });
+  });
+
+  it("grows a long list of rows rather than leaving names out or running them together", () => {
+    const many = Array.from({ length: 43 }, (_, index) => ({ category: `keyword ${index}`, value: index }));
+    const bars = { y: { fieldID: "category", dtype: "nominal" }, x: { fieldID: "value", dtype: "quantitative" } } as any;
+    const spec = assembleVegaChart("Bar Chart", bars, fields, many, metadata, 400, 300, false, undefined, 1, 1.5);
+    expect((spec._warnings ?? []).filter((warning: any) => warning.code === "overflow")).toEqual([]);
+    expect(spec.height.step).toBeGreaterThanOrEqual(12);
+    expect(chartCanvasBox(spec)!.height).toBeGreaterThan(450);
+    expect(chartCanvasBox(spec)!.width).toBe(600);
+  });
+
   it("has no box for a spec Flint did not assemble", () => {
     expect(chartCanvasBox({ mark: "bar" })).toBeUndefined();
     expect(chartCanvasBox(undefined)).toBeUndefined();

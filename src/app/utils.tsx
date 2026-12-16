@@ -13,7 +13,7 @@ import * as d3 from 'd3';
 
 import { assembleVegaLite, type ChartEncoding, type AssembleOptions } from "flint-chart";
 import { mergeableLayerSorts, resolveColumnSorts } from "./chartSort";
-import { choroplethRegion, keepUnmatchedRegions } from "./chartMaps";
+import { choroplethRegion } from "./chartMaps";
 import { getBrowserId } from './identity';
 import { SPACE_HEADER, SPACE_ID } from './space';
 
@@ -629,6 +629,49 @@ export const containScale = (drawn: Size, box: Size | undefined): number => {
     return Math.min(1, box.width / drawn.width, box.height / drawn.height);
 };
 
+/** The channels whose cut values a taller (or wider) chart can show, and the side it grows. */
+const OVERFLOW_SIDE: Record<string, 'width' | 'height'> = { x: 'width', y: 'height', row: 'height', column: 'height', facet: 'height' };
+/** The least room per row a grown chart gives a banded y axis, so each row's name reads clear of the next. */
+const READABLE_ROW_STEP = 13;
+/** The most a chart grows to keep its values, as a multiple of its base size; past it Flint marks what it leaves out. */
+const MAX_OVERFLOW_GROWTH = 4;
+
+/** How many of a channel's values Flint left out, from its overflow warning ("5 of 43 values in 'keyword' were omitted …"). */
+const overflowCounts = (warning: any): { omitted: number; total: number } | undefined => {
+    const match = /(\d+) of (\d+) values/.exec(typeof warning?.message === 'string' ? warning.message : '');
+    return match ? { omitted: Number(match[1]), total: Number(match[2]) } : undefined;
+};
+
+/**
+ * Assemble a chart, keeping its values readable. Flint lays a chart out for its box and leaves out the axis values or
+ * panels that do not fit, or squeezes rows until their names collide; such a chart is laid out again with the length
+ * it needs (the canvas scrolls), up to a limit past which Flint marks what it leaves out. A chart that fits keeps its box.
+ */
+function assembleRoomy(input: any): { spec: any; input: any } {
+    let spec = assembleVegaLite(input);
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const box = { ...input.chart_spec.canvasSize };
+        const base = input.chart_spec.baseSize;
+        for (const warning of spec._warnings ?? []) {
+            const side = warning?.code === 'overflow' ? OVERFLOW_SIDE[warning.channel] : undefined;
+            const counts = side && overflowCounts(warning);
+            if (!side || !counts || counts.omitted <= 0 || counts.omitted >= counts.total) continue;
+            const kept = counts.total - counts.omitted;
+            box[side] = Math.max(box[side], Math.min(Math.round(box[side] * counts.total / kept), base[side] * MAX_OVERFLOW_GROWTH));
+        }
+        // Rows squeezed below a readable step (names running into each other) get the room for one: Flint widens
+        // the step into it, never past the step it would choose with room to spare.
+        const rowStep = spec.height?.step;
+        if (typeof rowStep === 'number' && rowStep < READABLE_ROW_STEP) {
+            box.height = Math.max(box.height, Math.min(Math.round(box.height * READABLE_ROW_STEP / rowStep), base.height * MAX_OVERFLOW_GROWTH));
+        }
+        if (box.width === input.chart_spec.canvasSize.width && box.height === input.chart_spec.canvasSize.height) break;
+        input = { ...input, chart_spec: { ...input.chart_spec, canvasSize: box } };
+        spec = assembleVegaLite(input);
+    }
+    return { spec, input };
+}
+
 export const assembleVegaChart = (
     chartType: string, 
     encodingMap: { [key in Channel]: EncodingItem; }, 
@@ -740,7 +783,8 @@ export const assembleVegaChart = (
         ...(chartThemeSpec(themeId) ? { theme_spec: chartThemeSpec(themeId) } : {}),
         ...(Object.keys(fieldDisplayNames).length > 0 ? { field_display_names: fieldDisplayNames } : {}),
     };
-    const spec = mergeableLayerSorts(keepUnmatchedRegions(assembleVegaLite(flintInput)));
+    const assembled = assembleRoomy(flintInput);
+    const spec = mergeableLayerSorts(assembled.spec);
     // Flint's default theme on a dark look: recolour text, grid and background only (see `chartLookConfig`).
     const lookConfig = chartLookConfig(themeId);
     if (lookConfig) {
@@ -750,7 +794,7 @@ export const assembleVegaChart = (
         }
     }
     // The complete Flint input behind the chart, for copying; not part of the Vega-Lite spec.
-    Object.defineProperty(spec, FLINT_INPUT, { value: flintInput, enumerable: false });
+    Object.defineProperty(spec, FLINT_INPUT, { value: assembled.input, enumerable: false });
 
     // Published flint-chart 0.4.1 ignores chart-level title/subtitle fields;
     // live Flint consumes them above and owns fitting. Keep this fallback until

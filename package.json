@@ -64,7 +64,7 @@
         "dompurify": "^3.4.16",
         "echarts": "^6.1.0",
         "exceljs": "^4.4.0",
-        "flint-chart": "1.0.1",
+        "flint-chart": "1.2.1",
         "html-to-image": "^1.11.13",
         "html2canvas": "^1.4.1",
         "i18next": "^26.0.1",
