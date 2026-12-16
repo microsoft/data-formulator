@@ -93,9 +93,11 @@ _HOST_PARAM_EXEMPTIONS = {
     # Search Console's site_url is a Google property identifier sent to
     # Google's API, not a host the server connects to.
     "site_url": "a property identifier, not a network host",
-    # A connection string can embed an endpoint; that is a separate
-    # finding (BUG_FINDINGS #8) and is not closed by this test.
-    "connection_string": "embeds an endpoint; tracked separately",
+    # A connection string can embed endpoints; the generic connector
+    # check cannot parse it, but the Azure Blob loader parses its own
+    # connection string and runs the metadata check on every endpoint
+    # component (BUG_FINDINGS #8).
+    "connection_string": "embeds endpoints; the Azure Blob loader checks them itself",
 }
 
 

@@ -461,3 +461,86 @@ def test_blob_parquet_metadata_uses_footer_count(tmp_path, local_blob_loader):
 def test_blob_endpoint_rejects_non_account_urls(endpoint):
     with pytest.raises(ValueError, match="Blob endpoint must"):
         AzureBlobDataLoader({"account_name": "account", "container_name": "container", "endpoint": endpoint})
+
+def test_connection_string_with_a_metadata_blob_endpoint_is_rejected():
+    connection_string = (
+        "DefaultEndpointsProtocol=http;AccountName=fixture;AccountKey=a2V5;"
+        "BlobEndpoint=http://169.254.169.254/"
+    )
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        AzureBlobDataLoader({"account_name": "fixture", "container_name": "data",
+                             "connection_string": connection_string})
+
+
+def test_connection_string_with_a_metadata_queue_endpoint_is_rejected():
+    connection_string = (
+        "DefaultEndpointsProtocol=https;AccountName=fixture;AccountKey=a2V5;"
+        "QueueEndpoint=https://169.254.169.254/"
+    )
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        AzureBlobDataLoader({"account_name": "fixture", "container_name": "data",
+                             "connection_string": connection_string})
+
+
+def test_connection_string_with_a_normal_blob_endpoint_is_accepted():
+    connection_string = (
+        "DefaultEndpointsProtocol=https;AccountName=fixture;AccountKey=a2V5;"
+        "BlobEndpoint=https://fixture.blob.core.windows.net/"
+    )
+    with patch("data_formulator.data_loader.azure_blob_data_loader.pa_fs.AzureFileSystem"):
+        loader = AzureBlobDataLoader({"account_name": "fixture", "container_name": "data",
+                                      "connection_string": connection_string})
+    assert loader.connection_string == connection_string
+
+
+def test_connection_string_without_embedded_endpoints_is_accepted():
+    # The standard shape: the blob endpoint is derived from the account
+    # name and EndpointSuffix, both ordinary Azure values here.
+    connection_string = (
+        "DefaultEndpointsProtocol=https;AccountName=fixture;AccountKey=a2V5;"
+        "EndpointSuffix=core.windows.net"
+    )
+    with patch("data_formulator.data_loader.azure_blob_data_loader.pa_fs.AzureFileSystem"):
+        AzureBlobDataLoader({"account_name": "fixture", "container_name": "data",
+                             "connection_string": connection_string})
+
+
+def test_development_storage_connection_string_is_accepted():
+    # Azurite / storage emulator strings name no endpoints at all; the
+    # emulator's loopback address is not a metadata address.
+    with patch("data_formulator.data_loader.azure_blob_data_loader.pa_fs.AzureFileSystem"):
+        AzureBlobDataLoader({"account_name": "devstoreaccount1", "container_name": "data",
+                             "connection_string": "UseDevelopmentStorage=true"})
+
+
+def test_connection_string_with_an_empty_blob_endpoint_still_checks_the_derived_endpoint():
+    # An empty BlobEndpoint is treated by the Azure SDK as absent, so it
+    # derives https://{account}.blob.{suffix}; a suffix carrying userinfo
+    # makes the derived host the metadata address, and the empty key must
+    # not suppress that check.
+    connection_string = (
+        "BlobEndpoint=;AccountName=acct;AccountKey=a2V5;"
+        "EndpointSuffix=evil@169.254.169.254"
+    )
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        AzureBlobDataLoader({"account_name": "acct", "container_name": "data",
+                             "connection_string": connection_string})
+
+
+def test_connection_string_with_a_userinfo_suffix_is_rejected():
+    connection_string = (
+        "AccountName=acct;AccountKey=a2V5;EndpointSuffix=evil@169.254.169.254"
+    )
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        AzureBlobDataLoader({"account_name": "acct", "container_name": "data",
+                             "connection_string": connection_string})
+
+
+def test_connection_string_with_a_metadata_secondary_endpoint_is_rejected():
+    connection_string = (
+        "DefaultEndpointsProtocol=https;AccountName=fixture;AccountKey=a2V5;"
+        "BlobSecondaryEndpoint=http://169.254.169.254/"
+    )
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        AzureBlobDataLoader({"account_name": "fixture", "container_name": "data",
+                             "connection_string": connection_string})

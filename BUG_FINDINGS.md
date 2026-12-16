@@ -22,7 +22,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 5 | Low–Medium | CKAN | Unescaped quotes in Solr `fq` (sort half cleared on review) | Partially fixed |
 | 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Fixed (runtime-verified on Node v26.13.0) |
 | 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Issue drafted (not filed) |
-| 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Confirmed in code |
+| 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Fixed locally |
 | 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Confirmed in code |
 | 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Confirmed in code |
 | 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Confirmed in code |
@@ -231,6 +231,10 @@ Issue-first, per the audit gate: private-network reachability is a deliberate de
 
 - Parse the connection string before use, extract its `BlobEndpoint` (and any other endpoint components), and run `reject_cloud_metadata_host()` on each one.
 - Alternatively, disable the `connection_string` parameter in non-local / multi-user mode, as with finding 2.
+
+### Resolution (2026-12-16)
+
+Fixed per the first suggestion. `_validate_connection_string_endpoints()` in `azure_blob_data_loader.py` parses the connection string in `__init__` (before any client is built from it) and runs `reject_cloud_metadata_host()` on every endpoint component present, primary and secondary, plus the blob endpoint derived from DefaultEndpointsProtocol / AccountName / EndpointSuffix when no usable BlobEndpoint is present. The PR #1 completeness test's exemption note for `connection_string` now credits this loader-side check. Adversarial review verdict was Blocked on one real bypass, since fixed and pinned by regression tests: a present-but-empty `BlobEndpoint=` suppressed the derived-endpoint check in the first version, while the Azure SDK treats empty as absent and derives, and a suffix carrying userinfo (`evil@169.254.169.254`) makes the derived host the metadata address. Scope stays metadata-only, matching finding 1: loopback and private endpoints (Azurite, private-link blob hosts) keep working, and whether hosted deployments should accept user-supplied storage credentials at all remains finding 2's product question, not this fix. 78 tests pass across the loader and connector-metadata suites.
 
 ---
 
