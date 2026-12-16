@@ -33,7 +33,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 16 | Low–Medium | CI | CI never runs the frontend unit tests | Fixed locally |
 | 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Fixed locally |
 | 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Fixed locally |
-| 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Confirmed in code |
+| 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Fixed locally |
 | 20 | Low | Auth | Flask session cookie has no `Secure` flag | Confirmed in code |
 | 21 | Low | Snowflake | `account` parameter unvalidated | Plausible |
 | 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Plausible |
@@ -490,6 +490,10 @@ Fixed. The endpoint is parsed with `urlparse` and verification is disabled only 
 ### Suggested Fix
 
 - Route these accesses through the existing guarded helper in `src/app/identity.ts`, or wrap them the way `dfSlice.tsx` already wraps its own.
+
+### Resolution (2026-12-16)
+
+Fixed. `src/app/identity.ts` gained three guarded accessors (`safeStorageGet/Set/Remove`, try/catch, reads return null on failure), and all 18 unguarded call sites across the six listed files now route through them; a sweep of the rest of `src/` found every other direct storage access already guarded. The auth-init flow can no longer hang on a storage throw (the persist step and the initial reads are guarded, so `setAuthChecked(true)` is always reached), sign-out and migration completion no longer strand on the purge/redirect steps, and behavior with working storage is unchanged. A new test pins the guard property itself (storage stubbed to throw on every operation). Follow-up observation, not fixed here: `src/app/oidcConfig.ts` hands `window.localStorage` to oidc-client-ts's `WebStorageStateStore`; that is library-mediated rather than a direct call site, and wrapping it is a design choice for a separate change.
 
 ---
 

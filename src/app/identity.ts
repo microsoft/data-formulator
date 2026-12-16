@@ -78,6 +78,32 @@ export function clearBrowserId(): void {
 }
 
 /**
+ * Guarded localStorage accessors. Storage can throw or be absent
+ * (blocked cookies, private modes, non-DOM environments); callers
+ * treat persistence as best-effort and must never let a storage
+ * failure break rendering or a control flow.
+ */
+export function safeStorageGet(key: string): string | null {
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
+}
+
+export function safeStorageSet(key: string, value: string): void {
+    try {
+        localStorage.setItem(key, value);
+    } catch { /* storage unavailable; persistence is best-effort */ }
+}
+
+export function safeStorageRemove(key: string): void {
+    try {
+        localStorage.removeItem(key);
+    } catch { /* storage unavailable; nothing to remove */ }
+}
+
+/**
  * Resolves the current identity based on available authentication.
  * Priority: User identity (if logged in) > Browser identity
  * 

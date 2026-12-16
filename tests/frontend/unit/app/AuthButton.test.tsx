@@ -42,6 +42,9 @@ vi.mock("../../../../src/app/oidcConfig", () => ({
 
 vi.mock("../../../../src/app/identity", () => ({
     getBrowserId: () => mocks.getBrowserId(),
+    safeStorageGet: (key: string) => localStorage.getItem(key),
+    safeStorageSet: (key: string, value: string) => localStorage.setItem(key, value),
+    safeStorageRemove: (key: string) => localStorage.removeItem(key),
 }));
 
 vi.mock("react-i18next", () => ({

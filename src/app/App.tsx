@@ -18,7 +18,7 @@ import {
 } from './dfSlice'
 import { setSpaceTheme, type SavedTheme } from './savedThemes';
 import { setWorldBoundaries } from '../maps/worldBoundaries';
-import { getBrowserId, generateUUID } from './identity';
+import { getBrowserId, generateUUID, safeStorageGet, safeStorageSet } from './identity';
 import type { AuthInfo } from './oidcConfig';
 import { OidcCallback } from './OidcCallback';
 import { AuthButton } from './AuthButton';
@@ -1297,8 +1297,8 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
         if (!configLoaded) return;
 
         (async () => {
-            const prevType = localStorage.getItem('df_identity_type');
-            const prevBrowserId = localStorage.getItem('df_browser_id');
+            const prevType = safeStorageGet('df_identity_type');
+            const prevBrowserId = safeStorageGet('df_browser_id');
 
             let resolvedIdentity: { type: 'user' | 'browser' | 'local'; id: string; displayName?: string } | null = null;
 
@@ -1374,9 +1374,9 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
             }
 
             // Persist current identity type for next page load
-            localStorage.setItem('df_identity_type', resolvedIdentity.type);
+            safeStorageSet('df_identity_type', resolvedIdentity.type);
             if (resolvedIdentity.type === 'browser') {
-                localStorage.setItem('df_browser_id', resolvedIdentity.id);
+                safeStorageSet('df_browser_id', resolvedIdentity.id);
             }
 
             // Detect anonymous → authenticated transition
