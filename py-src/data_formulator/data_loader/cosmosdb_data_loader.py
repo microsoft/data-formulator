@@ -58,8 +58,17 @@ class CosmosDBDataLoader(ExternalDataLoader):
             raise ValueError("Cosmos DB database name is required")
 
         try:
-            # Disable SSL verification for local emulator (self-signed cert)
-            is_emulator = "localhost" in self.endpoint or "127.0.0.1" in self.endpoint
+            # Disable SSL verification only for the local emulator
+            # (self-signed cert). The endpoint's parsed hostname must be
+            # exactly a loopback name: a substring match would also
+            # qualify remote hosts such as localhost.attacker.example.
+            from urllib.parse import urlparse
+
+            is_emulator = urlparse(self.endpoint).hostname in (
+                "localhost",
+                "127.0.0.1",
+                "::1",
+            )
             connection_kwargs: dict[str, Any] = {}
             if is_emulator:
                 import urllib3

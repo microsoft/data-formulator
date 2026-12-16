@@ -32,7 +32,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Fixed locally |
 | 16 | Low–Medium | CI | CI never runs the frontend unit tests | Fixed locally |
 | 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Fixed locally |
-| 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Confirmed in code |
+| 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Fixed locally |
 | 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Confirmed in code |
 | 20 | Low | Auth | Flask session cookie has no `Secure` flag | Confirmed in code |
 | 21 | Low | Snowflake | `account` parameter unvalidated | Plausible |
@@ -464,6 +464,10 @@ Fixed. Both raw sites (the fetch pipeline's leading segment and `get_metadata`'s
 
 - Parse the endpoint and compare its hostname exactly (`localhost`, `127.0.0.1`, `::1`) before disabling verification, if the local-emulator case must be supported at all.
 
+### Resolution (2026-12-16)
+
+Fixed. The endpoint is parsed with `urlparse` and verification is disabled only when the parsed hostname is exactly `localhost`, `127.0.0.1`, or `::1`; every remote lookalike (suffix domains, path or userinfo tricks, trailing dot, scheme-less input) keeps verification on, failing closed. The loopback exception itself stays: the local emulator is a deliberately supported flow (the connector's default endpoint, its auth guide, and the project's own integration harness all use it). A sibling sweep found no other implicit TLS downgrade: the OIDC provider's `CERT_NONE` is an operator-set environment opt-out with verification on by default, and ClickHouse exposes an explicit user-facing parameter defaulting to verify. 11 tests pin the gate, including the case-folded `LOCALHOST` form the parser normalizes.
+
 ---
 
 ## 19. Low–Medium (Functional): Unguarded `localStorage` Cluster in Production Code
@@ -570,6 +574,10 @@ Requests pre-check the URL against the environment origin, then follow redirects
 - Add `COPY vite-plugins ./vite-plugins` to the frontend-builder stage, alongside the other config copies.
 
 ---
+
+## Post-Sweep Queue
+
+- **flint-chart 1.0.1 to 1.2.1 upgrade** (Fabio's decision, 2026-12-16: after this sweep). Spike verdict PARTIAL: installs, type-checks, and builds clean; the only breakage is the choropleth layer in `src/app/chartMaps.ts`, written against the pre-1.1 map model (4 tests in `chartMaps.test.ts`, proven upgrade-caused by control run). Includes the one-line `set-annotation` to `annotate-text` migration. Full report: `~/workspace/your_files/data-formulator-flint-1.2.1-spike-2026-12-16.md`; spike worktree preserved at `~/workspace/projects/df-flint-spike`.
 
 ## Appendix: Checked and Cleared
 
