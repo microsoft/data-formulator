@@ -30,7 +30,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Fixed locally |
 | 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Escalated as issue draft |
 | 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Fixed locally |
-| 16 | Low–Medium | CI | CI never runs the frontend unit tests | Confirmed in code |
+| 16 | Low–Medium | CI | CI never runs the frontend unit tests | Fixed locally |
 | 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Plausible |
 | 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Confirmed in code |
 | 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Confirmed in code |
@@ -422,6 +422,10 @@ Fixed, with the DataThread scope stated precisely. SessionMenu: the effect now d
 ### Suggested Fix
 
 - Add a CI step that runs the frontend unit tests on the pinned Node version.
+
+### Resolution (2026-12-16)
+
+Fixed. `python-build.yml` now runs `yarn test` (the repo's `vitest run` script, Yarn Classic) after the frontend build, on the workflow's pinned Node 22. Scope, stated honestly: the workflow triggers only on `main`, like the rest of the project's CI, so pull requests against upstream's active `dev` branch still get no CI coverage; extending the triggers is a one-line maintainer-workflow decision this fix does not make. Two consequences were chosen consciously: the step sits inside the single `build` job, so a frontend test failure also gates the Python artifact and the `[deploy]` publish path (coherent, since the shipped artifact embeds the built frontend), and the first CI run of the suite is unverified; the suite is green locally on Node 26 with finding 6's storage shim, which is a no-op on the pinned Node 22 toolchain, but the first GitHub-hosted run should be observed before merges start assuming it is green.
 
 ---
 
