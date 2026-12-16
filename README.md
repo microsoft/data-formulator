@@ -1,11 +1,8 @@
-<h1 align="center">
-  <img src="./public/favicon.ico" alt="Data Formulator icon" width="28">&nbsp;
-  Data Formulator: AI-powered Data Visualization
-</h1>
-
-
 <p align="center">
-  🪄 Explore data with visualizations, powered by AI agents.
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./public/banner-dark.svg">
+    <img src="./public/banner-light.svg" alt="Data Formulator: AI-powered data visualization. Explore data with visualizations, powered by AI agents." width="1200">
+  </picture>
 </p>
 
 <p align="center">

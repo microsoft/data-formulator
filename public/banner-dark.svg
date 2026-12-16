@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="440" viewBox="0 0 1200 440">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#20292F"/><stop offset="1" stop-color="#2E3D46"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E4572E"/><stop offset="1" stop-color="#F2B33D"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="440" fill="url(#bg)"/>
+  <rect width="6" height="440" fill="url(#ribbon)"/>
+  <text x="1170" y="300" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="110" font-weight="800" fill="#FFFFFF" opacity="0.07" text-anchor="end">DF</text>
+  
+  <g transform="translate(56,36) scale(1.08)">
+    <defs><clipPath id="flameClip"><path d="M120 12 C130 44 162 66 162 116 C162 146 143 168 120 168 C97 168 78 146 78 116 C78 88 96 66 108 44 C112 58 116 68 121 76 C119 52 118 30 120 12 Z"/></clipPath></defs>
+    <path d="M22 62 h14 v-14 a7 7 0 0 1 14 0 v14 h14 a7 7 0 0 1 0 14 h-14 v14 a7 7 0 0 1 -14 0 v-14 h-14 a7 7 0 0 1 0 -14 z" fill="#F2B33D"/>
+    <path d="M168 30 h16 v-16 a8 8 0 0 1 16 0 v16 h16 a8 8 0 0 1 0 16 h-16 v16 a8 8 0 0 1 -16 0 v-16 h-16 a8 8 0 0 1 0 -16 z" fill="#E4572E"/>
+    <path d="M120 12 C130 44 162 66 162 116 C162 146 143 168 120 168 C97 168 78 146 78 116 C78 88 96 66 108 44 C112 58 116 68 121 76 C119 52 118 30 120 12 Z" fill="#E39A2D"/>
+    <g clip-path="url(#flameClip)">
+      <polygon points="120,-10 55,180 120,180" fill="#C97F16" opacity="0.45"/>
+      <polygon points="120,-10 185,180 120,180" fill="#F7C65B" opacity="0.45"/>
+    </g>
+    <path d="M120 78 C128 96 142 106 142 128 C142 146 132 158 120 158 C108 158 98 146 98 128 C98 110 112 96 120 78 Z" fill="#F6C453"/>
+    <path d="M48 178 L192 178 L176 202 L64 202 Z" fill="#3A4D59"/>
+    <path d="M64 202 L176 202 L168 218 C166 222 162 224 158 224 L82 224 C78 224 74 222 72 218 Z" fill="#26343C"/>
+    <polygon points="120,178 192,178 176,202 120,202" fill="#46586A" opacity="0.6"/>
+  </g>
+  <text x="330" y="92" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="3" fill="#E8A33D">MICROSOFT RESEARCH</text>
+  <text x="328" y="162" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="60" font-weight="700" fill="#F5F1E8">Data Formulator</text>
+  <text x="330" y="204" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="22" font-weight="600" fill="#C9D4D9">Explore data with visualizations, powered by AI agents.</text>
+  <text x="330" y="240" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#C9D4D9" opacity="0.85">AI-powered data visualization that combines UI interactions with natural language,</text>
+  <text x="330" y="264" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="17" font-weight="400" fill="#C9D4D9" opacity="0.85">starting from any data format: screenshot, text, CSV, or database.</text>
+  <rect x="330" y="288" width="120" height="3" fill="url(#ribbon)"/>
+  
+    <g>
+      <rect x="52" y="330" width="348" height="76" rx="10" fill="#26343C"/>
+      <rect x="52" y="330" width="4" height="76" fill="#E8A33D"/>
+      <text x="74" y="362" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="2" fill="#E8A33D">DATA CONNECTORS</text>
+      <text x="74" y="388" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#C9D4D9">Files, databases, warehouses, BI tools</text>
+    </g>
+    <g>
+      <rect x="424" y="330" width="348" height="76" rx="10" fill="#26343C"/>
+      <rect x="424" y="330" width="4" height="76" fill="#E8A33D"/>
+      <text x="446" y="362" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="2" fill="#E8A33D">DATA THREADS</text>
+      <text x="446" y="388" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#C9D4D9">Branch, compare, never lose context</text>
+    </g>
+    <g>
+      <rect x="796" y="330" width="348" height="76" rx="10" fill="#26343C"/>
+      <rect x="796" y="330" width="4" height="76" fill="#E8A33D"/>
+      <text x="818" y="362" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="700" letter-spacing="2" fill="#E8A33D">FLINT CHARTS</text>
+      <text x="818" y="388" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" font-weight="600" fill="#C9D4D9">Compact specs, polished visualizations</text>
+    </g>
+</svg>
