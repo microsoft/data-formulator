@@ -1,11 +1,12 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""Azure App Service built-in authentication (EasyAuth) provider.
+"""Azure built-in authentication (EasyAuth) provider.
 
-When Data Formulator is deployed on Azure App Service with authentication
-enabled, Azure verifies the user's identity *before* the request reaches
-Flask and injects trusted headers:
+When Data Formulator is deployed behind Azure built-in authentication
+(App Service Authentication, or Azure Container Apps built-in
+authentication) with authentication enabled, Azure verifies the user's
+identity *before* the request reaches Flask and injects trusted headers:
 
 * ``X-MS-CLIENT-PRINCIPAL-ID`` — user's Object ID (always present)
 * ``X-MS-CLIENT-PRINCIPAL-NAME`` — authenticated sign-in name (optional)

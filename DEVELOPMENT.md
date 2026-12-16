@@ -1385,16 +1385,103 @@ FLASK_SECRET_KEY=<generate-with-secrets-token-hex-32>
 
 **Security notes:** With an auth provider, `get_identity_id()` returns `user:<verified_id>` from the IdP token — the `X-Identity-Id` header is ignored entirely. Workspaces, vault credentials, and DB connections are all scoped to the verified identity. Set `ALLOW_ANONYMOUS=false` to prevent unauthenticated access.
 
+### Profile 4: Public App, Authenticated Administrators (Azure Container Apps)
+
+A public instance anyone can use, where only administrators sign in. Visitors
+use the app anonymously and bring their own model connections; administration
+stays behind authenticated identity. It combines Profile 3's authenticated
+administration and cloud workspaces with Profile 2's anonymous audience,
+hosted on Azure Container Apps with its built-in authentication (the same
+EasyAuth platform feature as App Service, injecting the same
+`X-MS-CLIENT-PRINCIPAL-*` headers, so `AUTH_PROVIDER=azure_easyauth` applies
+unchanged).
+
+```env
+DF_MANAGED=true
+AUTH_PROVIDER=azure_easyauth
+ALLOW_ANONYMOUS=true
+DF_ADMIN_EMAILS=admin@example.com
+WORKSPACE_BACKEND=azure_blob
+AZURE_BLOB_ACCOUNT_URL=https://<account>.blob.core.windows.net
+AZURE_BLOB_CONTAINER=<container>
+AZURE_CLIENT_ID=<user-assigned-identity-client-id>
+DISABLE_DISPLAY_KEYS=true
+FLASK_SECRET_KEY=<from Key Vault>
+DF_CODE_SIGNING_SECRET=<from Key Vault>
+CREDENTIAL_VAULT_KEY=<from Key Vault>
+```
+
+Platform configuration (Container Apps built-in authentication, Microsoft
+provider):
+
+- Set the unauthenticated client action to **AllowAnonymous**. The edge no
+  longer forces sign-in; Data Formulator's anonymous fallback serves visitors,
+  and sign-in remains available at `/.auth/login/aad` for administrators. The
+  action value differs from App Service's (`RedirectToLoginPage` is the
+  Container Apps value when sign-in should be forced instead).
+- Enable the token store with a dedicated blob container, and give the app's
+  **system-assigned** managed identity Storage Blob Data Contributor on the
+  storage account so the platform can persist tokens. In the reference
+  deployment the sign-in callback returned HTTP 500 after user consent until
+  that identity and grant were in place; a client-secret setting that does
+  not match the app registration produces the same symptom, so verify both.
+  The workspace backend authenticates with `DefaultAzureCredential`: the
+  same account-level grant serves it, through the system-assigned identity
+  or through the user-assigned identity named by `AZURE_CLIENT_ID`.
+- Key Vault secret references in the app's secrets need both halves of the
+  reference, `keyvaultref:<vault-url>/secrets/<name>,identityref:<user-assigned-identity-resource-id>`,
+  with that identity holding Key Vault Secrets User on the vault.
+- Minimum replicas may be 0 for scale-to-zero hosting; the first request
+  after an idle period pays a cold start.
+
+How it behaves:
+
+- Anonymous visitors receive `browser:<uuid>` identities with their own
+  workspace and credential-vault partition. Account connections such as
+  GitHub Copilot are per-user by design and cannot be shared by an
+  administrator; every visitor connects their own. Partitions are keyed by
+  identity, and a visitor's partition key is the client-provided UUID
+  itself, which functions as a bearer identifier (see the security notes).
+- A signed-in user whose EasyAuth principal name matches `DF_ADMIN_EMAILS`
+  administers the installation. Anonymous browser identities can never
+  administer (see Managed Mode above). With a single-tenant app
+  registration, sign-in is limited to that tenant's users, including its
+  guest users.
+- A fresh managed installation defaults to administrator-provided models
+  and connections. For visitors to bring their own, an administrator must
+  first set **User models** and **User connectors** to **No restriction**
+  in Administration; until then the profile's bring-your-own behavior is
+  blocked by policy.
+
+**Security notes:** Browser identities are client-provided. They isolate
+workspaces, but they are not a security boundary for durable credentials:
+a visitor who saves a personal connection stores it under a browser identity
+they control, and loses it if they clear site data. For untrusted public
+hosting, weigh Profile 2's ephemeral workspaces, or lock personal models and
+connectors (`DISABLE_CUSTOM_MODELS=true`, `DISABLE_DATA_CONNECTORS=true`)
+and offer only administrator-configured resources. Administrator-configured
+shared sources are reachable by every anonymous visitor under the
+administrator's stored credentials, so publish only sources whose data may
+be shared with every app user. Anonymous visitors also run agent-generated
+code in the execution sandbox, and this profile runs the local sandbox:
+the Docker sandbox is not supported inside a container (see the Docker
+section), so code executes in a subprocess with audit hooks only, and
+native libraries can read files beyond the workspace. Operators who need
+stronger execution isolation for untrusted audiences should host on a VM
+or host deployment (Profile 3) where the Docker sandbox is available.
+Public anonymous traffic consumes host resources, so cap maximum replicas;
+scale-to-zero only removes idle cost.
+
 ### Profile Comparison
 
-| Feature | Profile 1 (Local) | Profile 2 (Demo) | Profile 3 (Team) |
-|---------|:-:|:-:|:-:|
-| Login required | No | No | Yes |
-| Data connectors (DB) | Yes | Administrator-configured only | Administrator policy |
-| Custom LLM endpoints | Yes | **No** | Operator choice |
-| Credential vault | Yes | Yes (configured sources/models) | Yes |
-| Workspace persistence | Local disk | Ephemeral server storage | Cloud / disk |
-| Identity | `local:<os_user>` (fixed) | `browser:<uuid>` (client) | `user:<sub>` (SSO) |
+| Feature | Profile 1 (Local) | Profile 2 (Demo) | Profile 3 (Team) | Profile 4 (Public + Admin) |
+|---------|:-:|:-:|:-:|:-:|
+| Login required | No | No | Yes | Admin only |
+| Data connectors (DB) | Yes | Administrator-configured only | Administrator policy | Administrator policy |
+| Custom LLM endpoints | Yes | **No** | Operator choice | Yes (per-user or administrator-configured) |
+| Credential vault | Yes | Yes (configured sources/models) | Yes | Yes |
+| Workspace persistence | Local disk | Ephemeral server storage | Cloud / disk | Cloud |
+| Identity | `local:<os_user>` (fixed) | `browser:<uuid>` (client) | `user:<sub>` (SSO) | `browser:<uuid>` (visitors), `user:<sub>` (admins) |
 
 ### CLI Flags Reference (complete)
 
