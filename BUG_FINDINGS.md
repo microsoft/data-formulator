@@ -25,7 +25,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Fixed locally |
 | 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Fixed locally |
 | 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Fixed locally |
-| 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Confirmed in code |
+| 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Fixed locally |
 | 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Plausible |
 | 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Confirmed in code |
 | 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Confirmed in code |
@@ -306,6 +306,10 @@ Fixed. `safe_http.py` gains `request_following_safe_redirects()`, a general-meth
 ### Suggested Fix
 
 - Quote each dotted segment with `probe_utils.quote_ident(..., MYSQL)`, as the structured path in the same file already does, and confine the table to the connection's database where the other loaders do.
+
+### Resolution (2026-12-16)
+
+Fixed, with one deliberate deviation from the suggested fix. Each dotted segment of `source_table` is now quoted with `probe_utils.quote_ident(..., MYSQL)`, exactly as `_structured_target` in the same file does, and the plain branch is quoted the same way; a JOIN chain, an embedded backtick, extra dots, and statement separators all stay inside one quoted identifier or are rejected (10 tests). The confinement half of the suggestion was NOT adopted, on evidence assembled in the adversarial review: the same file's structured path already accepts dotted cross-database names, the loader's `database` parameter is optional by design ("leave empty to browse all databases"), the PostgreSQL loader documents cross-database fetch as a feature, and Snowflake, cited as the confining contrast, pins only its catalog, not its fetch path; MSSQL is the only peer that confines by construction. Cross-database reads bounded by the MySQL credential's grants are therefore treated as intended behavior, not as part of this defect. Two residuals in the same call chain were found by the review and fixed in the same change: `_safe_select_list` interpolated the schema/table into a string literal through `_esc_str`, which does not escape backslashes, so under MySQL's default sql_mode a trailing backslash could escape the closing quote (the MySQL call sites now escape backslashes first; `_esc_str` itself is unchanged because the same pattern is safe in PostgreSQL's standard-conforming strings); and the column names `_safe_select_list` reads back from `information_schema` were interpolated into the select list with raw backticks and are now backtick-doubled. Noted and left, at lower severity: `search_catalog`'s `_esc_str`'d LIKE pattern shares the backslash caveat and does not escape LIKE wildcards (cosmetic). One fail-closed behavior change: whitespace-padded dotted names (" db.tbl ") now error instead of resolving, because the segments are quoted verbatim after stripping backticks only; no in-repo caller pads names.
 
 ---
 

@@ -144,10 +144,17 @@ class MySQLDataLoader(ExternalDataLoader):
         Uses ST_AsText() for geometry types, CAST(... AS CHAR) for others.
         Returns '*' if no unsupported columns are found."""
         try:
+            # MySQL string literals treat backslash as an escape unless
+            # NO_BACKSLASH_ESCAPES is set, and _esc_str only doubles
+            # quotes: a value ending in a backslash would escape the
+            # closing quote and break out of the literal. Escape
+            # backslashes first (BUG_FINDINGS #11 follow-up).
+            safe_schema = _esc_str(schema.replace("\\", "\\\\"))
+            safe_table = _esc_str(table_name.replace("\\", "\\\\"))
             columns_query = f"""
                 SELECT COLUMN_NAME, DATA_TYPE
                 FROM information_schema.columns
-                WHERE TABLE_SCHEMA = '{_esc_str(schema)}' AND TABLE_NAME = '{_esc_str(table_name)}'
+                WHERE TABLE_SCHEMA = '{safe_schema}' AND TABLE_NAME = '{safe_table}'
                 ORDER BY ORDINAL_POSITION
             """
             cols_arrow = self._read_sql(columns_query)
@@ -158,12 +165,16 @@ class MySQLDataLoader(ExternalDataLoader):
             parts = []
             for _, r in cols_df.iterrows():
                 col, dtype = r['COLUMN_NAME'], r['DATA_TYPE'].lower()
+                # Column names come from the server and are data, not
+                # syntax: double any embedded backtick so a crafted
+                # column name cannot break out of the quoted identifier.
+                quoted_col = f"`{col.replace('`', '``')}`"
                 if dtype in self._GEOMETRY_TYPES:
-                    parts.append(f"ST_AsText(`{col}`) AS `{col}`")
+                    parts.append(f"ST_AsText({quoted_col}) AS {quoted_col}")
                 elif dtype in self._OTHER_UNSUPPORTED:
-                    parts.append(f"CAST(`{col}` AS CHAR) AS `{col}`")
+                    parts.append(f"CAST({quoted_col} AS CHAR) AS {quoted_col}")
                 else:
-                    parts.append(f"`{col}`")
+                    parts.append(quoted_col)
             return ', '.join(parts)
         except Exception:
             return "*"
@@ -194,14 +205,26 @@ class MySQLDataLoader(ExternalDataLoader):
         if not source_table:
             raise ValueError("source_table must be provided")
         
-        # Handle table names and build safe column list
+        # Handle table names and build safe column list. Each dotted
+        # segment is quoted as an identifier (the structured path's
+        # approach in _structured_target); interpolating the raw value
+        # let a caller-supplied source_table inject SQL into the FROM
+        # clause (BUG_FINDINGS #11).
         if '.' in source_table:
             parts = source_table.split('.', 1)
-            col_list = self._safe_select_list(parts[0].strip('`'), parts[1].strip('`'))
-            base_query = f"SELECT {col_list} FROM {source_table}"
+            db_name = parts[0].strip('`')
+            table_name = parts[1].strip('`')
+            col_list = self._safe_select_list(db_name, table_name)
+            relation = (
+                f"{probe_utils.quote_ident(db_name, probe_utils.MYSQL)}."
+                f"{probe_utils.quote_ident(table_name, probe_utils.MYSQL)}"
+            )
+            base_query = f"SELECT {col_list} FROM {relation}"
         else:
-            col_list = self._safe_select_list(self.database, source_table.strip('`'))
-            base_query = f"SELECT {col_list} FROM `{source_table}`"
+            table_name = source_table.strip('`')
+            col_list = self._safe_select_list(self.database, table_name)
+            relation = probe_utils.quote_ident(table_name, probe_utils.MYSQL)
+            base_query = f"SELECT {col_list} FROM {relation}"
         
         # Add WHERE clause from source filters, falling back to legacy conditions.
         where_clause = build_source_filter_where_clause_inline(
