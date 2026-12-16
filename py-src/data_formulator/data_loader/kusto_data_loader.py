@@ -411,7 +411,7 @@ class KustoDataLoader(ExternalDataLoader):
         # database so the query targets it rather than the (possibly unset)
         # connect-time default.
         db, table = self._resolve_source_table(source_table)
-        segments: list[str] = [f"['{table}']"]
+        segments: list[str] = [self._kql_ident(table)]
 
         # Push agent/user filters down to the engine FIRST so we scan a slice,
         # not the whole table. Without this, a filtered load plan silently
@@ -952,7 +952,7 @@ class KustoDataLoader(ExternalDataLoader):
         old_db = self.kusto_database
         self.kusto_database = db
         try:
-            schema_result = self.query(f".show table ['{table_name}'] schema as json").to_dict(orient="records")
+            schema_result = self.query(f".show table {self._kql_ident(table_name)} schema as json").to_dict(orient="records")
             columns = [
                 {"name": r["Name"], "type": r["Type"]}
                 for r in json.loads(schema_result[0]["Schema"])["OrderedColumns"]

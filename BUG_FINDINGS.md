@@ -31,7 +31,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Escalated as issue draft |
 | 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Fixed locally |
 | 16 | Low–Medium | CI | CI never runs the frontend unit tests | Fixed locally |
-| 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Plausible |
+| 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Fixed locally |
 | 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Confirmed in code |
 | 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Confirmed in code |
 | 20 | Low | Auth | Flask session cookie has no `Secure` flag | Confirmed in code |
@@ -443,6 +443,10 @@ Table names are interpolated into KQL as `['{table}']` at two call sites without
 ### Suggested Fix
 
 - Route table names through `_kql_ident`, as columns already are.
+
+### Resolution (2026-12-16)
+
+Fixed. Both raw sites (the fetch pipeline's leading segment and `get_metadata`'s `.show table ... schema as json`) now route the table name through `_kql_ident`, the escaper columns and the probe compiler already used; a sweep confirms no other table or database name is interpolated into KQL anywhere in `py-src`. Output is byte-identical for every name Kusto actually permits. The realistic exposure was never a stored table name (the breakout characters are not legal in Kusto entity names) but an attacker- or agent-controlled `source_table`/path string parsed as KQL syntax; this is defense in depth at that boundary. One caveat, inherited from this finding: the escaper's `\'` handling inside `['…']` is not specified in Microsoft's published entity-name reference and has not been verified against a live cluster or the Kusto.Language parser, so the escaping is the codebase's established convention rather than a proven close; a live-cluster check remains the open verification item. 56 Kusto tests pass, including new tests pinning both sites and plain-name byte identity.
 
 ---
 
