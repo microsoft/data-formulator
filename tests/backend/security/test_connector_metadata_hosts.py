@@ -28,6 +28,11 @@ def source(monkeypatch):
     {"url": "http://169.254.169.254/latest/meta-data/"},
     {"api_url": "http://168.63.129.16/machine"},
     {"endpoint": "http://[fd00:ec2::254]/"},
+    # Loaders that name their host parameter differently (finding 1):
+    # Socrata, Databricks, and Kusto.
+    {"domain": "169.254.169.254"},
+    {"server_hostname": "169.254.169.254"},
+    {"kusto_cluster": "https://169.254.169.254/"},
 ])
 def test_connect_rejects_metadata_hosts(source, params):
     with Flask(__name__).test_request_context():
@@ -66,3 +71,42 @@ def test_discover_options_rejects_metadata_hosts(monkeypatch):
     })
     assert response.get_json()["error"]["code"] == ErrorCode.ACCESS_DENIED
     loader_class.discover_param_options.assert_not_called()
+
+
+# Finding 1 happened because _HOST_PARAMS is a hand-maintained list of
+# parameter names that drifted from the loaders. This test is the guard
+# against that drift: any loader parameter whose name names a network
+# host must either be checked (_HOST_PARAMS) or be exempt here, with the
+# reason recorded. A new loader that adds a host parameter under a new
+# name fails this test until a reviewer makes that call explicitly.
+_HOST_NAMING_PARAMS = {
+    "host", "server", "endpoint", "url", "api_url", "domain",
+    "server_hostname", "kusto_cluster", "environment_url", "site_url",
+    "base_url", "hostname", "cluster", "server_url", "service_url",
+    "connection_string",
+}
+
+_HOST_PARAM_EXEMPTIONS = {
+    # Dataverse validates the host itself: its normalizer only accepts
+    # known Dataverse suffixes.
+    "environment_url": "suffix-allowlisted by the loader's own normalizer",
+    # Search Console's site_url is a Google property identifier sent to
+    # Google's API, not a host the server connects to.
+    "site_url": "a property identifier, not a network host",
+    # A connection string can embed an endpoint; that is a separate
+    # finding (BUG_FINDINGS #8) and is not closed by this test.
+    "connection_string": "embeds an endpoint; tracked separately",
+}
+
+
+def test_every_host_naming_loader_param_is_checked_or_exempt():
+    from data_formulator.data_loader import DATA_LOADERS
+
+    unchecked = []
+    for loader_type, loader_class in sorted(DATA_LOADERS.items()):
+        for param in loader_class.list_params():
+            name = param.get("name")
+            if name in _HOST_NAMING_PARAMS:
+                if name not in data_connector._HOST_PARAMS and name not in _HOST_PARAM_EXEMPTIONS:
+                    unchecked.append(f"{loader_type}.{name}")
+    assert unchecked == []

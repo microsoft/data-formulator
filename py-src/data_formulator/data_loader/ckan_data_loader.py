@@ -35,6 +35,7 @@ import requests
 from data_formulator.data_loader import probe_utils
 from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, CatalogNode, ExternalDataLoader
 from data_formulator.data_loader.query_runtime import check_cancelled
+from data_formulator.data_loader.safe_http import get_following_safe_redirects
 from data_formulator.security.sanitize import sanitize_error_message
 from data_formulator.security.url_allowlist import reject_cloud_metadata_host
 
@@ -205,12 +206,18 @@ class CkanDataLoader(ExternalDataLoader):
 
     def _action(self, action: str, params: dict[str, Any] | None = None) -> Any:
         url = f"{self.site_url}/api/3/action/{action}"
-        headers = {"Authorization": self.api_token} if self.api_token else None
         response = None
         for attempt in range(_MAX_RETRIES + 1):
             check_cancelled()
             try:
-                response = self._session.get(url, params=params, headers=headers, timeout=_REQUEST_TIMEOUT_SECONDS)
+                # The token goes as a per-hop credential for the portal's
+                # host only, so a redirect cannot carry it elsewhere, and
+                # every redirect target is metadata-checked (as in _open).
+                response = get_following_safe_redirects(
+                    self._session, url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS,
+                    credential_headers={"Authorization": self.api_token} if self.api_token else None,
+                    credential_host=urllib.parse.urlparse(self.site_url).hostname,
+                )
             except requests.Timeout as exc:
                 raise ValueError(f"CKAN did not answer within {_REQUEST_TIMEOUT_SECONDS} seconds on {self._host}. "
                                  "Add filters or select fewer rows.") from exc

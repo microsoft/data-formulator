@@ -270,6 +270,35 @@ def test_file_download_keeps_the_token_on_the_portal(portal):
     assert sum(call[0] == _FILE_URL for call in portal.calls) == 1
 
 
+def test_action_refuses_a_redirect_to_cloud_metadata(portal):
+    portal.routes["package_search"] = lambda params: _Response(
+        302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
+    loader = portal.install(CkanDataLoader({"url": _SITE}))
+
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        loader._action("package_search", {})
+
+
+def test_action_sends_the_token_to_the_portal(portal):
+    loader = portal.install(CkanDataLoader({"url": _SITE, "api_token": "secret"}))
+    loader._action("package_search", {})
+
+    assert portal.calls[0][2].get("Authorization") == "secret"
+
+
+def test_action_does_not_send_the_token_across_a_redirect(portal):
+    target = "https://other.example.org/api/3/action/package_search"
+    portal.routes["package_search"] = lambda params: _Response(
+        302, headers={"Location": target})
+    portal.routes[target] = lambda params: _ok({"count": 0, "results": []})
+    loader = portal.install(CkanDataLoader({"url": _SITE, "api_token": "secret"}))
+
+    loader._action("package_search", {})
+
+    assert portal.calls[0][2].get("Authorization") == "secret"
+    assert "Authorization" not in portal.calls[1][2]
+
+
 def test_file_download_refuses_a_redirect_to_cloud_metadata(portal):
     portal.routes[_FILE_URL] = lambda params: _Response(
         302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})

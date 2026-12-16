@@ -27,6 +27,7 @@ import requests
 
 from data_formulator.data_loader import probe_utils
 from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, ExternalDataLoader
+from data_formulator.data_loader.safe_http import get_following_safe_redirects
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.security.sanitize import sanitize_error_message
 
@@ -154,8 +155,10 @@ class SocrataDataLoader(ExternalDataLoader):
         self.dataset_id = str(params.get("dataset_id") or "").strip().lower()
         self._session = requests.Session()
         self._session.headers.update({"Accept": "application/json"})
-        if self.app_token:
-            self._session.headers["X-App-Token"] = self.app_token
+        # The app token is deliberately not a session header: a session
+        # header is re-sent on every redirect, including cross-origin
+        # ones. _request passes it per hop, for this portal's host only
+        # (see safe_http.get_following_safe_redirects).
         self._datasets: dict[str, tuple[list[_Column], dict[str, Any]]] = {}
 
     # -- HTTP -----------------------------------------------------------------
@@ -165,7 +168,11 @@ class SocrataDataLoader(ExternalDataLoader):
         for attempt in range(_MAX_RETRIES + 1):
             check_cancelled()
             try:
-                response = self._session.get(url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS)
+                response = get_following_safe_redirects(
+                    self._session, url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS,
+                    credential_headers={"X-App-Token": self.app_token} if self.app_token else None,
+                    credential_host=self.domain,
+                )
             except requests.Timeout as exc:
                 raise ValueError(f"Socrata did not answer within {_REQUEST_TIMEOUT_SECONDS} seconds on {self.domain}. "
                                  "Add filters (for example a date range) or select fewer rows.") from exc

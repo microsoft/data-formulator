@@ -49,7 +49,7 @@ def loader(monkeypatch):
     instance.pages = []
     instance.errors = {}
 
-    def get(url, params=None, timeout=None):
+    def get(url, params=None, headers=None, timeout=None, **kwargs):
         instance.calls.append((url, params))
         if url == _CATALOG:
             payload = instance.catalog.pop(0) if instance.catalog else {"results": [], "resultSetSize": 0}
@@ -64,6 +64,55 @@ def loader(monkeypatch):
 
     monkeypatch.setattr(instance._session, "get", get)
     return instance
+
+
+def _redirect_then(urls, payload):
+    """A session.get stub: 302 to the next URL, then a 200 with *payload*."""
+    seen = []
+
+    def get(url, params=None, headers=None, timeout=None, **kwargs):
+        # The whole fix rests on the helper asking for manual redirects;
+        # pin it, so a refactor that drops this kwarg fails here instead
+        # of silently letting requests follow redirects unchecked.
+        assert kwargs.get("allow_redirects") is False
+        seen.append((url, dict(headers or {})))
+        if url in urls:
+            return SimpleNamespace(
+                status_code=302, headers={"Location": urls[url]}, json=lambda: {})
+        return SimpleNamespace(status_code=200, headers={}, json=lambda: payload)
+
+    return get, seen
+
+
+def test_request_refuses_a_redirect_to_cloud_metadata(monkeypatch):
+    instance = SocrataDataLoader({"domain": _DOMAIN})
+    get, _seen = _redirect_then({_CATALOG: "http://169.254.169.254/latest/meta-data/"}, {})
+    monkeypatch.setattr(instance._session, "get", get)
+
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        instance.test_connection()
+
+
+def test_app_token_goes_to_the_portal_but_not_across_a_redirect(monkeypatch):
+    instance = SocrataDataLoader({"domain": _DOMAIN, "app_token": "secret-token"})
+    target = "https://other.example.org/api/catalog/v1"
+    get, seen = _redirect_then({_CATALOG: target}, {"results": [], "resultSetSize": 0})
+    monkeypatch.setattr(instance._session, "get", get)
+
+    assert instance.test_connection() is True
+    assert seen[0][1].get("X-App-Token") == "secret-token"
+    assert "X-App-Token" not in seen[1][1]
+
+
+def test_app_token_is_not_sent_on_an_https_to_http_downgrade(monkeypatch):
+    instance = SocrataDataLoader({"domain": _DOMAIN, "app_token": "secret-token"})
+    target = f"http://{_DOMAIN}/api/catalog/v1"
+    get, seen = _redirect_then({_CATALOG: target}, {"results": [], "resultSetSize": 0})
+    monkeypatch.setattr(instance._session, "get", get)
+
+    assert instance.test_connection() is True
+    assert seen[0][1].get("X-App-Token") == "secret-token"
+    assert "X-App-Token" not in seen[1][1]
 
 
 def test_domain_is_normalized_and_validated():
@@ -91,7 +140,7 @@ def test_list_tables_honours_the_dataset_pin(monkeypatch):
     instance = SocrataDataLoader({"domain": _DOMAIN, "dataset_id": "8wbx-tsch"})
     instance.calls = []
 
-    def get(url, params=None, timeout=None):
+    def get(url, params=None, headers=None, timeout=None, **kwargs):
         instance.calls.append((url, params))
         return SimpleNamespace(status_code=200, headers={}, json=lambda: _CATALOG_PAYLOAD)
 
