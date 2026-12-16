@@ -19,7 +19,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 2 | High | Google loaders | Unconfined `credentials_path` in multi-user mode | Confirmed in code |
 | 3 | Medium | Socrata | `dataset_id` over-scan, no validation, SoQL `nan`/`inf`, domain parsing | Confirmed in code |
 | 4 | Medium | Frontend | `MapView` `useRealOverflow` recreates `ResizeObserver` every render | Confirmed in code |
-| 5 | Low–Medium | CKAN | Unescaped quotes in `sort` and Solr `fq` | Confirmed in code |
+| 5 | Low–Medium | CKAN | Unescaped quotes in Solr `fq` (sort half cleared on review) | Partially fixed |
 | 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Plausible mechanism |
 | 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Runtime-checked |
 | 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Confirmed in code |
@@ -148,6 +148,12 @@ Cleanup does exist, so this is observer churn and layout thrash, not a leak. Two
 
 - Use `probe_utils.quote_ident(item["column"], probe_utils.POSTGRES)` for `sort` identifiers in `_query_search()`.
 - Validate or escape `self.organization` before interpolating into the Solr `fq` parameter.
+
+### Resolution (2026-12-15, adversarial review)
+
+- **`fq` half: fixed.** `_search_params()` now routes the organization value through `_solr_phrase()`, which backslash-escapes `\` and `"`; inside a Solr quoted phrase those are the only special characters, so nothing can break out of the phrase, and legitimate slugs are byte-identical to before.
+- **`sort` half: not a defect; the suggested fix would have broken it.** `datastore_search` sort is not SQL. CKAN's backend parses each clause with `_parse_sort_clause` (verified in CKAN master, `ckanext/datastore/backend/__init__.py`): it strips exactly one pair of surrounding quotes, rejects any field not in the resource's known fields, and only then re-quotes the validated field server-side via `identifier()`. The original verbatim interpolation is the format that parser expects, and server-side field validation closes the injection path. Applying `quote_ident` doubling made a column named `we"ird` arrive as `we""ird` after the strip and fail validation. The client code now carries a comment recording this, and a test pins the wire format.
+- Residual, pre-existing and unchanged: a column name containing a comma corrupts the server-side clause split (CKAN splits sort on commas before parsing); the failure mode is a rejected request, not injection. The `q` parameter in `_search_params` passes the user's catalog search string to Solr verbatim by design and is intentionally out of scope.
 
 ---
 

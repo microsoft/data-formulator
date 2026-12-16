@@ -91,6 +91,16 @@ def _slug(value: Any, segment: str) -> str:
     return urllib.parse.unquote(match.group(1)) if match else text
 
 
+def _solr_phrase(value: str) -> str:
+    """Escape a value for a Solr quoted phrase (``fq=field:"…"``).
+
+    Inside a quoted phrase only the quote and the escape character itself
+    are special, so backslash-escape both; every other character, Solr
+    operators included, stays literal and cannot break out of the phrase.
+    """
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def _kind(data_type: Any) -> str:
     text = str(data_type or "").strip().lower()
     if text.startswith("_") or text.endswith("[]"):
@@ -283,7 +293,7 @@ class CkanDataLoader(ExternalDataLoader):
         else:
             params["sort"] = "metadata_modified desc"
         if self.organization:
-            params["fq"] = f'organization:"{self.organization}"'
+            params["fq"] = f'organization:"{_solr_phrase(self.organization)}"'
         if self.api_token:
             params["include_private"] = "true"
         return params
@@ -645,6 +655,13 @@ class CkanDataLoader(ExternalDataLoader):
         if pushed:
             params["filters"] = json.dumps(pushed)
         if bounded:
+            # datastore_search parses this mini-language server-side: it
+            # strips one pair of surrounding quotes, validates the field
+            # against the resource's known fields, and re-quotes it
+            # itself (_parse_sort_clause in CKAN's datastore backend).
+            # SQL-style quote doubling here would survive the strip as a
+            # doubled quote and fail validation, so the name goes in
+            # verbatim inside a single pair of quotes.
             sort = [f'"{item["column"]}" {"desc" if _text(item.get("dir")).lower() == "desc" else "asc"}'
                     for item in order]
             if has_id and limit > _PAGE_SIZE:
