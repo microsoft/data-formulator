@@ -36,7 +36,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Fixed locally |
 | 20 | Low | Auth | Flask session cookie has no `Secure` flag | Fixed locally |
 | 21 | Low | Snowflake | `account` parameter unvalidated | Fixed locally |
-| 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Plausible |
+| 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Fixed locally |
 | 23 | Low | Infra | Version drift and small frontend / test-infra items | Confirmed in code |
 | 24 | Medium | Infra | Dockerfile omits `vite-plugins/`, so the documented Docker build fails | Runtime-checked |
 
@@ -552,6 +552,10 @@ Requests pre-check the URL against the environment origin, then follow redirects
 ### Suggested Fix
 
 - Apply the manual-redirect pattern from finding 10 for consistency, even though the residual risk is low.
+
+### Resolution (2026-12-16)
+
+Fixed. `_request` now goes through `request_following_safe_redirects` (the finding 10 helper), so every redirect hop is metadata-checked before it is requested, and the bearer token travels as a credential header re-attached only on the environment's own host and scheme. Scope, stated precisely: redirect hops are metadata-checked and credential-gated but not origin-confined; a hop to another non-metadata host is followed without credentials, which is parity with the previous `requests` behavior and with the finding 10 pattern. A same-host https-to-http downgrade is likewise followed without the token (never sent in plaintext) and fails as an ordinary authorization error. Reviewed and deliberately out of scope: `discover_environment_auth` already disables redirects, and `refresh_delegated_token` keeps default redirect handling against a login host validated during discovery, a different trust boundary; neither is changed here. A new test proves a redirect to a metadata address raises before any second request is issued; the 16-test Dataverse suite passes.
 
 ---
 
