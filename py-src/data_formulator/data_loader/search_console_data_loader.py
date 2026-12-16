@@ -25,7 +25,10 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
 from data_formulator.data_loader import probe_utils
-from data_formulator.data_loader.external_data_loader import ExternalDataLoader
+from data_formulator.data_loader.external_data_loader import (
+    ExternalDataLoader,
+    reject_credentials_path_in_hosted_mode,
+)
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.security.sanitize import sanitize_error_message
 
@@ -133,6 +136,7 @@ class SearchConsoleDataLoader(ExternalDataLoader):
         self._fields = [field for field in _FIELDS
                         if not (self.search_type == "discover" and field["ref"] in _DISCOVER_UNSUPPORTED)]
         self._by_name = {field["name"]: field for field in self._fields}
+        reject_credentials_path_in_hosted_mode(params)
         try:
             if params.get("credentials_path"):
                 credentials = service_account.Credentials.from_service_account_file(

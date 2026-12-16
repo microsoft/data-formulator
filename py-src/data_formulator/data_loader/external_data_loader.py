@@ -142,6 +142,30 @@ class ConnectorParamError(ValueError):
         super().__init__(f"Missing required parameter(s): {names}")
 
 
+def reject_credentials_path_in_hosted_mode(params: dict[str, Any]) -> None:
+    """Refuse a user-supplied ``credentials_path`` outside local mode.
+
+    The path names a file on the server's filesystem. In a hosted
+    (multi-user) deployment, accepting it would let any user who can
+    create a connector make the server read arbitrary service-account
+    JSON files it can reach, and probe which paths exist. Hosted
+    deployments should authenticate as the server itself (application
+    default credentials / workload identity) instead. This mirrors the
+    local_folder loader, which is local-mode only for the same reason.
+    """
+    if not params.get("credentials_path"):
+        return
+    from data_formulator.auth.identity import is_local_mode
+
+    if not is_local_mode():
+        raise ValueError(
+            "credentials_path is not available in hosted (multi-user) mode: "
+            "it would read a file from the server's filesystem. Use "
+            "application default credentials (the server's own identity) "
+            "for hosted deployments, or run in local mode."
+        )
+
+
 def _merge_source_metadata(
     table_metadata: "TableMetadata",
     source_meta: dict[str, Any],

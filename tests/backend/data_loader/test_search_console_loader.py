@@ -215,6 +215,9 @@ def test_api_errors_are_reported(gsc):
 
 
 def test_params_and_credentials(monkeypatch):
+    # The credentials-file flow is local-mode only (see the hosted-mode
+    # rejection test below); pin local mode so this test exercises it.
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: True)
     with pytest.raises(ValueError, match="search_type"):
         _make(monkeypatch, search_type="maps")
     assert _make(monkeypatch, search_type="discover")._leaf_metadata("x")["description"].startswith(
@@ -284,6 +287,7 @@ def test_default_range_uses_pacific_time_today():
 
 
 def test_service_account_file_gets_the_read_only_scope(monkeypatch):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: True)
     seen = {}
 
     def from_file(path, scopes):
@@ -299,3 +303,15 @@ def test_executor_overflow_limit_is_accepted(gsc):
     gsc.responses = [_Response({"rows": []})]
     gsc.query_data_as_arrow("sc-domain:example.com", {"columns": ["Query", "Clicks"]}, 10_001)
     assert gsc.requests[-1][2]["rowLimit"] == 10_001
+
+
+def test_credentials_path_is_rejected_in_hosted_mode(monkeypatch):
+    read = []
+    monkeypatch.setattr(
+        "data_formulator.data_loader.search_console_data_loader."
+        "service_account.Credentials.from_service_account_file",
+        lambda *args, **kwargs: read.append(args))
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
+    with pytest.raises(ValueError, match="hosted"):
+        _make(monkeypatch, credentials_path="/etc/passwd")
+    assert read == []

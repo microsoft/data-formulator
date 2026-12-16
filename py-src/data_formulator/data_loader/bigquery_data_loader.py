@@ -3,7 +3,7 @@ import re
 from typing import Any
 import pyarrow as pa
 
-from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name
+from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name, reject_credentials_path_in_hosted_mode
 from data_formulator.data_loader import probe_utils
 
 from google.cloud import bigquery
@@ -62,6 +62,7 @@ class BigQueryDataLoader(ExternalDataLoader):
         self.location = params.get("location", "US")
         
         # Initialize BigQuery client
+        reject_credentials_path_in_hosted_mode(params)
         if params.get("credentials_path"):
             credentials = service_account.Credentials.from_service_account_file(params["credentials_path"])
             self.client = bigquery.Client(
