@@ -50,10 +50,12 @@ class _Response:
 def cube(monkeypatch):
     loader = CubeDataLoader({"api_url": "http://cube.test/cubejs-api/", "api_token": "secret-token"})
     loader.requests = []
+    loader.request_headers = []
     loader.load_responses = []
 
-    def request(method, url, json=None, timeout=None):
+    def request(method, url, json=None, timeout=None, **kwargs):
         loader.requests.append((method, url, json))
+        loader.request_headers.append(kwargs.get("headers"))
         if url.endswith("/v1/meta"):
             return _Response(_META)
         return loader.load_responses.pop(0)
@@ -85,7 +87,7 @@ def test_catalog_maps_members_to_semantic_fields(cube):
     assert fields["Order Date"]["granularities"] == ["day", "week", "month", "quarter", "year", "fiscal_year"]
     assert tables[1]["metadata"]["relationships"] == [{"from": "orders", "to": "customers", "kind": "joinable"}]
     assert cube.query_model("orders_view") == "semantic"
-    assert cube.requests[0][2] is None and cube._session.headers["Authorization"] == "secret-token"
+    assert cube.requests[0][2] is None and cube.request_headers[0] == {"Authorization": "secret-token"}
 
 
 def test_catalog_tree_response_keeps_semantic_fields(cube):
@@ -221,3 +223,20 @@ def test_token_is_optional_and_base_path_defaults():
     assert loader.api_url == "http://localhost:4000/cubejs-api"
     assert "Authorization" not in loader._session.headers
     assert CubeDataLoader({"api_url": "https://cube.example/custom-api"}).api_url == "https://cube.example/custom-api"
+
+
+def test_request_redirect_to_a_metadata_address_is_rejected():
+    loader = CubeDataLoader({"api_url": "http://cube.test/cubejs-api/", "api_token": "secret-token"})
+
+    def request(method, url, **kwargs):
+        return SimpleNamespace(
+            status_code=302,
+            headers={"Location": "http://169.254.169.254/"},
+            json=lambda: {},
+            reason="Found",
+            close=lambda: None,
+        )
+
+    loader._session = SimpleNamespace(request=request)
+    with pytest.raises(ValueError, match="metadata"):
+        loader._request("GET", "/v1/meta")

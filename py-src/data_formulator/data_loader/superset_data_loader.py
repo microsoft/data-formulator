@@ -140,7 +140,7 @@ class SupersetLoader(ExternalDataLoader):
             or os.environ.get("PLG_SUPERSET_URL", "")
         ).strip().rstrip("/")
         if self.url and not self.url.startswith(("http://", "https://")):
-            self.url = f"http://{self.url}"
+            self.url = f"https://{self.url}"
         self.username = params.get("username", "")
         self.password = params.get("password", "")
 

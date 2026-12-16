@@ -24,7 +24,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Issue drafted (not filed) |
 | 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Fixed locally |
 | 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Fixed locally |
-| 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Confirmed in code |
+| 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Fixed locally |
 | 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Confirmed in code |
 | 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Plausible |
 | 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Confirmed in code |
@@ -282,6 +282,10 @@ Fixed per the first suggestion, mirroring finding 2's gate: `reject_aws_profile_
 
 - Apply the same manual-redirect pattern as `CkanDataLoader._open()`: `allow_redirects=False`, and `reject_cloud_metadata_host()` on each redirect target.
 - Default a scheme-less Superset URL to `https://`, or reject it.
+
+### Resolution (2026-12-16)
+
+Fixed. `safe_http.py` gains `request_following_safe_redirects()`, a general-method sibling of finding 1's GET helper: per-hop scheme and metadata checks, credential headers sent only to the issuing host on the original scheme, requests-compatible conversion for the methods the loaders use (301/302 POST to GET with body and content headers dropped, 303 likewise except HEAD, 307/308 replay), and the same 5-redirect cap. Cube's API token moved from a session header to a per-request credential header; all nine Superset client calls and all four auth-bridge calls route through it; a scheme-less Superset URL now defaults to `https://`. Disclosures from the adversarial review: credentials carried in a request BODY (the bridge's login username/password, the SSO token in the exchange body) still replay on 307/308 to whatever non-metadata host the configured Superset server names, which is parity with `requests` and with the pre-fix behavior, and the finding's no-leakage rationale only ever covered headers (the exchange secret header did leak cross-host before, because `requests` strips only `Authorization`; it is now a gated credential header). One divergence from `requests` is documented in the helper: non-POST methods keep their body across 301/302, where `requests` would convert them; no caller sends them. Follow-up observation, not fixed here: Dataverse's `_request` follows redirects the same old way, but its hosts are suffix-allowlisted by its normalizer, and Power BI's likewise against a constant host, so neither is the arbitrary-host case this finding targeted. 172 tests pass across the affected suites.
 
 ---
 

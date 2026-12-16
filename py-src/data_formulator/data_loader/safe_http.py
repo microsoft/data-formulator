@@ -1,7 +1,7 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
-"""GET requests that follow redirects without losing SSRF protection.
+"""Requests that follow redirects without losing SSRF protection.
 
 ``requests`` follows redirects automatically, and it only re-validates
 nothing on the way: a portal that answers ``302`` to a cloud instance
@@ -81,4 +81,92 @@ def get_following_safe_redirects(
         # params belong to the URL that redirected, not to the target.
         current_url = urllib.parse.urljoin(current_url, location)
         current_params = None
+    raise ValueError(f"Too many redirects while requesting {url}.")  # pragma: no cover
+
+
+def request_following_safe_redirects(
+    session: Any,
+    method: str,
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: float | None = None,
+    credential_headers: dict[str, str] | None = None,
+    credential_host: str | None = None,
+    **kwargs: Any,
+) -> Any:
+    """Request *url* with *method*, following redirects manually.
+
+    The general form of :func:`get_following_safe_redirects` for loaders
+    whose APIs need POST as well as GET (Cube, Superset): every hop,
+    including the first, goes through ``reject_cloud_metadata_host``
+    before the request is made, and *credential_headers* are sent only
+    when the hop's host and scheme are the ones they were issued for.
+
+    Redirect method handling mirrors ``requests`` for the methods the
+    loaders use: 301/302 turn a POST into a GET and drop the body, 303
+    turns any method except HEAD into a GET and drops the body, and
+    307/308 replay the method and body unchanged (to the checked target
+    only). Other methods keep their method and body across 301/302,
+    where ``requests`` would convert them; no current caller sends
+    them. When a conversion drops the body, the content headers go with
+    it, as in ``requests``. Extra keyword arguments (``json=``,
+    ``data=``, ...) are passed to ``session.request`` and, for a body
+    dropped by a method conversion, removed. Raises ``ValueError``
+    when a hop targets a cloud metadata address or the redirect chain
+    is too long.
+    """
+    current_method = method.upper()
+    current_url = url
+    current_params = params
+    current_kwargs = dict(kwargs)
+    body_dropped = False
+    credential_scheme = urllib.parse.urlparse(url).scheme
+    for hop in range(_MAX_REDIRECTS + 1):
+        parsed = urllib.parse.urlparse(current_url)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(
+                f"Cannot request {current_url!r}: only http and https URLs can be read.")
+        reject_cloud_metadata_host(current_url)
+        hop_headers = dict(headers or {})
+        if body_dropped:
+            for content_header in ("Content-Type", "Content-Length", "Transfer-Encoding"):
+                hop_headers.pop(content_header, None)
+        if credential_headers and credential_host:
+            if parsed.hostname == credential_host and parsed.scheme == credential_scheme:
+                hop_headers.update(credential_headers)
+        response = session.request(
+            current_method,
+            current_url,
+            params=current_params,
+            headers=hop_headers or None,
+            timeout=timeout,
+            allow_redirects=False,
+            **current_kwargs,
+        )
+        response_headers = getattr(response, "headers", None)
+        location = response_headers.get("Location") if response_headers else None
+        if response.status_code not in _REDIRECT_STATUSES or not location:
+            return response
+        close = getattr(response, "close", None)
+        if callable(close):
+            close()
+        if hop == _MAX_REDIRECTS:
+            raise ValueError(f"Too many redirects while requesting {url}.")
+        # The redirect target carries its own query string; the original
+        # params belong to the URL that redirected, not to the target.
+        current_url = urllib.parse.urljoin(current_url, location)
+        current_params = None
+        if response.status_code == 303:
+            if current_method != "HEAD":
+                current_method = "GET"
+                current_kwargs.pop("json", None)
+                current_kwargs.pop("data", None)
+                body_dropped = True
+        elif response.status_code in (301, 302) and current_method == "POST":
+            current_method = "GET"
+            current_kwargs.pop("json", None)
+            current_kwargs.pop("data", None)
+            body_dropped = True
     raise ValueError(f"Too many redirects while requesting {url}.")  # pragma: no cover
