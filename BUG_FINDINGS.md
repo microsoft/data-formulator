@@ -26,7 +26,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Fixed locally |
 | 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Fixed locally |
 | 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Fixed locally |
-| 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Plausible |
+| 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Fixed locally |
 | 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Confirmed in code |
 | 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Confirmed in code |
 | 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Confirmed in code |
@@ -328,6 +328,10 @@ Fixed, with one deliberate deviation from the suggested fix. Each dotted segment
 ### Suggested Fix
 
 - Reject `;` (and other connection-string delimiters) in every parameter that is interpolated into the connection string, or build the connection with a structured API / proper escaping instead of string interpolation.
+
+### Resolution (2026-12-16)
+
+Fixed, and the verification changed the finding's stated effect. Every interpolated parameter (`server`, `database`, `user`, `encrypt`, `trust_server_certificate`) now rejects `;`, `{`, and `}` before any connection attempt; the port is int-parsed, range-checked, and interpolated as the parsed integer; the password, which may legitimately contain delimiters, is brace-quoted when it contains one (`{...}` with `}` doubled), and plain passwords pass through byte-identical (pinned by a test). The brace-quoting rule was verified against the installed driver's own code rather than assumed from ODBC convention: mssql-python 1.19.0's `connection_string_parser._parse_braced_value` and its builder's `_escape_value` implement exactly this escaping. The same source check corrected the finding's headline: that parser raises on duplicate keywords, so the literal last-wins TLS downgrade described above does not occur on this driver; the demonstrated risks were smuggling allowlisted keys the loader never sets (for example `Failover_Partner`, `APP`) and duplicate-key connection breakage, both of which the rejection blocks. Known limitation, accepted: a database whose name legally contains `;`, `{`, or `}` can no longer be connected to through this loader; brace-quoting `DATABASE` the same way as the password is the noted future remedy if such a database ever matters. A sibling sweep found no other loader building a connection string by interpolation (MySQL, PostgreSQL, Snowflake, and Databricks all pass keyword arguments). 10 new tests; 43 pass across the affected suites.
 
 ---
 

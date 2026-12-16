@@ -172,10 +172,35 @@ class MSSQLDataLoader(ExternalDataLoader):
         # When no database specified, connect to master for catalog browsing
         connect_db = self.database or "master"
 
+        # Every value interpolated into the connection string is a
+        # potential key injection: under the usual last-wins parsing, a
+        # database of "master;Encrypt=no" would override the Encrypt
+        # key set below it. Reject connection-string delimiters in all
+        # of them. The password is the exception, handled where it is
+        # interpolated, because real passwords may contain ';' or '}'
+        # (BUG_FINDINGS #12).
+        for param_name, param_value in (
+            ("server", self.server),
+            ("database", connect_db),
+            ("user", self.user),
+            ("encrypt", self.encrypt),
+            ("trust_server_certificate", self.trust_server_certificate),
+        ):
+            if not isinstance(param_value, str) or any(
+                    delimiter in param_value for delimiter in ";{}"):
+                raise ValueError(
+                    f"MSSQL parameter {param_name!r} must be a string without ';', '{{' or '}}'")
+        try:
+            port_number = int(self.port)
+        except (TypeError, ValueError) as e:
+            raise ValueError("Port must be a number") from e
+        if not 1 <= port_number <= 65535:
+            raise ValueError("Port must be between 1 and 65535")
+
         # Build the auth-independent connection string. mssql-python uses
         # Direct Database Connectivity, so no external ODBC driver is needed.
         conn_str = (
-            f"SERVER={self.server},{self.port};"
+            f"SERVER={self.server},{port_number};"
             f"DATABASE={connect_db};"
             f"Encrypt={self.encrypt};"
             f"TrustServerCertificate={self.trust_server_certificate};"
@@ -189,7 +214,13 @@ class MSSQLDataLoader(ExternalDataLoader):
         if self.auth_path == "entra_id":
             conn_str += "Authentication=ActiveDirectoryDefault;"
         elif self.user or self.auth_path == "sql_auth":
-            conn_str += f"Authentication=SqlPassword;UID={self.user};PWD={self.password};"
+            password = self.password
+            if any(delimiter in password for delimiter in ";{}"):
+                # Brace-quote the value, the connection-string escape
+                # for values containing special characters, doubling
+                # any embedded closing brace.
+                password = "{" + password.replace("}", "}}") + "}"
+            conn_str += f"Authentication=SqlPassword;UID={self.user};PWD={password};"
         else:
             conn_str += "Trusted_Connection=yes;"
 
