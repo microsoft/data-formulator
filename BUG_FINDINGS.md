@@ -1,0 +1,535 @@
+# Bug Findings (`dev` @ `62056273`)
+
+Audit date: 2026-12-15
+Branch: `dev` (`62056273`), as copied at `c29e74e8`
+Status: validated and expanded 2026-12-15. No code fixes are included; this document is the bug hunt record.
+
+## How to read this document
+
+- Findings 1–6 are the original audit. They were re-verified line by line against the code; where verification changed the picture, the finding says so in place.
+- Findings 7–23 were found in the 2026-12-15 validation pass, which also audited the loaders, routes, auth, and frontend areas the original pass did not cover.
+- Confidence labels: **Confirmed in code** means the code path was read and the defect is present as written. **Runtime-checked** means a local check reproduced the behavior. **Plausible** means the interpolation / configuration is confirmed but the end-to-end effect needs a live service to prove; no stronger claim is made.
+- The appendix lists areas that were checked and cleared, so they are not re-reported.
+
+## Summary
+
+| # | Severity | Area | Finding | Confidence |
+|---|----------|------|---------|------------|
+| 1 | High | Connectors | SSRF / cloud metadata bypass via host params, redirects, Socrata token | Confirmed in code |
+| 2 | High | Google loaders | Unconfined `credentials_path` in multi-user mode | Confirmed in code |
+| 3 | Medium | Socrata | `dataset_id` over-scan, no validation, SoQL `nan`/`inf`, domain parsing | Confirmed in code |
+| 4 | Medium | Frontend | `MapView` `useRealOverflow` recreates `ResizeObserver` every render | Confirmed in code |
+| 5 | Low–Medium | CKAN | Unescaped quotes in `sort` and Solr `fq` | Confirmed in code |
+| 6 | Low | Test infra | Frontend tests fail on Node 25+/26 (`localStorage` / jsdom) | Plausible mechanism |
+| 7 | High | LLM config | `api_base` SSRF to loopback / private network in default open mode | Runtime-checked |
+| 8 | High | Azure Blob | `connection_string` embeds an unchecked Blob endpoint | Confirmed in code |
+| 9 | High | Athena | `aws_profile` selects server-side `~/.aws` credentials, no local-mode gate | Confirmed in code |
+| 10 | Medium | Cube / Superset | Redirect-following defeats the initial host check | Confirmed in code |
+| 11 | Medium | MySQL | Raw `source_table` interpolated into `FROM` | Confirmed in code |
+| 12 | Medium | MSSQL | Connection-string injection via `;` in parameters | Plausible |
+| 13 | Medium | Routes | `POST /api/tables/open-workspace` not gated by `is_local_mode()` | Confirmed in code |
+| 14 | Medium | Auth | Self-asserted anonymous identity; session migration needs no proof of ownership | Confirmed in code |
+| 15 | Medium | Frontend | Per-render layout work beyond `MapView` (extends #4) | Confirmed in code |
+| 16 | Low–Medium | CI | CI never runs the frontend unit tests | Confirmed in code |
+| 17 | Low–Medium | Kusto | Table name unescaped in `['…']` | Plausible |
+| 18 | Low–Medium | Cosmos DB | TLS verification disabled by substring match on the endpoint | Confirmed in code |
+| 19 | Low–Medium | Frontend | Unguarded `localStorage` cluster in production code (extends #6) | Confirmed in code |
+| 20 | Low | Auth | Flask session cookie has no `Secure` flag | Confirmed in code |
+| 21 | Low | Snowflake | `account` parameter unvalidated | Plausible |
+| 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Plausible |
+| 23 | Low | Infra | Version drift and small frontend / test-infra items | Confirmed in code |
+| 24 | Medium | Infra | Dockerfile omits `vite-plugins/`, so the documented Docker build fails | Runtime-checked |
+
+---
+
+## 1. High (Security): SSRF / Cloud Metadata Protection Bypass in Data Connectors
+
+### Locations
+
+- `py-src/data_formulator/data_connector.py` (lines 459–472)
+- `py-src/data_formulator/data_loader/socrata_data_loader.py` (lines 124, 147–155)
+- `py-src/data_formulator/data_loader/ckan_data_loader.py` (lines 195–202)
+- `py-src/data_formulator/data_loader/databricks_data_loader.py` (line 52)
+- `py-src/data_formulator/data_loader/kusto_data_loader.py` (line 142)
+
+### Details
+
+1. `_reject_metadata_hosts()` only checks `_HOST_PARAMS = ("host", "server", "endpoint", "url", "api_url")`. Connectors that name their host parameter differently — `domain` (Socrata), `server_hostname` (Databricks), and `kusto_cluster` (Kusto) — bypass cloud-metadata SSRF checks.
+2. `CkanDataLoader._action()` and `SocrataDataLoader._request()` call `self._session.get(...)` with the default `allow_redirects=True` (unlike `CkanDataLoader._open()` at lines 700–718, which disables automatic redirects and re-runs `reject_cloud_metadata_host()` on each hop). A `302` redirect to `http://169.254.169.254/...` bypasses the initial host check.
+3. `SocrataDataLoader` sets `X-App-Token` on `self._session.headers`, so the token is sent across cross-origin redirects.
+
+Validation notes (2026-12-15):
+
+- The check is enforced only at `data_connector.py:729` and `:1291`.
+- Token leakage is specific to Socrata's custom header. `requests` strips an `Authorization` header on a cross-host redirect, so the Cube and Superset cases in finding 10 are SSRF only, not token leakage.
+- The same redirect pattern in other loaders is finding 10; a host check bypass through a parameter that embeds a host is finding 8.
+- Socrata's own domain normalizer does enforce https, no port, no path, and no credentials; it does not block a metadata IP, which is why this finding stands for Socrata.
+
+### Suggested Fix
+
+- Add `"domain"`, `"server_hostname"`, and `"kusto_cluster"` (or let loaders declare their host parameters via a class attribute) to `_reject_metadata_hosts()`.
+- Follow redirects manually with `allow_redirects=False` and call `reject_cloud_metadata_host()` on each redirect target in `CkanDataLoader._action()` and `SocrataDataLoader._request()`.
+- Send `X-App-Token` only on same-origin requests in `SocrataDataLoader`.
+
+---
+
+## 2. High (Security): Unconfined `credentials_path` File Access in Multi-User (`--managed`) Mode
+
+### Locations
+
+- `py-src/data_formulator/data_loader/google_analytics_data_loader.py` (lines 103–105)
+- `py-src/data_formulator/data_loader/bigquery_data_loader.py` (lines 65–66)
+- `py-src/data_formulator/data_loader/search_console_data_loader.py` (lines 137–139)
+- Compare with `py-src/data_formulator/data_connector.py` (line 1220)
+
+### Details
+
+In non-local / multi-user mode (`not is_local_mode()`), `local_folder` is blocked so remote users cannot read arbitrary server filesystem paths. However, all three Google connectors still accept a user-supplied `credentials_path` and pass it directly to `service_account.Credentials.from_service_account_file(...)` without checking `is_local_mode()` or confining the path. In a hosted deployment, an authenticated user can reference any service-account JSON file accessible to the server process or probe local file existence.
+
+See also finding 9, which is the same defect class in the Athena loader by a different mechanism.
+
+### Suggested Fix
+
+- Disable or hide `credentials_path` when `not is_local_mode()`, or accept pasted/uploaded service-account JSON stored in the per-user credential vault (`from_service_account_info(...)`) instead of a server-side filesystem path.
+
+---
+
+## 3. Medium (Functional): Socrata `dataset_id` Connections Over-Scan Catalog, Fail Past 5,000 Datasets, and Skip Validation
+
+### Locations
+
+- `py-src/data_formulator/data_loader/socrata_data_loader.py` (lines 38, 50–67, 91–97, 214, 230–259)
+
+### Details
+
+1. When `dataset_id` is configured, `list_tables()` does not fetch that dataset directly; it paginates `/api/catalog/v1` up to `_CATALOG_MAX_DATASETS` (5,000 datasets / 10 API calls) and filters client-side. On portals with more than 5,000 datasets, a valid `dataset_id` beyond offset 5,000 causes `list_tables()` to return `[]`.
+2. `test_connection()` only calls `_catalog_page(0, 1)` and never validates `self.dataset_id` (unlike `CkanDataLoader.test_connection()`), so invalid or nonexistent dataset IDs pass connection testing.
+3. `_soql_literal()` accepts non-finite floats (`nan`, `inf`) for numeric columns and emits invalid `nan`/`inf` into SoQL.
+4. `normalize_portal_domain()` silently drops `?query` and `#fragment` despite its docstring stating they are rejected.
+
+### Suggested Fix
+
+- When `self.dataset_id` is set, validate it directly in `test_connection()` via `self._dataset(self.dataset_id)` and return that single dataset from `list_tables()`.
+- Reject non-finite values with `math.isfinite()` in `_soql_literal()`.
+- Reject `parsed.query` and `parsed.fragment` in `normalize_portal_domain()`.
+
+---
+
+## 4. Medium (Frontend Performance): `MapView` `useRealOverflow` Recreates `ResizeObserver` on Every Render
+
+### Location
+
+- `src/maps/MapView.tsx` (lines 102–113)
+
+### Details
+
+`useRealOverflow` calls `useEffect(() => { ... })` with no dependency array. Every re-render of `MapView` disconnects the existing `ResizeObserver`, allocates a new one, re-observes the element and all of its children, and triggers a synchronous layout read (`scrollHeight` / `clientHeight`).
+
+Cleanup does exist, so this is observer churn and layout thrash, not a leak. Two more instances of the same pattern, and a heavier per-render layout effect, are finding 15.
+
+### Suggested Fix
+
+- Add an appropriate dependency array (or use a callback ref + `MutationObserver` if child list changes must be tracked) so the `ResizeObserver` is not torn down and recreated on every render.
+
+---
+
+## 5. Low–Medium (Functional): CKAN `datastore_search` Fallback Unescaped Quotes in `sort` and Solr `fq`
+
+### Locations
+
+- `py-src/data_formulator/data_loader/ckan_data_loader.py` (lines 268, 645–646)
+
+### Details
+
+1. In `_query_search()`, `sort` formats column names as `f'"{item["column"]}" ...'` without escaping embedded `"` characters (unlike `_query_sql()`, which uses `probe_utils.quote_ident`).
+2. In `_search_params()`, `self.organization` is interpolated directly into `fq=organization:"{self.organization}"` without escaping quotes or Solr metacharacters.
+
+### Suggested Fix
+
+- Use `probe_utils.quote_ident(item["column"], probe_utils.POSTGRES)` for `sort` identifiers in `_query_search()`.
+- Validate or escape `self.organization` before interpolating into the Solr `fq` parameter.
+
+---
+
+## 6. Low (Test Infrastructure): Frontend Unit Tests Fail on Node 25+/26+ Due to `localStorage` / `jsdom` Conflict
+
+### Locations
+
+- `vitest.config.ts` (lines 20–22)
+- Triggered in `src/app/dfSlice.tsx` (line 578) and tests under `tests/frontend/unit/`
+
+### Details
+
+As originally reported: running `npm test` on Node `v26.13.0` fails tests with `TypeError: Cannot read properties of undefined (reading 'clear'|'getItem'|'setItem'|'removeItem')` because Node's built-in `globalThis.localStorage` conflicts with Vitest's `jsdom` environment when `--localstorage-file` is not configured.
+
+Validation notes (2026-12-15), which narrow this finding:
+
+1. Proven by code: `vitest.config.ts` uses the `jsdom` environment with `setupFiles: ['./tests/frontend/setup.ts']`, and `tests/frontend/setup.ts` (lines 1–6) contains no storage shim. No `--localstorage-file`, `--no-experimental-webstorage`, or `environmentOptions` setting exists anywhere in the repo. `src/app/dfSlice.tsx:578` is an unguarded import-time `localStorage.getItem(...)` that contradicts the same file's guarded pattern at lines 1609–1613, 1627, and 2890. All four error verbs occur unguarded in tests, for example `localStorage.clear()` in `AuthButton.test.tsx:66` and `MapView.test.tsx:51`.
+2. Not proven by code: the exact attribution to Node's built-in Web Storage versus Vitest/jsdom global-population internals. That ordering lives in those packages, and `node_modules` was not present during validation. The mechanism is plausible; the attribution is not established.
+3. The original "39 tests" count does not reconcile. `vitest.config.ts` includes 137 test files; about 50 files reference `dfSlice` (roughly 628 test blocks, only about 6 mock it away), so an import-time throw at `dfSlice.tsx:578` would fail about 44 unmocked files at collection, as failed suites. "39" is plausible as failed files or as a partial run, but as written it is not derivable from the code.
+4. Mitigating context: Node 25/26 is outside the supported range. CI pins Node 22 (`.github/workflows/python-build.yml`, `desktop-build.yml`) and the README requires Node 22.12+. This is a forward-compatibility break, not a failure on the pinned toolchain.
+5. The production-code side of the same root cause is wider than this finding: see finding 19. A `setup.ts` shim fixes the test side and all of finding 19's test exposure; fixing only `dfSlice.tsx:578` would not.
+
+### Suggested Fix
+
+- Configure a clean `localStorage` shim in `tests/frontend/setup.ts` or pass `--no-experimental-webstorage` / upgrade Vitest/jsdom to a version that isolates Node's Web Storage API.
+- Guard the import-time access at `src/app/dfSlice.tsx:578` the way the same file already guards its other `localStorage` accesses.
+- Pin the supported Node range (`engines` / `.nvmrc`) so the forward-compatibility gap is explicit; see finding 23.
+
+---
+
+## 7. High (Security): LLM `api_base` SSRF to Loopback / Private Network in Default "Open Mode"
+
+### Locations
+
+- `py-src/data_formulator/security/url_allowlist.py` (lines 63–71, 136–155)
+- `py-src/data_formulator/routes/agents.py` (lines 281–283)
+- `py-src/data_formulator/routes/configurations.py` (lines 313–314)
+
+### Details
+
+1. `_is_metadata_address()` only blocks cloud metadata and link-local addresses. Private and loopback addresses are allowed, and the module docstring states this is by design, so local model servers stay reachable.
+2. `validate_api_base()` returns without any check when `DF_ALLOWED_API_BASES` is not set. Open mode is the default, and user-supplied model `api_base` / `endpoint` values are validated only through that function.
+3. Runtime-checked with `DF_ALLOWED_API_BASES` unset: `127.0.0.1:8080`, `10.0.0.5:9000`, `192.168.1.1`, `[::1]`, and `localhost:5567` were all allowed; only `169.254.169.254` was rejected.
+4. Safe for a single-user local deployment. In a hosted / multi-user deployment that does not opt into enforce mode, an authenticated user can point the server's LLM client at loopback or private-network services.
+
+### Suggested Fix
+
+- In non-local / multi-user mode (`not is_local_mode()`), require enforce mode, or block loopback and private-network `api_base` values by default, in the same way cloud metadata addresses are always blocked.
+- Keep open mode available for local single-user deployments, where reaching a local model server is an intended use.
+
+---
+
+## 8. High (Security): Azure Blob `connection_string` Embeds an Unchecked Blob Endpoint
+
+### Locations
+
+- `py-src/data_formulator/data_loader/azure_blob_data_loader.py` (lines 34, 109–113, 136–137, 150–151)
+- Compare with `py-src/data_formulator/data_connector.py` (line 459)
+
+### Details
+
+1. The separate `endpoint` parameter is strictly validated in this loader (https, no port), and `endpoint` is also covered by `_HOST_PARAMS`.
+2. `connection_string` is not in `_HOST_PARAMS`, is never parsed for a host, and is passed verbatim to `AzureFileSystem.from_connection_string()` / `BlobServiceClient.from_connection_string()`.
+3. A connection string carrying `BlobEndpoint=http://169.254.169.254/` (or any internal HTTP service) therefore reaches the Azure client without ever passing `reject_cloud_metadata_host()`.
+
+### Suggested Fix
+
+- Parse the connection string before use, extract its `BlobEndpoint` (and any other endpoint components), and run `reject_cloud_metadata_host()` on each one.
+- Alternatively, disable the `connection_string` parameter in non-local / multi-user mode, as with finding 2.
+
+---
+
+## 9. High (Security): Athena `aws_profile` Selects Server-Side `~/.aws` Credentials With No Local-Mode Gate
+
+### Locations
+
+- `py-src/data_formulator/data_loader/athena_data_loader.py` (lines 68, 155–163)
+- Compare with `py-src/data_formulator/data_connector.py` (lines 1218–1222)
+
+### Details
+
+1. The loader accepts a user-supplied `aws_profile` and passes it directly to `boto3.Session(profile_name=self.aws_profile)`, which resolves profiles from the server process's `~/.aws/credentials` and `~/.aws/config`, including SSO profiles.
+2. There is no `is_local_mode()` check. `data_connector.py` only hides / gates `local_folder` in non-local mode; no equivalent gate exists for this parameter.
+3. Same defect class as finding 2, by a different mechanism: in a hosted / multi-user (`--managed`) deployment, a remote user can use, or probe for the existence of, any AWS profile configured for the server process. Which profiles exist is deployment-dependent.
+
+### Suggested Fix
+
+- Disable or hide `aws_profile` when `not is_local_mode()`, or restrict it to an allowlist of profiles configured by the server operator.
+- In managed mode, prefer credentials issued for the individual user (for example via the per-user credential vault) over server-side shared profiles.
+
+---
+
+## 10. Medium (Security): Redirect-Following Defeats the Initial Host Check in Cube and Superset
+
+### Locations
+
+- `py-src/data_formulator/data_loader/cube_data_loader.py` (lines 111–122)
+- `py-src/data_formulator/data_loader/superset_client.py` (throughout; for example lines 39–46, 163–168)
+- `py-src/data_formulator/data_loader/superset_auth_bridge.py` (lines 26–35)
+- `py-src/data_formulator/data_loader/superset_data_loader.py` (lines 142–143)
+
+### Details
+
+1. Cube: the session request is made with default redirect handling and no per-hop host check. `api_url` is in `_HOST_PARAMS`, so only the first hop is checked.
+2. Superset: all client calls use default redirects, and the login POST in `superset_auth_bridge.py` can replay method and body on a 307/308 redirect. `url` is in `_HOST_PARAMS`, so again only the first hop is checked.
+3. This extends finding 1, item 2, to two more loaders. It is SSRF only: `requests` strips `Authorization` headers on a cross-host redirect, so no token leakage is claimed here.
+4. Secondary: `superset_data_loader.py:142–143` silently downgrades a scheme-less URL to `http://`, which would send credentials over HTTP.
+
+### Suggested Fix
+
+- Apply the same manual-redirect pattern as `CkanDataLoader._open()`: `allow_redirects=False`, and `reject_cloud_metadata_host()` on each redirect target.
+- Default a scheme-less Superset URL to `https://`, or reject it.
+
+---
+
+## 11. Medium (Security): MySQL `fetch_data_as_arrow` Interpolates Raw `source_table` Into `FROM`
+
+### Locations
+
+- `py-src/data_formulator/data_loader/mysql_data_loader.py` (lines 124, 198–204)
+- Contrast with the same file at lines 236–245
+
+### Details
+
+1. `base_query = f"SELECT {col_list} FROM {source_table}"`. In the dotted branch the table name is unquoted; in the no-dot branch it is backticked without escaping embedded backticks.
+2. The same file's structured path uses `probe_utils.quote_ident(..., MYSQL)`, and the PostgreSQL, MSSQL, ClickHouse, and Snowflake loaders all quote identifiers. This path is the outlier.
+3. A caller-supplied dotted value (for example a JOIN chain) executes with the connection's credentials via `cur.execute`. There is no pinned-database confinement, unlike Snowflake and ClickHouse.
+4. This is a read-scope expansion. Exact payload shapes need a live MySQL check.
+
+### Suggested Fix
+
+- Quote each dotted segment with `probe_utils.quote_ident(..., MYSQL)`, as the structured path in the same file already does, and confine the table to the connection's database where the other loaders do.
+
+---
+
+## 12. Medium (Security): MSSQL Connection-String Injection via `;` in Any Parameter
+
+### Locations
+
+- `py-src/data_formulator/data_loader/mssql_data_loader.py` (lines 26–102, 177–182, 192)
+
+### Details
+
+1. The ODBC connection string is built by interpolation: `SERVER=…;DATABASE=…;Encrypt=…;TrustServerCertificate=…;UID=…;PWD=…`, from free string parameters, with no validation for `;` in any of them.
+2. A value such as `database = "master;Encrypt=no;TrustServerCertificate=yes"` could, under typical last-wins ODBC parsing, downgrade TLS or disable certificate validation.
+3. Confidence: the interpolation is confirmed in code; the override effect depends on driver parsing and needs a live check.
+
+### Suggested Fix
+
+- Reject `;` (and other connection-string delimiters) in every parameter that is interpolated into the connection string, or build the connection with a structured API / proper escaping instead of string interpolation.
+
+---
+
+## 13. Medium (Security): `POST /api/tables/open-workspace` Is Not Gated by `is_local_mode()`
+
+### Locations
+
+- `py-src/data_formulator/routes/tables.py` (lines 469–490)
+- Contrast with `py-src/data_formulator/routes/logs.py` (line 48) and `py-src/data_formulator/routes/model_endpoints.py` (lines 77–78)
+
+### Details
+
+1. The route checks only that `workspace_backend == 'local'`, which is the default and is also true for anonymous hosted deployments.
+2. It then runs `subprocess.Popen(["open" / "explorer" / "xdg-open", home_path])` on the server and returns the server's absolute home path in the response.
+3. No identity or local-mode gate is applied, unlike the comparable routes in `logs.py`, `model_endpoints.py`, and `browser.py`, which are gated correctly.
+
+### Suggested Fix
+
+- Gate the route with `is_local_mode()`, as the comparable routes already do, and do not return the server's absolute home path to a remote caller.
+
+---
+
+## 14. Medium (Security): Self-Asserted Anonymous Identity; Session Migration Needs No Proof of Ownership
+
+### Locations
+
+- `py-src/data_formulator/auth/identity.py` (lines 146–147, 235–244)
+- `py-src/data_formulator/routes/sessions.py` (lines 568–606, 608–633)
+- `py-src/data_formulator/app.py` (line 414)
+
+### Details
+
+1. `ALLOW_ANONYMOUS` defaults to `"true"`. An anonymous identity is `browser:<X-Identity-Id header>` with no other credential, so the UUID is a bearer identifier: whoever presents it is that identity.
+2. `/migrate` and `/cleanup-anonymous` check only that the target identity is `user:*` and that the source string starts with `browser:`. Any authenticated user who learns a victim's UUID can move-and-delete, or delete outright, all of that victim's workspaces.
+3. There is no global authentication `before_request` in `app.py` that would add a second check; the only `before_request` present is the scheduler's.
+
+### Suggested Fix
+
+- Require proof of control of the source identity before migration or cleanup (for example a credential issued with that identity, not the identifier alone), and consider defaulting `ALLOW_ANONYMOUS` off for hosted deployments.
+
+---
+
+## 15. Medium (Frontend Performance): Per-Render Layout Work Beyond `MapView`
+
+### Locations
+
+- `src/views/DataThread.tsx` (lines 3234–3268)
+- `src/maps/MapView.tsx` (lines 343–355)
+- `src/views/SessionMenu.tsx` (lines 43–51)
+
+### Details
+
+1. `DataThread.tsx` has a `useLayoutEffect` with no dependency array that runs two full `querySelectorAll` sweeps, with `getComputedStyle` and `offsetHeight` per entry, on every render, including during streaming updates. Its set-state is guarded so it converges; the measurement cost does not.
+2. The `ResizeObserver` pattern from finding 4 occurs in two more places: legend sizing in `MapView.tsx:343–355` and `SessionMenu.tsx:43–51` (the latter a `useLayoutEffect`, also with no dependencies).
+3. Cleanup exists in all three places. This is churn and layout thrash, not a leak.
+
+### Suggested Fix
+
+- Give these effects dependency arrays scoped to the inputs they actually measure, or move the measurement behind a callback ref / observer that is installed once per element.
+
+---
+
+## 16. Low–Medium (Test Infrastructure): CI Never Runs the Frontend Unit Tests
+
+### Locations
+
+- `.github/workflows/python-build.yml` (lines 29–32)
+- `.github/workflows/desktop-build.yml` (line 58)
+- `package.json` (`"test": "vitest run"`)
+
+### Details
+
+1. No workflow invokes `vitest`, `npm test`, or `yarn test`. `python-build.yml` runs only `yarn install` and `yarn build`; `desktop-build.yml` runs only three backend pytest files.
+2. A regression like finding 6, or any other frontend unit-test failure, would therefore not be caught in CI on any Node version, including the pinned Node 22.
+
+### Suggested Fix
+
+- Add a CI step that runs the frontend unit tests on the pinned Node version.
+
+---
+
+## 17. Low–Medium (Security): Kusto Table Name Unescaped in `['…']`
+
+### Locations
+
+- `py-src/data_formulator/data_loader/kusto_data_loader.py` (lines 414, 955)
+- Contrast with the same file at lines 576–582
+
+### Details
+
+Table names are interpolated into KQL as `['{table}']` at two call sites without escaping, while the loader's own `_kql_ident` (used for columns) escapes correctly. A table name containing `']` could break out of the identifier. Confidence: plausible; needs a live Kusto check.
+
+### Suggested Fix
+
+- Route table names through `_kql_ident`, as columns already are.
+
+---
+
+## 18. Low–Medium (Security): Cosmos DB Disables TLS Verification by Substring Match
+
+### Locations
+
+- `py-src/data_formulator/data_loader/cosmosdb_data_loader.py` (lines 62–67)
+
+### Details
+
+`connection_verify` is set to `False` when `"localhost" in self.endpoint`, matched against the whole URL string rather than the parsed hostname. An endpoint such as `https://localhost.attacker.example/` qualifies, disabling TLS verification for a remote host. Exploitation also needs a man-in-the-middle position, which is why this is not rated higher.
+
+### Suggested Fix
+
+- Parse the endpoint and compare its hostname exactly (`localhost`, `127.0.0.1`, `::1`) before disabling verification, if the local-emulator case must be supported at all.
+
+---
+
+## 19. Low–Medium (Functional): Unguarded `localStorage` Cluster in Production Code
+
+### Locations
+
+- `src/app/App.tsx` (lines 1300–1301, 1377–1380, 1391)
+- `src/app/AuthButton.tsx` (lines 69–70)
+- `src/app/IdentityMigrationDialog.tsx` (line 80)
+- `src/views/DataSourceSidebar.tsx` (lines 201–205, 213, 237)
+- `src/components/ConnectedSourceOverview.tsx` (lines 84–87, 96)
+- `src/views/DataThread.tsx` (lines 2742–2743, 2752)
+
+### Details
+
+1. Most of the codebase guards `localStorage` access (`src/app/identity.ts:52–66`, `dfSlice.tsx:1609–1613`, and others). The locations above do not, which makes them outliers rather than a house style.
+2. The most consequential is `App.tsx`: a throw in the auth-init IIFE means `setAuthChecked(true)` at line 1391 is never reached, so authentication can hang instead of failing visibly. In `IdentityMigrationDialog.tsx:80` a throw happens before the purge / redirect step.
+3. This is the production-code counterpart of finding 6: the same environments that break the tests (storage unavailable or replaced) break these paths at runtime.
+
+### Suggested Fix
+
+- Route these accesses through the existing guarded helper in `src/app/identity.ts`, or wrap them the way `dfSlice.tsx` already wraps its own.
+
+---
+
+## 20. Low (Security): Flask Session Cookie Has No `Secure` Flag
+
+### Locations
+
+- `py-src/data_formulator/app.py` (lines 50, 55–56)
+- `py-src/data_formulator/auth/token_store.py` (lines 91, 130–150)
+- `py-src/data_formulator/auth/providers/oidc.py` (lines 305–308)
+
+### Details
+
+The session cookie is configured with `HttpOnly` and `SameSite=Lax` only. The session backs SSO and service-token flows, so in an HTTPS deployment without `Secure`, the cookie can also be sent over a plain HTTP request to the same host. This is a deployment-dependent hardening gap, not a standalone vulnerability.
+
+### Suggested Fix
+
+- Set `Secure` on the session cookie when the deployment is served over HTTPS (or unconditionally, with a documented local-HTTP exception).
+
+---
+
+## 21. Low (Security): Snowflake `account` Parameter Unvalidated
+
+### Locations
+
+- `py-src/data_formulator/data_loader/snowflake_data_loader.py` (lines 119, 138–144)
+
+### Details
+
+`account` is passed to the connector without normalization, unlike `database` and `schema` in the same loader, which are normalized. Whether an attacker-controlled `account` value can redirect the connection cannot be determined from this repository, so no SSRF claim is made. Recorded so the inconsistency is visible and can be closed with a live check.
+
+### Suggested Fix
+
+- Validate `account` against the expected Snowflake account format, as `database` and `schema` are already validated.
+
+---
+
+## 22. Low (Security): Dataverse Residual Redirect Gap
+
+### Locations
+
+- `py-src/data_formulator/data_loader/dataverse_data_loader.py` (lines 449–455)
+
+### Details
+
+Requests pre-check the URL against the environment origin, then follow redirects with no per-hop re-check, which is the same shape as findings 1 and 10. Impact is limited here: the environment host is suffix-allowlisted (see the appendix), and `Authorization` headers are stripped on a cross-host redirect. Confidence: plausible, and limited.
+
+### Suggested Fix
+
+- Apply the manual-redirect pattern from finding 10 for consistency, even though the residual risk is low.
+
+---
+
+## 23. Low (Infrastructure): Version Drift and Small Items
+
+### Locations and details
+
+1. No `engines`, `packageManager`, or `.nvmrc` in `package.json`, which is the enabling condition for finding 6. `@types/node` is `^20.14.10` (line 136) while CI runs Node 22.
+2. Python version drift: `.python-version` says 3.11, CI uses 3.12, and `pyproject.toml` (line 12) requires `>=3.11`.
+3. `pytest.ini` (lines 2–4) lists `tests/frontend` as a test path, but no Python tests live there; the entry is dead.
+4. `src/views/DataThread.tsx:2760–2770` writes `localStorage` inside a state updater, in a no-dependency effect, under `StrictMode` (`src/index.tsx:27`), so the write can run more than once and during render-phase bookkeeping.
+5. Unmemoised work: `DataThread.tsx:3288–3303` is O(entries × nodes × charts) per render, and `MapView.tsx:1573` does similar unmemoised work. Plausible performance cost; needs a runtime profile to size.
+6. `MapView.tsx:770–774`: the `onDrawn` callback is allocated and invoked on every render.
+
+### Suggested Fix
+
+- Pin the Node and Python ranges in the repo (`engines` / `.nvmrc`, one Python version story), remove the dead `pytest.ini` entry, and memoise or move the per-render work listed above.
+
+---
+
+## 24. Medium (Infrastructure): Dockerfile Omits `vite-plugins/`, Breaking the Documented Docker Build
+
+### Locations and details
+
+- `Dockerfile` (frontend-builder stage, lines 12–18): the stage copies `package.json`, `yarn.lock`, `index.html`, `tsconfig.json`, `vite.config.ts`, `eslint.config.js`, `public`, and `src`, but not `vite-plugins/`.
+- `vite.config.ts:4` imports `./vite-plugins/dfReactRuntime`, so `yarn build` inside the image fails while loading the Vite config: `Could not resolve "./vite-plugins/dfReactRuntime"`. The documented Docker path (README Option 3, `docker compose up --build`) therefore cannot build from a clean checkout.
+- Local `npm run build` is unaffected because it runs in the full source tree, which is how the omission survives ordinary development.
+- Runtime-checked 2026-12-15: an Azure Container Registry cloud build of this tree failed at the frontend stage with exactly that error, and succeeded end to end (7m51s) after adding the missing copy line.
+
+### Suggested Fix
+
+- Add `COPY vite-plugins ./vite-plugins` to the frontend-builder stage, alongside the other config copies.
+
+---
+
+## Appendix: Checked and Cleared
+
+These areas were audited in the 2026-12-15 pass and no finding is made. They are recorded so the checks are not repeated and so a reader can see the audit's scope.
+
+- **Dataverse `environment_url`**: suffix-allowlisted in its own normalizer (`dataverse_data_loader.py:40, 80–90`), so it is not a fourth host-parameter bypass for finding 1. Its residual redirect gap is finding 22.
+- **Azure Blob `endpoint` and `account_name`**: strictly validated (see finding 8 for the `connection_string` exception).
+- **PowerBI `workspace`**: fixed API base, GUID addressing thereafter.
+- **Search Console `site_url`**: quoted into the request path and must be in the caller's verified site list (`search_console_data_loader.py:170–175, 215`).
+- **Google Analytics `property_id`**: digits-only validation.
+- **S3 and the remaining Athena parameters**, other than finding 9.
+- **BigQuery `source_table`**: resolved through `client.get_table` before use.
+- **`local_folder`**: jailed by `ConfinedDir` and hidden in non-local mode.
+- **`sample_datasets`**: operator-configured URLs only, not user-supplied.
+- **Demo-stream routes**: outbound URLs are hard-coded, not user-supplied.
+- **Backend generally**: no `pickle` / `marshal` / unsafe `yaml.load` (all `safe_load`), no `shell=True` or `os.system`, workspace / share / theme paths confined via `security/path_safety.py` (`ConfinedDir`), session-import zip-slip defended (`datalake/workspace.py:1709–1760`), `accounts/fetch.py` hardened (https-only, manual redirects, `resolves_publicly()`), secret logging redacted by `security/log_sanitizer.py` (runtime-checked), CORS non-wildcard by default.
+- **Frontend generally**: exactly one `dangerouslySetInnerHTML` (`TerminalApprovalDialog.tsx:141`, Prism-encoded), no unsafe `innerHTML` assignments, all 36 observer sites and all intervals have cleanup, and there are no `sessionStorage` uses.
