@@ -100,19 +100,41 @@ export interface MapCategoryColors {
  * Whether a capped panel's content really outgrows it. Panels scroll only then: with `overflow: auto`,
  * sub-pixel heights show a scrollbar that also narrows the panel into a sideways one.
  */
-function useRealOverflow(ref: React.RefObject<HTMLElement | null>) {
+export function useRealOverflow(ref: { current: HTMLElement | null }) {
     const [overflow, setOverflow] = useState(false);
+    const [element, setElement] = useState<HTMLElement | null>(null);
+    // A callback ref, so the observers below are built once per panel element, not on every
+    // render: panels mount, unmount, and move (a legend joins the controls or takes a corner),
+    // and each move hands this a new node.
+    const attach = useCallback((node: HTMLElement | null) => {
+        ref.current = node;
+        setElement(node);
+    }, [ref]);
     useEffect(() => {
-        const element = ref.current;
         if (!element) { setOverflow(false); return; }
         const check = () => setOverflow(element.scrollHeight - element.clientHeight > 2);
+        if (typeof ResizeObserver === 'undefined') { check(); return; }
         const observer = new ResizeObserver(check);
+        const observed = new Set<Element>([element]);
         observer.observe(element);
-        Array.from(element.children).forEach(child => observer.observe(child));
-        check();
-        return () => observer.disconnect();
-    });
-    return overflow;
+        // Children come and go as controls and legends change; keep the observed set in step
+        // with the direct children, so a new child's growth is still noticed.
+        const syncChildren = () => {
+            const children = new Set<Element>(Array.from(element.children));
+            children.forEach(child => {
+                if (!observed.has(child)) { observed.add(child); observer.observe(child); }
+            });
+            observed.forEach(target => {
+                if (target !== element && !children.has(target)) { observed.delete(target); observer.unobserve(target); }
+            });
+            check();
+        };
+        syncChildren();
+        const mutations = typeof MutationObserver === 'undefined' ? null : new MutationObserver(syncChildren);
+        mutations?.observe(element, { childList: true, subtree: true, characterData: true });
+        return () => { mutations?.disconnect(); observer.disconnect(); };
+    }, [element]);
+    return [overflow, attach] as const;
 }
 
 /** The panel's side for sizing circles (see circleSizeMax), in 40px steps so a resize rebuilds the layers rarely. */
@@ -320,7 +342,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     }, [spec.title, spec.subtitle, interactive]);
     const widgetsRef = useRef<HTMLDivElement>(null);
     const sideRef = useRef<HTMLDivElement>(null);
-    const widgetsOverflow = useRealOverflow(widgetsRef);
+    const [widgetsOverflow, attachWidgets] = useRealOverflow(widgetsRef);
     // In the row under the title the box shows its first row of controls, the rest on request: the map stays in view
     // and the controls stay at hand. `rowBottom` is where that first row ends inside the box, measured.
     const [controlsExpanded, setControlsExpanded] = useState(false);
@@ -331,7 +353,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
     const [rowBottom, setRowBottom] = useState<number | null>(null);
     const [widgetsHeight, setWidgetsHeight] = useState(0);
     const legendRef = useRef<HTMLDivElement>(null);
-    const legendOverflow = useRealOverflow(legendRef);
+    const [legendOverflow, attachLegend] = useRealOverflow(legendRef);
     // Small panels (thumbnails, report embeds, a narrow canvas) get a compact legend; a small interactive map folds it
     // into a chip that opens it, so the legend does not cover the data.
     const compactLegend = !below && size.width > 0 && (size.width < COMPACT_LEGEND_PANEL.width || size.height < COMPACT_LEGEND_PANEL.height);
@@ -884,7 +906,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
 
         {/* Controls and the timeline in one box: beside the map, under the title, or along the bottom (in a row, its first row,
             the rest on request). */}
-        {hasControls && <Box ref={widgetsRef} data-map-widgets data-map-obstacle data-map-placement={placement}
+        {hasControls && <Box ref={attachWidgets} data-map-widgets data-map-obstacle data-map-placement={placement}
             data-map-compact={compactRow ? '' : undefined} data-map-minimized={controlsMinimized ? '' : undefined} sx={{
             position: 'absolute', left: EDGE, ...(placement === 'bottom' ? { bottom: bottomInset(creditLines) } : { top: detailsTopLeft }),
             ...panelSx, py: 0.75, px: `${ROW_PADDING}px`, display: 'flex', gap: 1, boxSizing: 'border-box',
@@ -910,7 +932,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
                 {/* The box is as wide as its chips or the legend, whichever is wider. The legend's cap is in pixels: a percentage
                     does not bound what it asks of the box, which then grows to the whole row for legends laid out in one line. */}
                 {legendJoins && <Box data-map-joined sx={{ flexBasis: '100%', minWidth: 0, borderTop: '1px solid', borderColor: 'divider', pt: 0.75, pb: 0.5, px: 0.5 }}>
-                    <Box ref={legendRef} data-map-legends sx={{ width: 'fit-content', maxWidth: Math.max(0, Math.min(legendWidth, minimizedWidth - MINIMIZED_INSET)), display: 'flex', flexDirection: 'column', gap: 1,
+                    <Box ref={attachLegend} data-map-legends sx={{ width: 'fit-content', maxWidth: Math.max(0, Math.min(legendWidth, minimizedWidth - MINIMIZED_INSET)), display: 'flex', flexDirection: 'column', gap: 1,
                         overflowWrap: 'anywhere' }}>
                         {legendBody}
                     </Box>
@@ -933,7 +955,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             {/* The legend joined to the controls: after them in the column, or at the end of a row that fits whole. */}
             {legendJoins && <Box data-map-joined sx={{ minWidth: 0, ...(side ? { order: 2, borderTop: '1px solid', borderColor: 'divider', pt: 1 } : {}) }}>
                 {/* As wide as its content, so it measures the same joined or in its corner. */}
-                <Box ref={legendRef} data-map-legends sx={{ width: 'fit-content', maxWidth: side ? '100%' : legendWidth, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <Box ref={attachLegend} data-map-legends sx={{ width: 'fit-content', maxWidth: side ? '100%' : legendWidth, display: 'flex', flexDirection: 'column', gap: 1 }}>
                     {legendBody}
                 </Box>
             </Box>}
@@ -973,7 +995,7 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         })()}
 
         {/* The legend in its corner (when it does not join the controls' box). */}
-        {panels && legendCorner && <Box ref={legendRef} data-map-legends data-map-obstacle data-map-corner={legendCorner} sx={{ position: 'absolute',
+        {panels && legendCorner && <Box ref={attachLegend} data-map-legends data-map-obstacle data-map-corner={legendCorner} sx={{ position: 'absolute',
             ...(legendCorner === 'bottom-right' ? { right: EDGE + ZOOM_SPACE, bottom: tiles ? 30 : 16 }
                 : legendCorner === 'top-left' ? { left: EDGE, top: detailsTopLeft } : { left: EDGE, bottom: bottomInset(creditLines) }),
             ...panelSx, p: denseLegend ? 0.75 : 1, display: 'flex', flexDirection: 'column', gap: 0.75,
