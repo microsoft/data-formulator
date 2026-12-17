@@ -351,6 +351,13 @@ def initial_steps() -> list[dict]:
 
 class WorkflowStore:
     def __init__(self, user_home: Path):
+        self._user_home = Path(user_home)
+        # Hosted deployments keep the durable copy in the workspace
+        # backend; hydrate before the first read or write (no-op for
+        # local storage).
+        from data_formulator.datalake.user_home_sync import ensure_user_home_hydrated
+
+        ensure_user_home_hydrated(self._user_home)
         self.files = ConfinedDir(Path(user_home) / "workflows", mkdir=True)
 
     def read(self, name: str) -> str:
@@ -377,12 +384,25 @@ class WorkflowStore:
         self.validate_name(name)
         parse_definition(content)
         self.files.write_text(name, content)
+        self._sync(name)
 
     def delete(self, name: str) -> None:
         self.validate_name(name)
         if (self.files.root / name).is_symlink():
             raise ValueError("Workflow files cannot be symlinks.")
         self.files.unlink(name)
+        self._sync(name)
+
+    def _sync(self, name: str) -> None:
+        """Sync a saved or deleted workflow file to the persistent store.
+
+        An upload failure raises OSError: the caller is told the change
+        is local-only rather than believing it persisted (hosted
+        deployments; a no-op for local storage).
+        """
+        from data_formulator.datalake.user_home_sync import sync_user_home_file
+
+        sync_user_home_file(self._user_home, f"workflows/{name}")
 
     def list_all(self, language: str = "en") -> list[dict]:
         items = []

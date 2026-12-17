@@ -41,6 +41,11 @@ def _read(path: Path) -> dict[str, Any]:
 def record_completed_run(identity: str, workflow_path: str, workspace_id: str, run_id: str) -> None:
     """Remember the workflow's latest completed run: the session ``carry`` copies from."""
     path = _index_path(identity)
+    # Hosted deployments keep the durable copy in the workspace backend;
+    # hydrate before the read-modify-write (no-op for local storage).
+    from data_formulator.datalake.user_home_sync import ensure_user_home_hydrated, sync_user_home_file
+
+    ensure_user_home_hydrated(path.parent)
     path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(path) + ".lock"):
         index = _read(path)
@@ -49,10 +54,18 @@ def record_completed_run(identity: str, workflow_path: str, workspace_id: str, r
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
         temporary.replace(path)
+        # An upload failure raises OSError; the route caller already
+        # treats a failed index write as a warning, and the sync failure
+        # lands in the same handling.
+        sync_user_home_file(path.parent, INDEX)
 
 
 def last_completed_run(identity: str, workflow_path: str) -> dict[str, Any] | None:
-    entry = _read(_index_path(identity)).get(workflow_path)
+    path = _index_path(identity)
+    from data_formulator.datalake.user_home_sync import ensure_user_home_hydrated
+
+    ensure_user_home_hydrated(path.parent)
+    entry = _read(path).get(workflow_path)
     return entry if isinstance(entry, dict) and isinstance(entry.get("workspace_id"), str) else None
 
 

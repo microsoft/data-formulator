@@ -106,6 +106,23 @@ def classify_and_raise_connector_error(error: Exception, *, operation: str = "")
     raise_connector_error(error, operation=operation)
 
 
+def _set_connector_enabled_or_raise(user_home, source_id: str, enabled: bool) -> None:
+    """Persist a connector enable/disable, surfacing sync failures.
+
+    On hosted deployments the preference write syncs to the persistent
+    user home store; a failure there raises OSError from
+    ``set_connector_enabled``. Convert it to the structured AppError,
+    mirroring the route precedent (routes/credentials.py), instead of
+    escaping as an HTML 500 or a misclassified connector error.
+    """
+    from data_formulator.datalake.connector_preferences import set_connector_enabled
+
+    try:
+        set_connector_enabled(user_home, source_id, enabled)
+    except (ValueError, OSError) as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+
+
 def _record_table_read(
     source: "DataConnector",
     identifier: str,
@@ -1768,7 +1785,8 @@ def _safe_source_filename(source_id: str) -> str:
 def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
     """Write a single connector spec to ``connectors/<source_id>.json``."""
     jail = _connectors_jail(identity)
-    path = jail.resolve(f"{_safe_source_filename(spec.source_id)}.json")
+    filename = f"{_safe_source_filename(spec.source_id)}.json"
+    path = jail.resolve(filename)
     entry = {
         "source_id": spec.source_id,
         "loader_type": spec.loader_type,
@@ -1779,6 +1797,13 @@ def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
     try:
         with open(path, "w", encoding="utf-8") as f:
             _json.dump(entry, f, ensure_ascii=False, indent=2)
+        # Hosted deployments: sync to the persistent user home store. A
+        # sync failure lands in the same warning as a local write failure
+        # (this function is best-effort by design; the connector itself
+        # is live in memory either way).
+        from data_formulator.datalake.user_home_sync import sync_user_home_file
+
+        sync_user_home_file(_connectors_dir(identity).parent, f"connectors/{filename}")
         logger.info("Persisted connector spec '%s' to %s", spec.source_id, path)
     except Exception as e:
         logger.warning("Failed to persist connector spec '%s': %s", spec.source_id, e)
@@ -1792,6 +1817,9 @@ def _remove_user_connector(identity: str, connector_id: str) -> None:
         path = jail.resolve(filename)
         if path.exists():
             jail.unlink(filename)
+            from data_formulator.datalake.user_home_sync import sync_user_home_file
+
+            sync_user_home_file(_connectors_dir(identity).parent, f"connectors/{filename}")
             logger.info("Removed connector spec '%s'", connector_id)
     except Exception as e:
         logger.warning("Failed to remove connector spec '%s': %s", connector_id, e)
@@ -1806,6 +1834,11 @@ def _update_user_connector_display_name(identity: str, connector_id: str, displa
     entry = _json.loads(jail.read_text(filename))
     entry["display_name"] = display_name
     jail.write_text(filename, _json.dumps(entry, ensure_ascii=False, indent=2))
+    # Hosted deployments: an upload failure raises OSError, like the
+    # write itself would (no-op for local storage).
+    from data_formulator.datalake.user_home_sync import sync_user_home_file
+
+    sync_user_home_file(_connectors_dir(identity).parent, f"connectors/{filename}")
 
 
 @connectors_bp.route("/api/connectors/<path:connector_id>", methods=["PATCH"])
@@ -1823,7 +1856,10 @@ def update_connector(connector_id: str):
 
     _registry_key, connector = _resolve_connector_with_key({"connector_id": connector_id})
     identity = DataConnector._get_identity()
-    _update_user_connector_display_name(identity, connector._source_id, display_name)
+    try:
+        _update_user_connector_display_name(identity, connector._source_id, display_name)
+    except OSError as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     connector._display_name = display_name
     return json_ok({"id": connector_id, "display_name": display_name})
 
@@ -1899,13 +1935,12 @@ def connector_connect():
     source = _resolve_connector(data)
 
     identity = source._get_identity()
-    from data_formulator.datalake.connector_preferences import set_connector_enabled
     from data_formulator.datalake.workspace import get_user_home
 
     # No-auth connectors have no form to submit. Connecting simply re-enables
     # access to the existing loader and preserved catalog.
     if _loader_auth_mode(source._loader_class) == "none":
-        set_connector_enabled(get_user_home(identity), source._source_id, True)
+        _set_connector_enabled_or_raise(get_user_home(identity), source._source_id, True)
         loader = source._loader_class()
         source._loaders[identity] = loader
         return json_ok({
@@ -1948,7 +1983,7 @@ def connector_connect():
             source._loaders.pop(identity, None)
             raise AppError(ErrorCode.DB_CONNECTION_FAILED, "Connection test failed")
 
-        set_connector_enabled(get_user_home(identity), source._source_id, True)
+        _set_connector_enabled_or_raise(get_user_home(identity), source._source_id, True)
 
         persisted = False
         if persist:
@@ -2015,9 +2050,8 @@ def connector_disconnect():
 
     try:
         identity = source._get_identity()
-        from data_formulator.datalake.connector_preferences import set_connector_enabled
         from data_formulator.datalake.workspace import get_user_home
-        set_connector_enabled(get_user_home(identity), source._source_id, False)
+        _set_connector_enabled_or_raise(get_user_home(identity), source._source_id, False)
         source._loaders.pop(identity, None)
         if _loader_auth_mode(source._loader_class) != "none":
             source._vault_delete(identity)
@@ -2980,6 +3014,12 @@ def _load_user_specs(identity: str) -> list[SourceSpec]:
     except Exception as e:
         logger.debug("Could not resolve connectors dir for %s", identity[:16], exc_info=e)
         return []
+
+    # Hosted deployments keep the durable copy in the workspace backend;
+    # hydrate before the read (no-op for local storage).
+    from data_formulator.datalake.user_home_sync import ensure_user_home_hydrated
+
+    ensure_user_home_hydrated(cdir.parent)
 
     specs: list[SourceSpec] = []
     if cdir.is_dir():

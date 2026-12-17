@@ -17,7 +17,10 @@ themes_bp = Blueprint("themes", __name__, url_prefix="/api/themes")
 
 
 def _store() -> ThemeStore:
-    return ThemeStore(get_user_home(get_identity_id()))
+    try:
+        return ThemeStore(get_user_home(get_identity_id()))
+    except OSError as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
 
 
 @themes_bp.route("/list", methods=["POST"])
@@ -30,4 +33,7 @@ def themes_delete():
     theme_id = (request.get_json(silent=True) or {}).get("id")
     if not isinstance(theme_id, str) or not theme_id:
         raise AppError(ErrorCode.INVALID_REQUEST, "Missing theme id")
-    return json_ok({"deleted": _store().delete(theme_id)})
+    try:
+        return json_ok({"deleted": _store().delete(theme_id)})
+    except OSError as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
