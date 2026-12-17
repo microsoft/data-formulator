@@ -1367,3 +1367,167 @@ def test_shared_connector_staging_and_fixed_runtime_parameters(config_client, mo
     assert data_connector.DATA_CONNECTORS[tested['id']]._connect({}).params == {'host': 'updated-warehouse', 'password': 'private-key'}
     edit_request['id'] = 'installation-' + '0' * 32
     assert config_client.post('/api/configurations/test-connection', headers=headers, json=edit_request).get_json()['status'] == 'error'
+
+# ── Persistent configuration store (Azure Blob workspace backend) ────
+#
+# Hosted deployments keep the site-wide configuration in the workspace
+# backend's blob container so administrator settings survive redeploys;
+# local deployments keep the local file (covered by the tests above).
+
+class _FakeBlobClient:
+    """In-memory stand-in for the configuration blob, honoring etag conditions."""
+
+    def __init__(self):
+        self.content = None
+        self.etag = None
+        self.fail_reads = False
+        self.fail_writes = False
+        self.race_on_next_upload = False
+        self._version = 0
+
+    def download_blob(self):
+        from azure.core.exceptions import AzureError, ResourceNotFoundError
+
+        if self.fail_reads:
+            raise AzureError('storage unreachable')
+        if self.content is None:
+            raise ResourceNotFoundError('no configuration blob')
+        content, etag = self.content, self.etag
+
+        class _Download:
+            def readall(self):
+                return content
+
+        _Download.properties = type('Properties', (), {'etag': etag})()
+        return _Download()
+
+    def upload_blob(self, data, overwrite=False, etag=None, match_condition=None):
+        from azure.core import MatchConditions
+        from azure.core.exceptions import AzureError, ResourceModifiedError
+
+        if self.fail_writes:
+            raise AzureError('storage unreachable')
+        if self.race_on_next_upload:
+            self.race_on_next_upload = False
+            raise ResourceModifiedError('another replica saved first')
+        if match_condition == MatchConditions.IfNotModified and etag != self.etag:
+            raise ResourceModifiedError('the blob changed since it was read')
+        self._version += 1
+        self.content = data
+        self.etag = f'"{self._version}"'
+        return {'etag': self.etag}
+
+
+@pytest.fixture
+def blob_configuration(monkeypatch):
+    """Route the configuration store to a fake blob container."""
+    from unittest.mock import Mock
+
+    from data_formulator import configuration
+
+    blob = _FakeBlobClient()
+    container = Mock()
+    container.get_blob_client.return_value = blob
+    monkeypatch.setattr(configuration, '_blob_store', None)
+    monkeypatch.setattr(configuration, '_document_cache', {'store': None, 'document': None})
+    monkeypatch.setenv('WORKSPACE_BACKEND', 'azure_blob')
+    monkeypatch.setattr('data_formulator.workspace_factory._build_azure_container_client',
+                        lambda cfg: container)
+    return blob
+
+
+def _simulate_redeploy():
+    """A redeploy replaces the replica: the read cache and any local file are gone."""
+    from data_formulator import configuration
+
+    configuration._document_cache = {'store': None, 'document': None}
+
+
+def test_blob_configuration_round_trip_and_redeploy(blob_configuration, tmp_path):
+    saved = save_configuration({'models': {'server-model': {'enabled': False}}}, 0)
+    assert blob_configuration.content is not None
+    assert json.loads(blob_configuration.content) == saved
+    # Nothing is written to the local disk in persistent mode.
+    assert not (tmp_path / 'configuration.json').exists()
+    assert read_configuration() == saved
+
+    _simulate_redeploy()
+    assert read_configuration() == saved
+    with pytest.raises(ValueError, match='Reload'):
+        save_configuration({}, 0)
+    assert save_configuration({}, 1)['revision'] == 2
+    _simulate_redeploy()
+    assert read_configuration()['revision'] == 2
+
+
+def test_saved_policy_survives_redeploy(blob_configuration, monkeypatch):
+    """The live defect: an administrator's saved policy must outlive a redeploy."""
+    from data_formulator.configuration import user_connectors_disabled
+
+    monkeypatch.setenv('DF_MANAGED', 'true')
+    save_configuration({'disable_user_connectors': False}, 0)
+    assert user_connectors_disabled() is False
+    _simulate_redeploy()
+    assert read_configuration()['revision'] == 1
+    assert user_connectors_disabled() is False
+
+
+def test_local_mode_still_uses_the_local_file(monkeypatch, tmp_path):
+    from data_formulator import configuration
+
+    monkeypatch.delenv('WORKSPACE_BACKEND', raising=False)
+    assert configuration._configuration_store() is None
+    save_configuration({'app_name': 'Local'}, 0)
+    assert json.loads((tmp_path / 'configuration.json').read_text(encoding='utf-8'))['overrides'] == {'app_name': 'Local'}
+
+
+def test_blob_migration_adopts_the_local_configuration(blob_configuration, tmp_path):
+    """A configuration saved on local disk before the store existed is the starting state."""
+    local_document = {'version': 1, 'revision': 3, 'overrides': {'app_name': 'Migrated'}}
+    (tmp_path / 'configuration.json').write_text(json.dumps(local_document), encoding='utf-8')
+
+    assert read_configuration() == local_document
+    # The local document is seeded into the store, so it survives the local file.
+    assert json.loads(blob_configuration.content) == local_document
+    (tmp_path / 'configuration.json').unlink()
+    _simulate_redeploy()
+    assert read_configuration() == local_document
+
+
+def test_blob_document_wins_over_a_local_file(blob_configuration, tmp_path):
+    blob_document = {'version': 1, 'revision': 5, 'overrides': {'app_name': 'Stored'}}
+    blob_configuration.upload_blob(json.dumps(blob_document).encode('utf-8'), overwrite=True)
+    (tmp_path / 'configuration.json').write_text(
+        json.dumps({'version': 1, 'revision': 1, 'overrides': {'app_name': 'Local'}}), encoding='utf-8')
+
+    assert read_configuration() == blob_document
+
+
+def test_blob_save_failure_surfaces_and_changes_nothing(blob_configuration):
+    save_configuration({'app_name': 'Before'}, 0)
+    blob_configuration.fail_writes = True
+    with pytest.raises(OSError, match='persistent store'):
+        save_configuration({'app_name': 'After'}, 1)
+    blob_configuration.fail_writes = False
+    _simulate_redeploy()
+    assert read_configuration()['overrides'] == {'app_name': 'Before'}
+    assert read_configuration()['revision'] == 1
+
+
+def test_blob_save_race_reports_a_conflict(blob_configuration):
+    """A save from another replica landing mid-save is a conflict, not a clobber."""
+    save_configuration({'app_name': 'Before'}, 0)
+    blob_configuration.race_on_next_upload = True
+    with pytest.raises(ValueError, match='Reload'):
+        save_configuration({'app_name': 'Mine'}, 1)
+    _simulate_redeploy()
+    assert read_configuration()['overrides'] == {'app_name': 'Before'}
+
+
+def test_blob_unreachable_at_load_fails_visibly(blob_configuration, tmp_path):
+    """No silent fallback to defaults or to a stale local file when the store is down."""
+    (tmp_path / 'configuration.json').write_text(
+        json.dumps({'version': 1, 'revision': 2, 'overrides': {'app_name': 'Local'}}), encoding='utf-8')
+    blob_configuration.fail_reads = True
+    with pytest.raises(OSError, match='persistent configuration store is unavailable'):
+        read_configuration()

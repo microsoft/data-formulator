@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import copy
 import json
+import logging
 import os
 import sys
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 
 from filelock import FileLock
 from flask import current_app, has_app_context
+
+logger = logging.getLogger(__name__)
 
 
 LIMITS = {
@@ -29,18 +34,158 @@ class ConfigurationConflict(ValueError):
     pass
 
 
-def read_configuration() -> dict:
-    path = configuration_path()
-    if not path.exists():
-        return {'version': 1, 'revision': 0, 'overrides': {}}
-    if path.is_symlink():
-        raise ValueError('Configuration cannot be a symlink.')
-    document = json.loads(path.read_text(encoding='utf-8'))
+def _empty_configuration() -> dict:
+    return {'version': 1, 'revision': 0, 'overrides': {}}
+
+
+def _parse_configuration(text: str) -> dict:
+    document = json.loads(text)
     if (not isinstance(document, dict) or document.get('version') != 1
             or type(document.get('revision')) is not int or document['revision'] < 0):
         raise ValueError('Unsupported application configuration.')
     validate_overrides(document.get('overrides'))
     return document
+
+
+def _read_local_configuration() -> dict | None:
+    """The configuration document on local disk, or None when there is none."""
+    path = configuration_path()
+    if not path.exists():
+        return None
+    if path.is_symlink():
+        raise ValueError('Configuration cannot be a symlink.')
+    return _parse_configuration(path.read_text(encoding='utf-8'))
+
+
+# ── Persistent store (hosted deployments) ────────────────────────────
+#
+# The local configuration file lives on the container's own filesystem, so in
+# a hosted deployment every redeploy or replica replacement silently wipes
+# the administrator's saved settings (the user-model policy, shared models,
+# connector policy). When the workspace backend is Azure Blob - the backend
+# whose whole purpose is persistence across replicas - the configuration
+# document lives in the same container instead, under the blob name
+# 'configuration.json' (the site-wide document is not per-user or per-space,
+# mirroring the single local file). Local and desktop deployments keep the
+# local file and never touch the store.
+
+_CONFIGURATION_BLOB_NAME = 'configuration.json'
+
+
+class _BlobConfigurationStore:
+    """Reads and writes the configuration document as one blob.
+
+    Azure failures surface as OSError (the configuration routes already turn
+    OSError into a visible error for the administrator); a write that loses
+    an etag race surfaces as ConfigurationConflict, the same signal the local
+    revision check produces.
+    """
+
+    def __init__(self, container_client, blob_name: str = _CONFIGURATION_BLOB_NAME):
+        self._blob = container_client.get_blob_client(blob_name)
+
+    def read(self) -> tuple[str | None, str | None]:
+        """Return (document text, etag), or (None, None) when no blob exists."""
+        from azure.core.exceptions import AzureError, ResourceNotFoundError
+
+        try:
+            download = self._blob.download_blob()
+            return download.readall().decode('utf-8'), download.properties.etag
+        except ResourceNotFoundError:
+            return None, None
+        except AzureError as exc:
+            raise OSError(f'The persistent configuration store is unavailable: {exc}') from exc
+
+    def write(self, text: str, etag: str | None) -> None:
+        """Upload the document; *etag* (from the read it is based on) guards the write."""
+        from azure.core import MatchConditions
+        from azure.core.exceptions import AzureError, ResourceModifiedError
+
+        try:
+            if etag is not None:
+                self._blob.upload_blob(text.encode('utf-8'), overwrite=True,
+                                       etag=etag, match_condition=MatchConditions.IfNotModified)
+            else:
+                self._blob.upload_blob(text.encode('utf-8'), overwrite=True)
+        except ResourceModifiedError as exc:
+            raise ConfigurationConflict('Configuration changed. Reload before saving.') from exc
+        except AzureError as exc:
+            raise OSError(f'Could not save the configuration to the persistent store: {exc}') from exc
+
+
+_store_lock = threading.RLock()
+_blob_store: _BlobConfigurationStore | None = None
+_document_cache: dict = {'store': None, 'document': None}
+
+
+def _workspace_backend() -> str:
+    args = current_app.config.get('CLI_ARGS', {}) if has_app_context() else {}
+    return args.get('workspace_backend') or os.environ.get('WORKSPACE_BACKEND', 'local')
+
+
+def _configuration_store() -> _BlobConfigurationStore | None:
+    """The persistent configuration store, or None when the local file is authoritative.
+
+    Built once per process from the same Azure container client the workspace
+    factory builds for user workspaces, so the configuration shares the
+    workspaces' account, container and credential.
+    """
+    global _blob_store
+    if _workspace_backend() != 'azure_blob':
+        return None
+    if _blob_store is None:
+        from data_formulator.workspace_factory import _build_azure_container_client
+
+        args = current_app.config.get('CLI_ARGS', {}) if has_app_context() else {}
+        _blob_store = _BlobConfigurationStore(_build_azure_container_client(args))
+    return _blob_store
+
+
+def _load_persistent_configuration(store: _BlobConfigurationStore) -> tuple[dict, str | None]:
+    """Load the configuration from the store, migrating a local document if needed.
+
+    Returns (document, etag). When the store holds no document yet but a local
+    configuration.json exists - a deployment that saved settings before the
+    store existed, or one whose replica was replaced before its first save
+    under this scheme - the local document is the starting state: it is used
+    as-is and seeded into the store so later replicas see it too. Seeding is
+    best-effort; the loaded document is authoritative for this process either
+    way, and the next save persists it.
+
+    A store that cannot be reached raises OSError rather than silently
+    falling back to defaults or to the local file: the configuration carries
+    security policy, so an unreadable store must fail visibly, never open a
+    policy the administrator closed (compare connection_definitions, which
+    likewise refuses to proceed when protected storage is unavailable).
+    """
+    text, etag = store.read()
+    if text is not None:
+        return _parse_configuration(text), etag
+    local = _read_local_configuration()
+    if local is None:
+        return _empty_configuration(), None
+    logger.info('Adopting the local configuration as the initial persistent configuration.')
+    try:
+        store.write(json.dumps(local, indent=2, ensure_ascii=False, allow_nan=False), None)
+    except (OSError, ConfigurationConflict) as exc:
+        logger.warning('Could not seed the persistent configuration store from the local configuration: %s', exc)
+    return local, None
+
+
+def read_configuration() -> dict:
+    store = _configuration_store()
+    if store is None:
+        document = _read_local_configuration()
+        return document if document is not None else _empty_configuration()
+    if _document_cache['store'] is store and _document_cache['document'] is not None:
+        return copy.deepcopy(_document_cache['document'])
+    with _store_lock:
+        if _document_cache['store'] is store and _document_cache['document'] is not None:
+            return copy.deepcopy(_document_cache['document'])
+        document, _etag = _load_persistent_configuration(store)
+        _document_cache['store'] = store
+        _document_cache['document'] = document
+        return copy.deepcopy(document)
 
 
 def is_managed_mode() -> bool:
@@ -293,65 +438,78 @@ def workflow_content(identifier: str, options: dict) -> str:
     return content
 
 
+def _prepare_document(overrides: dict, revision: int, current: dict) -> dict:
+    """Build the next configuration document from *overrides* against *current*.
+
+    Shared by the local-file and persistent-store saves: the revision check,
+    the managed-mode first-save seeding and the connection/workflow expansion
+    are policy, identical wherever the document ends up living.
+    """
+    if type(revision) is not int or revision != current['revision']:
+        raise ConfigurationConflict('Configuration changed. Reload before saving.')
+    if is_managed_mode() and current['revision'] == 0:
+        overrides = {'disable_user_connectors': True, **overrides}
+    if 'connections' in overrides:
+        from data_formulator.auth.vault import get_credential_vault
+        overrides = inline_connection_settings(overrides)
+        vault = get_credential_vault()
+        for section, entries in overrides['connections'].items():
+            for identifier, entry in entries.items():
+                stored = vault.retrieve('installation:configuration', entry['credential_ref'])
+                if 'definition' in stored:
+                    definition = stored['definition']
+                    reference = uuid.uuid4().hex
+                    vault.store('installation:configuration', reference,
+                                {'section': section, 'id': identifier, 'secrets': connection_secrets(section, definition)})
+                    entry['credential_ref'] = reference
+    if 'workflows' in overrides:
+        workflows = {identifier: dict(options) for identifier, options in overrides['workflows'].items()}
+        defaults = {}
+        contents = {}
+        for identifier, options in workflows.items():
+            if identifier.startswith('demo/'):
+                try:
+                    defaults[identifier] = workflow_content(identifier, {})
+                except FileNotFoundError:
+                    if identifier not in current['overrides'].get('workflows', {}):
+                        raise
+                    reference = 'builtin:' + identifier.split('/', 1)[1]
+                    if 'content' not in options and options.get('file', reference) == reference:
+                        continue
+            contents[identifier] = workflow_content(identifier, options)
+        for identifier, content in contents.items():
+            options = workflows[identifier]
+            if identifier in defaults and content == defaults[identifier]:
+                options.pop('content', None)
+                options['file'] = 'builtin:' + identifier.split('/', 1)[1]
+            elif 'content' in options:
+                filename = f"{Path(identifier).stem[:80]}-{uuid.uuid4().hex}.yaml"
+                reference = 'workflows/' + filename
+                target = workflow_file_path(reference)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open('x', encoding='utf-8') as stream:
+                    stream.write(options.pop('content'))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                options['file'] = reference
+        overrides = {**overrides, 'workflows': workflows}
+    document = {'version': 1, 'revision': revision + 1, 'overrides': overrides}
+    return document
+
+
 def save_configuration(overrides: dict, revision: int) -> dict:
     validate_overrides(overrides)
     for name, locked in (('disable_user_connectors', user_connectors_locked()),
                          ('disable_user_models', user_models_locked())):
         if locked and overrides.get(name) is False:
             raise ValueError(f'{name} is controlled by the deployment and cannot be disabled.')
+    store = _configuration_store()
+    if store is not None:
+        return _save_configuration_persistent(store, overrides, revision)
     path = configuration_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with FileLock(str(path) + '.lock', timeout=10):
-        current = read_configuration()
-        if type(revision) is not int or revision != current['revision']:
-            raise ConfigurationConflict('Configuration changed. Reload before saving.')
-        if is_managed_mode() and current['revision'] == 0:
-            overrides = {'disable_user_connectors': True, **overrides}
-        if 'connections' in overrides:
-            from data_formulator.auth.vault import get_credential_vault
-            overrides = inline_connection_settings(overrides)
-            vault = get_credential_vault()
-            for section, entries in overrides['connections'].items():
-                for identifier, entry in entries.items():
-                    stored = vault.retrieve('installation:configuration', entry['credential_ref'])
-                    if 'definition' in stored:
-                        definition = stored['definition']
-                        reference = uuid.uuid4().hex
-                        vault.store('installation:configuration', reference,
-                                    {'section': section, 'id': identifier, 'secrets': connection_secrets(section, definition)})
-                        entry['credential_ref'] = reference
-        if 'workflows' in overrides:
-            workflows = {identifier: dict(options) for identifier, options in overrides['workflows'].items()}
-            defaults = {}
-            contents = {}
-            for identifier, options in workflows.items():
-                if identifier.startswith('demo/'):
-                    try:
-                        defaults[identifier] = workflow_content(identifier, {})
-                    except FileNotFoundError:
-                        if identifier not in current['overrides'].get('workflows', {}):
-                            raise
-                        reference = 'builtin:' + identifier.split('/', 1)[1]
-                        if 'content' not in options and options.get('file', reference) == reference:
-                            continue
-                contents[identifier] = workflow_content(identifier, options)
-            for identifier, content in contents.items():
-                options = workflows[identifier]
-                if identifier in defaults and content == defaults[identifier]:
-                    options.pop('content', None)
-                    options['file'] = 'builtin:' + identifier.split('/', 1)[1]
-                elif 'content' in options:
-                    filename = f"{Path(identifier).stem[:80]}-{uuid.uuid4().hex}.yaml"
-                    reference = 'workflows/' + filename
-                    target = workflow_file_path(reference)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with target.open('x', encoding='utf-8') as stream:
-                        stream.write(options.pop('content'))
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    options['file'] = reference
-            overrides = {**overrides, 'workflows': workflows}
-        document = {'version': 1, 'revision': revision + 1, 'overrides': overrides}
+        document = _prepare_document(overrides, revision, read_configuration())
         descriptor, temporary = tempfile.mkstemp(prefix='.configuration-', dir=path.parent)
         try:
             with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
@@ -361,6 +519,26 @@ def save_configuration(overrides: dict, revision: int) -> dict:
             os.replace(temporary, path)
         finally:
             Path(temporary).unlink(missing_ok=True)
+        return document
+
+
+def _save_configuration_persistent(store: _BlobConfigurationStore, overrides: dict, revision: int) -> dict:
+    """Save through the persistent store; a failed write changes nothing.
+
+    The current document is re-read from the store rather than the read cache,
+    so the revision check runs against what is actually persisted, and the
+    write is etag-guarded against a save from another replica landing in
+    between. The document is never written to local disk as a fallback: a
+    local copy would silently diverge from the store and be wiped on the next
+    redeploy, recreating the defect the store exists to fix. A failed write
+    raises OSError, which the configuration routes surface to the caller.
+    """
+    with _store_lock:
+        current, etag = _load_persistent_configuration(store)
+        document = _prepare_document(overrides, revision, current)
+        store.write(json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False), etag)
+        _document_cache['store'] = store
+        _document_cache['document'] = copy.deepcopy(document)
         return document
 
 
