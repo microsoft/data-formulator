@@ -17,7 +17,8 @@ def test_builtin_meta_bundle_has_concrete_hidden_owners() -> None:
     assert registry.expanded_names(["meta"]) == [
         "meta", "analysis", "workspace", "visualization", "report",
     ]
-    assert registry.gated_skill_names() == ["accounts", "browser", "configure", "connected_data", "html_app", "huggingface",
+    assert registry.gated_skill_names() == ["accounts", "browser", "chart_craft", "configure", "connected_data",
+                                            "data_verification", "html_app", "huggingface",
                                             "map", "past_sessions", "terminal", "theme"]
     assert registry.get_skill("meta") is not None
     assert not registry.has("interaction")
