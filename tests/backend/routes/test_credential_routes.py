@@ -159,6 +159,55 @@ class TestDeleteEndpoint:
             assert data["error"]["code"] == "SERVICE_UNAVAILABLE"
 
 
+class TestVaultFailureReturnsStructuredError:
+    """A vault OSError (e.g. the persistent store rejected the sync) must
+    surface as the app's structured error, not Flask's HTML 500 - the same
+    handling the configuration routes apply."""
+
+    @pytest.fixture
+    def app_failing_vault(self):
+        from unittest.mock import Mock
+
+        from data_formulator.error_handler import register_error_handlers
+
+        failing = Mock()
+        failing.store.side_effect = OSError("vault store unavailable")
+        failing.delete.side_effect = OSError("vault store unavailable")
+
+        _app = flask.Flask(__name__)
+        _app.config["TESTING"] = True
+        _app.secret_key = "test-secret"
+
+        from data_formulator.routes.credentials import credential_bp
+        _app.register_blueprint(credential_bp)
+        register_error_handlers(_app)
+
+        with patch("data_formulator.routes.credentials.get_credential_vault", return_value=failing), \
+             patch("data_formulator.routes.credentials.get_identity_id", return_value="user:alice"):
+            yield _app
+
+    def test_store_failure_is_structured(self, app_failing_vault):
+        with app_failing_vault.test_client() as c:
+            resp = c.post("/api/credentials/store", json={
+                "source_key": "superset",
+                "credentials": {"username": "alice", "password": "pw"},
+            })
+            assert resp.status_code == 200
+            data = resp.get_json()
+            assert data["status"] == "error"
+            assert data["error"]["code"] == "INVALID_REQUEST"
+            assert "vault store unavailable" in data["error"]["message"]
+
+    def test_delete_failure_is_structured(self, app_failing_vault):
+        with app_failing_vault.test_client() as c:
+            resp = c.post("/api/credentials/delete", json={"source_key": "superset"})
+            assert resp.status_code == 200
+            data = resp.get_json()
+            assert data["status"] == "error"
+            assert data["error"]["code"] == "INVALID_REQUEST"
+            assert "vault store unavailable" in data["error"]["message"]
+
+
 class TestUserIsolation:
 
     def test_different_users_see_own_credentials(self, app_with_vault, vault):

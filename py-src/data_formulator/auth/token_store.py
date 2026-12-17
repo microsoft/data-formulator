@@ -306,7 +306,7 @@ class TokenStore:
             identity = get_identity_id()
             vault.store(identity, system_id, credentials)
         except Exception:
-            pass
+            logger.error("Failed to store credentials in the vault for %s", system_id, exc_info=True)
 
     def _vault_delete(self, system_id: str) -> None:
         try:
@@ -318,7 +318,7 @@ class TokenStore:
             identity = get_identity_id()
             vault.delete(identity, system_id)
         except Exception:
-            pass
+            logger.error("Failed to delete credentials from the vault for %s", system_id, exc_info=True)
 
     # ── Internal: SSO refresh ─────────────────────────────────
 

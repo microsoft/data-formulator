@@ -13,6 +13,11 @@ Key resolution (first match wins):
 database is created, and credentials last only for the session. It is the
 default under ``DISABLE_DATABASE``; set ``CREDENTIAL_VAULT=local`` to keep it.
 
+When the workspace backend is Azure Blob, the local database is synced to
+the workspace blob container (see :class:`LocalCredentialVault`), so stored
+credentials survive redeploys and replica replacements; any other backend
+keeps the local file alone.
+
 For local single-user mode the vault is **zero-config**: a Fernet key is
 auto-generated on first access and persisted to the data directory.  Server
 admins who want deterministic keys (e.g. for Docker volume mounts) can set
@@ -97,38 +102,97 @@ def _demo_preset() -> bool:
         return False
 
 
+
+def _workspace_backend() -> str:
+    """The workspace backend, resolved exactly as configuration.py resolves it."""
+    try:
+        from flask import current_app, has_app_context
+
+        args = current_app.config.get("CLI_ARGS", {}) if has_app_context() else {}
+    except ImportError:
+        args = {}
+    return args.get('workspace_backend') or os.environ.get('WORKSPACE_BACKEND', 'local')
+
+
+def _vault_sync_store():
+    """The persistent store for the vault database, or None for the local file alone.
+
+    Built from the same Azure container client the workspace factory builds
+    for user workspaces, so the vault database shares the workspaces'
+    account, container and credential - mirroring the site-wide
+    configuration store. Only the Azure Blob backend is persistent across
+    replicas; every other backend keeps today's local-file behavior.
+    """
+    if _workspace_backend() != 'azure_blob':
+        return None
+    from data_formulator.workspace_factory import _build_azure_container_client
+
+    try:
+        from flask import current_app, has_app_context
+
+        args = current_app.config.get('CLI_ARGS', {}) if has_app_context() else {}
+    except ImportError:
+        args = {}
+    from .local_vault import BlobVaultFileStore
+
+    return BlobVaultFileStore(_build_azure_container_client(args))
+
 def get_credential_vault() -> Optional[CredentialVault]:
     """Return the global :class:`CredentialVault` singleton.
 
-    Returns ``None`` when:
-    - Key resolution fails
+    Returns ``None`` when the vault is disabled (``CREDENTIAL_VAULT=off``
+    or the demo preset) or when no key is available.
+
+    Construction failure is fail-closed and retryable: any exception
+    raised while building the vault - an unreadable persistent store
+    (OSError), a workspace backend whose blob client cannot be built
+    because no connection string or account URL is configured
+    (ValueError), or anything else - propagates to the caller and leaves
+    the factory un-latched, so a later call retries instead of serving a
+    permanently disabled vault for the process lifetime.
+
+    Note the blast radius, accepted by design: ``app.py`` calls this
+    factory while building the app configuration, so a construction
+    failure takes down the app-config response as well, not just the
+    credential features. Reporting a working vault (or a vault-less app)
+    when the vault's store cannot be read would hide exactly the failure
+    this prevents.
     """
     global _vault, _initialized
     if _initialized:
         return _vault
 
     _initialized = True
+    try:
+        vault_type = os.environ.get("CREDENTIAL_VAULT", "off" if _demo_preset() else "local").strip().lower()
+        if vault_type in ("off", "none", "disabled", "false", "0"):
+            # Deployments that keep no credentials (e.g. a public demo) need no key or database on disk.
+            logger.info("Credential vault disabled (CREDENTIAL_VAULT=%s)", vault_type)
+            return None
 
-    vault_type = os.environ.get("CREDENTIAL_VAULT", "off" if _demo_preset() else "local").strip().lower()
-    if vault_type in ("off", "none", "disabled", "false", "0"):
-        # Deployments that keep no credentials (e.g. a public demo) need no key or database on disk.
-        logger.info("Credential vault disabled (CREDENTIAL_VAULT=%s)", vault_type)
-        return None
+        home = get_data_formulator_home()
+        key = _resolve_key(home)
+        if not key:
+            logger.info("Credential vault disabled (no key available)")
+            return None
 
-    home = get_data_formulator_home()
-    key = _resolve_key(home)
-    if not key:
-        logger.info("Credential vault disabled (no key available)")
-        return None
+        if vault_type == "local":
+            from .local_vault import LocalCredentialVault
 
-    if vault_type == "local":
-        from .local_vault import LocalCredentialVault
-
-        db_path = home / "credentials.db"
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        _vault = LocalCredentialVault(db_path, key)
-        logger.info("Credential vault initialized: local (%s)", db_path)
-    else:
-        logger.warning("Unknown credential vault type: %s", vault_type)
+            db_path = home / "credentials.db"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            sync_store = _vault_sync_store()
+            _vault = LocalCredentialVault(db_path, key, sync_store=sync_store)
+            logger.info("Credential vault initialized: local (%s)", db_path)
+        else:
+            logger.warning("Unknown credential vault type: %s", vault_type)
+    except Exception:
+        # Any construction failure leaves the factory un-latched, so a
+        # later call retries: latching a transient failure would silently
+        # disable the vault for the process lifetime.
+        _initialized = False
+        logger.error('Credential vault unavailable: construction failed; a later call will retry.',
+                     exc_info=True)
+        raise
 
     return _vault

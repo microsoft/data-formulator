@@ -50,7 +50,10 @@ def store_credential():
         raise AppError(ErrorCode.INVALID_REQUEST, "source_key and credentials required")
 
     identity = get_identity_id()
-    vault.store(identity, source_key, credentials)
+    try:
+        vault.store(identity, source_key, credentials)
+    except (ValueError, OSError) as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     logger.info("Credentials stored for %s / %s", identity[:16], source_key)
     return json_ok({"source_key": source_key})
 
@@ -68,6 +71,9 @@ def delete_credential():
         raise AppError(ErrorCode.INVALID_REQUEST, "source_key required")
 
     identity = get_identity_id()
-    vault.delete(identity, source_key)
+    try:
+        vault.delete(identity, source_key)
+    except (ValueError, OSError) as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     logger.info("Credentials deleted for %s / %s", identity[:16], source_key)
     return json_ok({"source_key": source_key})
