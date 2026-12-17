@@ -8,6 +8,11 @@
  * - Authenticated (`user:*`)  → show display name + sign-out icon
  * - Anonymous with OIDC active → show "Sign In" button
  * - Anonymous without OIDC     → render nothing
+ *
+ * Azure EasyAuth (`action: "transparent"`) has no OIDC manager and no
+ * backend session: the platform owns the session, so sign-in / sign-out
+ * are full-page navigations to the platform endpoints the backend
+ * advertises via `/api/auth/info` (`/.auth/login/aad`, `/.auth/logout`).
  */
 
 import { FC, useCallback, useEffect, useState } from "react";
@@ -25,6 +30,12 @@ import { persistor } from "./store";
 import { getBrowserId } from "./identity";
 import { apiRequest } from "./apiClient";
 import { iconVar, textVar } from './layout';
+
+/** Append a redirect-target query parameter to a platform auth URL. */
+function withRedirectParam(url: string, param: string, target: string): string {
+    const sep = url.includes("?") ? "&" : "?";
+    return `${url}${sep}${param}=${encodeURIComponent(target)}`;
+}
 
 export const AuthButton: FC = () => {
     const { t } = useTranslation();
@@ -61,7 +72,24 @@ export const AuthButton: FC = () => {
 
     const isBackend = authInfo?.action === "backend";
 
+    // Azure EasyAuth: the backend advertises platform login/logout URLs
+    // and the platform owns the session (no OIDC manager, no app session).
+    // In every other mode without a manager or backend session (notably
+    // local/desktop, where /api/auth/info reports action "none") this
+    // stays false and the button renders nothing.
+    const isPlatformAuth = authInfo?.action === "transparent" && !!authInfo?.login_url;
+
     const handleSignOut = useCallback(async () => {
+        if (isPlatformAuth) {
+            // The platform clears its session cookie and redirects back;
+            // on return the app re-resolves identity anonymously.
+            window.location.href = withRedirectParam(
+                authInfo?.logout_url || "/.auth/logout",
+                "post_logout_redirect_uri",
+                "/",
+            );
+            return;
+        }
         if (isBackend) {
             await apiRequest(authInfo?.logout_url || "/api/auth/oidc/logout", { method: "POST" });
             const browserId = getBrowserId();
@@ -89,7 +117,7 @@ export const AuthButton: FC = () => {
                 <Typography variant="body2" sx={{ fontSize: textVar.sm, opacity: 0.85 }}>
                     {label}
                 </Typography>
-                {(mgr || isBackend) && (
+                {(mgr || isBackend || isPlatformAuth) && (
                     <Tooltip title={t("auth.signOut")}>
                         <IconButton
                             size="small"
@@ -105,6 +133,15 @@ export const AuthButton: FC = () => {
     }
 
     const handleSignIn = useCallback(async () => {
+        if (isPlatformAuth) {
+            const target = window.location.pathname + window.location.search;
+            window.location.href = withRedirectParam(
+                authInfo!.login_url!,
+                "post_login_redirect_uri",
+                target,
+            );
+            return;
+        }
         if (isBackend) {
             window.location.href = authInfo?.login_url || "/api/auth/oidc/login";
             return;
@@ -131,7 +168,7 @@ export const AuthButton: FC = () => {
         );
     }
 
-    if (mgr || isBackend) {
+    if (mgr || isBackend || isPlatformAuth) {
         return (
             <>
                 <Tooltip title={t("auth.ssoDescription")}>
@@ -147,7 +184,7 @@ export const AuthButton: FC = () => {
                             fontSize: textVar.sm,
                         }}
                     >
-                        {t("auth.ssoLogin")}
+                        {isPlatformAuth ? t("auth.signIn") : t("auth.ssoLogin")}
                     </Button>
                 </Tooltip>
                 <Snackbar
