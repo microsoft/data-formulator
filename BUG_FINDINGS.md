@@ -39,6 +39,7 @@ Status: validated and expanded 2026-12-15. No code fixes are included; this docu
 | 22 | Low | Dataverse | Residual redirect gap after the origin pre-check | Plausible |
 | 23 | Low | Infra | Version drift and small frontend / test-infra items | Confirmed in code |
 | 24 | Medium | Infra | Dockerfile omits `vite-plugins/`, so the documented Docker build fails | Runtime-checked |
+| 25 | Medium–High | Security | Redirect credential forwarding ignores the effective port in `safe_http` | Runtime-checked |
 
 ---
 
@@ -562,6 +563,22 @@ Requests pre-check the URL against the environment origin, then follow redirects
 - Add `COPY vite-plugins ./vite-plugins` to the frontend-builder stage, alongside the other config copies.
 
 ---
+
+## 25. Medium–High (Security): Redirect Credential Forwarding Ignores the Effective Port in `safe_http`
+
+### Locations
+
+- `py-src/data_formulator/data_loader/safe_http.py` (the credential predicate in both `get_following_safe_redirects` and `request_following_safe_redirects`, in every variant of the helper)
+
+### Details
+
+Reported by the GitHub Copilot reviewer on the upstream PR series (on #548 and the stacked PRs carrying the helper), 2026-12-16. The helper's credential predicate compared only scheme and hostname when deciding whether credential headers (`Authorization`, API tokens) travel to a redirect hop; the effective port was never part of the comparison, and the helper's API could not even represent one (callers pass `credential_host` as a bare hostname). A redirect to a different service on the same host at another port (explicit-to-different-explicit, explicit-to-default, or default-to-explicit) therefore carried the credential across an origin boundary, contradicting the module's own "a cross-origin redirect never carries them" statement.
+
+Proven by adversarial verification, 2026-12-17: a stub transport recorded the `Authorization` header on every mismatched-port hop, for both helpers and every helper variant, and a real `requests` session against two local servers on different ports delivered the bearer <redacted> to the second server. Withholding still worked for the cases the existing tests covered (cross-host, https-to-http downgrade). Adjacent checks cleared: the metadata guard is not port-blind in a harmful way (it judges the resolved address, which a port does not change, and metadata addresses on explicit ports are rejected), and the `api_base` allowlist matches the full URL string, port included, when the pattern names it. Session cookies also cross ports, but that is the `requests` cookie jar's domain scoping, not this helper's predicate, and is not part of this finding. Severity is deployment-dependent: exploitation needs a genuinely different trust boundary on the same host at another port, or an open redirect that can choose one.
+
+### Resolution (2026-12-17)
+
+Fixed in the helper itself: `safe_http` now computes the credential origin's effective port once from the initial URL (the explicit port, else 443 for https / 80 for http) and requires scheme, hostname, and effective port to match on every hop; an unparseable port yields no effective port and credentials are never attached (fail closed). No caller changes were needed: every caller derives `credential_host` from the same configured base URL the helper starts from. Regression tests pin the full port matrix for both helpers (the mismatched-port and unparseable-port cases fail against the unfixed helper; the same-port and default-port-equivalence cases still forward), alongside the existing cross-host and downgrade controls. The fix is applied to every branch in this series that carries the helper as a follow-up commit.
 
 ## Appendix: Checked and Cleared
 
