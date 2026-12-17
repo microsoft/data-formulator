@@ -1462,6 +1462,13 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                             </Box>
                         );
                     })}
+                    {allModels.length === 0 && serverConfig.DISABLE_CUSTOM_MODELS && (
+                        // No models to pick and policy leaves nothing to do here:
+                        // say so instead of leaving a blank pane and a dead end.
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                            {t('model.serverManagedTooltip')}
+                        </Typography>
+                    )}
                     {!serverConfig.DISABLE_CUSTOM_MODELS && <Button
                         size="small"
                         startIcon={<AddCircleIcon />}

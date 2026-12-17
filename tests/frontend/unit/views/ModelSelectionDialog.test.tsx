@@ -867,3 +867,60 @@ describe('Model selection button', () => {
         expect(screen.getByRole('button', { name: 'Select a model' }).textContent).toBe(modelStrings.model.selectModels);
     });
 });
+
+describe('First-run model setup', () => {
+    beforeEach(() => {
+        vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+        vi.mocked(apiRequest).mockReset();
+        vi.mocked(apiRequest).mockImplementation(async url => ({
+            data: url === '/api/local/azure-status'
+                ? { installed: true, signed_in: true, account: { user: 'test-account' } }
+                : url === '/api/model-endpoints/azure/subscriptions' ? { subscriptions: [], default_subscription: '' } : [],
+        }) as any);
+    });
+
+    // The first-run screen renders the inline variant with no models and no
+    // selection; the store starts exactly as a fresh hosted visitor's does.
+    const openFirstRun = (customModelsDisabled: boolean) => {
+        const initial = dataFormulatorReducer(undefined, { type: 'test/init' });
+        const store = configureStore({
+            reducer: dataFormulatorReducer,
+            preloadedState: { ...initial, models: [], globalModels: [], selectedModelId: undefined,
+                serverConfig: { ...initial.serverConfig, IS_LOCAL_MODE: false, DISABLE_CUSTOM_MODELS: customModelsDisabled } },
+        });
+        render(<Provider store={store}><ModelSelectionButton appearance="inline" /></Provider>);
+        fireEvent.click(screen.getByRole('button', { name: 'Select a model' }));
+        return store;
+    };
+
+    it('offers the add-model form on first run when no models exist and user models are allowed', () => {
+        openFirstRun(false);
+        expect(screen.getByRole('combobox', { name: 'Provider' })).toBeVisible();
+        expect(screen.getByRole('button', { name: modelStrings.model.addModel })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Test and save' })).toBeDisabled();
+        expect(screen.queryByText(modelStrings.model.serverManagedTooltip)).toBeNull();
+    });
+
+    it('adds a first model, selects it, and clears the first-run gate', async () => {
+        const store = openFirstRun(false);
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));
+        fireEvent.click(await screen.findByRole('option', { name: 'OpenAI' }));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Model' }), { target: { value: 'first-model' } });
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'test-key' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
+        await waitFor(() => expect(store.getState().models).toHaveLength(1));
+        expect(store.getState().models[0]).toMatchObject({ endpoint: 'openai', model: 'first-model' });
+        fireEvent.click(screen.getByRole('button', { name: modelStrings.model.useModel }));
+        expect(store.getState().selectedModelId).toBe(store.getState().models[0].id);
+    });
+
+    it('offers no add-model path on first run when user models are disabled by policy', () => {
+        openFirstRun(true);
+        expect(screen.queryByRole('button', { name: modelStrings.model.addModel })).toBeNull();
+        expect(screen.queryByRole('combobox', { name: 'Provider' })).toBeNull();
+        expect(screen.getByRole('heading', { name: modelStrings.model.pleaseSelectModel })).toBeTruthy();
+        expect(screen.getByRole('button', { name: modelStrings.model.useModel })).toBeDisabled();
+        // The empty state explains itself instead of leaving a blank pane.
+        expect(screen.getByText(modelStrings.model.serverManagedTooltip)).toBeTruthy();
+    });
+});
