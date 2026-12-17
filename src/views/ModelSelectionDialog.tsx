@@ -1711,6 +1711,15 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                             else {
                                 const initialModel = allModels.find(model => model.id === selectedModelId) || allModels[0];
                                 if (initialModel) loadModelDetails(initialModel);
+                                else {
+                                    // No saved model to return to (e.g. the first
+                                    // model on a fresh instance): discard the form
+                                    // and leave edit mode, the same end state
+                                    // loadModelDetails produces when a model exists.
+                                    resetNewModelForm();
+                                    setDetailModelId(undefined);
+                                    setIsEditingDetails(false);
+                                }
                             }
                         }}>{t('model.cancel')}</Button>
                         <Button
