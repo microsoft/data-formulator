@@ -633,6 +633,26 @@ describe('Model connection form', () => {
         expect(screen.queryByDisplayValue('saved-secret')).not.toBeInTheDocument();
     });
 
+    it('cancels a dirty new-model form back to the list when no model exists yet', async () => {
+        const store = openForm();
+        await chooseProvider('OpenAI');
+        fireEvent.change(screen.getByRole('textbox', { name: 'Model' }), { target: { value: 'unsaved-model' } });
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'unsaved-key' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        // The form is gone: the dialog is back to the list view (its non-editing
+        // actions) and nothing was saved.
+        expect(screen.queryByRole('combobox', { name: 'Provider' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Test and save' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: modelStrings.model.addModel })).toBeVisible();
+        expect(store.getState().models).toEqual([]);
+        // Reopening the form starts clean: nothing from the cancelled form survives.
+        fireEvent.click(screen.getByRole('button', { name: modelStrings.model.addModel }));
+        expect(screen.getByRole('combobox', { name: 'Provider' })).toBeVisible();
+        expect(screen.queryByDisplayValue('unsaved-model')).not.toBeInTheDocument();
+        expect(screen.queryByDisplayValue('unsaved-key')).not.toBeInTheDocument();
+        expect(store.getState().models).toEqual([]);
+    });
+
     it('starts with just the provider selection', () => {
         openForm();
         expect(screen.getByRole('combobox', { name: 'Provider' })).toBeVisible();
