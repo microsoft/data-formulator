@@ -47,7 +47,15 @@ class AzureEasyAuthProvider(AuthProvider):
         )
 
     def get_auth_info(self) -> dict:
+        # ``login_url`` / ``logout_url`` are the Azure platform endpoints
+        # (App Service / Container Apps built-in authentication). They let
+        # the frontend render a sign-in / sign-out affordance even though
+        # authentication itself is transparent (header-based): sign-in is
+        # a full-page navigation to ``/.auth/login/aad`` and sign-out to
+        # ``/.auth/logout``.
         return {
             "action": "transparent",
             "label": "Azure App Service Authentication",
+            "login_url": "/.auth/login/aad",
+            "logout_url": "/.auth/logout",
         }
