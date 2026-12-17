@@ -138,7 +138,11 @@ def user_models_locked() -> bool:
 
 
 def user_models_disabled() -> bool:
-    return user_models_locked() or user_resource_policy('disable_user_models')
+    # User models are open by default, in managed mode too: a fresh deployment ships
+    # no shared models or credentials, so disabling user models until an administrator
+    # opts out would leave the instance with no model anyone can use. Only a persisted
+    # administrator choice or a deployment lock (user_models_locked) disables them.
+    return user_models_locked() or read_configuration()['overrides'].get('disable_user_models', False)
 
 
 def resource_enabled(section: str, identifier: str) -> bool:
@@ -302,7 +306,7 @@ def save_configuration(overrides: dict, revision: int) -> dict:
         if type(revision) is not int or revision != current['revision']:
             raise ConfigurationConflict('Configuration changed. Reload before saving.')
         if is_managed_mode() and current['revision'] == 0:
-            overrides = {'disable_user_connectors': True, 'disable_user_models': True, **overrides}
+            overrides = {'disable_user_connectors': True, **overrides}
         if 'connections' in overrides:
             from data_formulator.auth.vault import get_credential_vault
             overrides = inline_connection_settings(overrides)

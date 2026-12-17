@@ -494,10 +494,11 @@ def test_managed_defaults_are_editable_and_persist_on_first_save(monkeypatch):
     monkeypatch.setenv('DF_MANAGED', 'true')
     assert is_managed_mode()
     assert user_connectors_disabled()
-    assert user_models_disabled()
+    assert not user_models_disabled()
     saved = save_configuration({'limits': {'max_display_rows': 500}}, 0)
     assert saved['overrides']['disable_user_connectors'] is True
-    assert saved['overrides']['disable_user_models'] is True
+    assert 'disable_user_models' not in saved['overrides']
+    assert not user_models_disabled()
     save_configuration({'disable_user_connectors': False, 'disable_user_models': False}, 1)
     assert not user_connectors_disabled()
     assert not user_models_disabled()
