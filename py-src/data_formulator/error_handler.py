@@ -28,7 +28,7 @@ import flask
 from flask import g, jsonify, request
 
 from data_formulator.errors import AppError, ErrorCode
-from data_formulator.security.sanitize import classify_llm_error, sanitize_error_message
+from data_formulator.security.sanitize import classify_llm_error, llm_error_text, sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +55,10 @@ def _safe_unexpected_detail(exc: Exception, request_id: str) -> str:
 
 _LLM_CODE_PATTERNS: list[tuple[str, str, bool]] = [
     # (regex, ErrorCode, retryable?)
+    (r'response incomplete: \{"reason": "content_filter"',
+     ErrorCode.LLM_CONTENT_FILTERED, False),
+    (r'response incomplete: \{"reason": "max_output_tokens"',
+     ErrorCode.LLM_OUTPUT_LIMIT, False),
     (r"401|unauthorized|invalid.{0,15}api.?key|invalid.{0,15}key|auth\w*.{0,10}fail",
      ErrorCode.LLM_AUTH_FAILED, False),
     (r"429|rate.?limit|too many requests|quota",
@@ -82,7 +86,7 @@ def classify_and_wrap_llm_error(exc: Exception) -> AppError:
     The original exception text is preserved in ``detail`` for server-side
     logging but is **never** included in the client-facing ``message``.
     """
-    text = str(exc).lower()
+    text = llm_error_text(exc)
     if "unknown items in responses api response: []" in text:
         return AppError(
             ErrorCode.LLM_SERVICE_ERROR,

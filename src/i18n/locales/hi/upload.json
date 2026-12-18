@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "यह पूछकर देखें",
     "agentChatSendTooltip": "एजेंट के साथ चैट शुरू करें",
     "dataSourcesLabel": "इससे जुड़ा है:",
+    "mentionSources": "डेटा स्रोत",
+    "mentionNoMatch": "कोई स्रोत मेल नहीं खाता",
+    "mentionNotConnected": "कनेक्ट नहीं है",
     "addSourceLabel": "डेटा जोड़ें:",
     "agentChatQuickAction": {
       "connect": "डेटाबेस या डेटा स्रोत कनेक्ट करने में मेरी मदद करें",

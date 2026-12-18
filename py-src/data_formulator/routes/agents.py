@@ -248,8 +248,8 @@ def _resolve_global_model(model_config, trusted=False):
     return model_config, trusted
 
 
-def get_client(model_config, trusted=False, *, use_small_model=False):
-    """Build a client using Model or the same connection's optional Small Model."""
+def get_client(model_config, trusted=False):
+    """Build a client for the configured model. Every task uses this one model."""
     model_config, trusted = _resolve_global_model(model_config, trusted)
     from data_formulator.configuration import user_models_disabled
     if user_models_disabled() and not trusted:
@@ -265,14 +265,9 @@ def get_client(model_config, trusted=False, *, use_small_model=False):
         if isinstance(model_config[key], str):
             model_config[key] = model_config[key].strip()
 
-    small_model = model_config.get('small_model')
-    if small_model is not None and not isinstance(small_model, str):
-        raise AppError(ErrorCode.INVALID_REQUEST, 'Small Model must be a model name on the same endpoint.')
     reasoning_effort = model_config.get('reasoning_effort') or None
     if reasoning_effort is not None and reasoning_effort not in MODEL_REASONING_LEVELS:
         raise AppError(ErrorCode.INVALID_REQUEST, 'Thinking must be low, medium, or high.')
-    if use_small_model and small_model:
-        model_config['model'] = small_model
 
     # Validate caller-provided api_base against the allowlist (SSRF
     # protection).  Registry configs are exempt because their api_base is set
@@ -299,22 +294,13 @@ def get_client(model_config, trusted=False, *, use_small_model=False):
         model_config.get("api_base") or None,
         model_config.get("api_version") or None,
         api_type=model_config.get("api_type"),
-        chatgpt_account_id=model_config.get("chatgpt_account_id"),
+        stream_only=bool(model_config.get("stream_only")),
           **({'managed_identity': True, 'managed_identity_client_id': model_config.get('managed_identity_client_id')}
               if model_config.get('auth_mode') == 'managed_identity' else {}),
     )
     client.reasoning_effort = reasoning_effort
 
     return client
-
-
-def get_test_clients(model_config, trusted=False):
-    model_config, trusted = _resolve_global_model(model_config, trusted)
-    clients = [get_client(model_config, trusted=trusted)]
-    small_model = model_config.get('small_model')
-    if small_model and small_model.strip() != model_config['model'].strip():
-        clients.append(get_client(model_config, trusted=trusted, use_small_model=True))
-    return clients
 
 
 @agent_bp.route('/list-global-models', methods=['GET', 'POST'])
@@ -358,8 +344,7 @@ def check_available_models():
 
         try:
             logger.info(f"  [{model_id}] Sending connectivity ping (max_tokens=3)...")
-            for client in get_test_clients(full_config, trusted=True):
-                client.ping(timeout=10)
+            get_client(full_config, trusted=True).ping(timeout=10)
             status = "connected"
             logger.info(f"  [{model_id}] Connected ({time.time() - t0:.1f}s)")
         except Exception as e:
@@ -404,16 +389,16 @@ def test_model():
     logger.debug(content)
 
     try:
-        for client in get_test_clients(content['model']):
-            response = client.get_completion(
-                messages=[
-                    {"role": "system", "content": "You are a helpful assistant."},
-                    {"role": "user", "content": "Respond 'I can hear you.' if you can hear me. Do not say anything other than 'I can hear you.'"},
-                ],
-                reasoning_effort="low",
-            )
-            if "I can hear you." not in (response.choices[0].message.content or ''):
-                raise AppError(ErrorCode.AGENT_ERROR, f"Model {client.model} responded but did not pass connectivity check")
+        client = get_client(content['model'])
+        response = client.get_completion(
+            messages=[
+                {"role": "system", "content": "You are a helpful assistant."},
+                {"role": "user", "content": "Respond 'I can hear you.' if you can hear me. Do not say anything other than 'I can hear you.'"},
+            ],
+            reasoning_effort="low",
+        )
+        if "I can hear you." not in (response.choices[0].message.content or ''):
+            raise AppError(ErrorCode.AGENT_ERROR, f"Model {client.model} responded but did not pass connectivity check")
         return json_ok({"model": content['model'], "message": ""})
     except AppError:
         raise
@@ -462,7 +447,7 @@ def sort_data_request():
     content = request.get_json()
 
     try:
-        client = get_client(content['model'], use_small_model=True)
+        client = get_client(content['model'])
 
         language_instruction = get_language_instruction(mode="compact")
         agent = SortDataAgent(client=client, language_instruction=language_instruction)
@@ -489,7 +474,7 @@ def derive_starter_questions_request():
     content = request.get_json()
 
     try:
-        client = get_client(content['model'], use_small_model=True)
+        client = get_client(content['model'])
 
         n = content.get('n', 2)
         language_instruction = get_language_instruction(mode="compact")
@@ -967,7 +952,7 @@ def request_code_expl():
 
     logger.info("# code-expl request")
     content = request.get_json()
-    client = get_client(content['model'], use_small_model=True)
+    client = get_client(content['model'])
 
     input_tables = content["input_tables"]
     code = content["code"]
@@ -1138,7 +1123,7 @@ def workspace_name():
         raise AppError(ErrorCode.INVALID_REQUEST, "No model configured")
 
     try:
-        client = get_client(model_config, use_small_model=True)
+        client = get_client(model_config)
         ctx = content.get('context', {})
 
         language_instruction = get_language_instruction(mode="full")

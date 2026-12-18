@@ -26,12 +26,12 @@ import {
     DialogActions,
     TextField,
     Menu,
+    ButtonBase,
     CircularProgress,
     FormControl,
     Select,
     SelectChangeEvent,
     MenuItem,
-    ListSubheader,
     OutlinedInput,
     Paper,
     Box,
@@ -63,6 +63,7 @@ import PlayCircleOutlineIcon from '@mui/icons-material/PlayCircleOutline';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import TerminalOutlinedIcon from '@mui/icons-material/TerminalOutlined';
 import LoginIcon from '@mui/icons-material/Login';
+import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import LogoutIcon from '@mui/icons-material/Logout';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
@@ -72,6 +73,8 @@ import { apiRequest, ApiError, ApiRequestError } from '../app/apiClient';
 import { useTranslation } from 'react-i18next';
 import { LogViewerDialog } from './LogViewerDialog';
 import { iconVar, textVar } from '../app/layout';
+import { SettingCards } from '../components/SettingPicker';
+import { ProviderLogo } from '../components/ProviderLogo';
 import { identText, ink, weight } from '../app/tokens';
 
 
@@ -88,17 +91,56 @@ const simpleHash = (str: string): string => {
 
 const CONFIGURED_SECRET_MASK = '******';
 
-const PROVIDERS: Record<string, { label: string; model: string; base: string; connectionMethod: 'account' | 'api' }> = {
-    openai: { label: 'OpenAI', model: 'gpt-5.6-terra', base: 'https://api.openai.com/v1', connectionMethod: 'api' },
-    azure: { label: 'Azure', model: 'team-assistant', base: 'https://my-resource.openai.azure.com', connectionMethod: 'api' },
-    anthropic: { label: 'Anthropic', model: 'claude-sonnet-5', base: 'https://api.anthropic.com', connectionMethod: 'api' },
-    gemini: { label: 'Google Gemini', model: 'gemini-3.8-flash', base: 'https://generativelanguage.googleapis.com', connectionMethod: 'api' },
-    ollama: { label: 'Ollama', model: 'qwen3.8:27b', base: 'http://localhost:11434', connectionMethod: 'api' },
-    openrouter: { label: 'OpenRouter', model: '', base: 'https://openrouter.ai/api/v1', connectionMethod: 'account' },
+const PROVIDERS: Record<string, {
+    label: string; model: string; base: string; connectionMethod: 'account' | 'api';
+    /** China address, for providers with separate China and international platforms; `base` is international. */
+    chinaBase?: string;
+}> = {
+    // Listed most popular first; each card and dropdown keeps this order.
     github_copilot: { label: 'GitHub Copilot', model: '', base: 'https://api.githubcopilot.com', connectionMethod: 'account' },
     chatgpt: { label: 'ChatGPT', model: '', base: '', connectionMethod: 'account' },
+    openrouter: { label: 'OpenRouter', model: '', base: 'https://openrouter.ai/api/v1', connectionMethod: 'account' },
+    azure: { label: 'Azure', model: 'team-assistant', base: 'https://my-resource.openai.azure.com', connectionMethod: 'api' },
+    openai: { label: 'OpenAI', model: 'gpt-5.6-terra', base: 'https://api.openai.com/v1', connectionMethod: 'api' },
+    anthropic: { label: 'Anthropic', model: 'claude-sonnet-5', base: 'https://api.anthropic.com', connectionMethod: 'api' },
+    gemini: { label: 'Google Gemini', model: 'gemini-3.8-flash', base: 'https://generativelanguage.googleapis.com', connectionMethod: 'api' },
     orcarouter: { label: 'OrcaRouter', model: 'auto', base: 'https://api.orcarouter.ai/v1', connectionMethod: 'api' },
     cheaperinference: { label: 'Cheaper Inference', model: 'gpt-5.4-mini', base: 'https://api.cheaperinference.com/v1', connectionMethod: 'api' },
+    deepseek: { label: 'DeepSeek', model: 'deepseek-chat', base: 'https://api.deepseek.com', connectionMethod: 'api' },
+    qwen: { label: 'Qwen', model: 'qwen-max', base: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', connectionMethod: 'api',
+        chinaBase: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+    moonshot: { label: 'Kimi', model: 'kimi-k3', base: 'https://api.moonshot.ai/v1', connectionMethod: 'api',
+        chinaBase: 'https://api.moonshot.cn/v1' },
+    zhipu: { label: 'GLM', model: 'glm-5.3', base: 'https://api.z.ai/api/paas/v4', connectionMethod: 'api',
+        chinaBase: 'https://open.bigmodel.cn/api/paas/v4' },
+    // Last: local models are for people who already run them, and most are too weak for the agent.
+    ollama: { label: 'Ollama', model: 'qwen3.8:27b', base: 'http://localhost:11434', connectionMethod: 'api' },
+};
+
+// The service a saved model really talks to, for its logo: an OpenAI-compatible
+// endpoint pointed at, say, openrouter.ai is OpenRouter.
+const LOGO_HOSTS: [RegExp, string][] = [
+    [/(^|\.)openrouter\.ai$/, 'openrouter'],
+    [/(^|\.)anthropic\.com$/, 'anthropic'],
+    [/(^|\.)googleapis\.com$/, 'gemini'],
+    [/\.azure\.com$/, 'azure'],
+    [/(^|\.)githubcopilot\.com$/, 'github_copilot'],
+    [/(^|\.)orcarouter\.ai$/, 'orcarouter'],
+    [/(^|\.)cheaperinference\.com$/, 'cheaperinference'],
+    [/(^|\.)openai\.com$/, 'openai'],
+    [/(^|\.)deepseek\.com$/, 'deepseek'],
+    [/(^|\.)aliyuncs\.com$/, 'qwen'],
+    [/(^|\.)moonshot\.(ai|cn)$/, 'moonshot'],
+    [/(^|\.)(z\.ai|bigmodel\.cn)$/, 'zhipu'],
+];
+const logoProviderFor = (model: ModelConfig): string => {
+    try {
+        const url = new URL(model.api_base || '');
+        const match = LOGO_HOSTS.find(([pattern]) => pattern.test(url.hostname));
+        if (match) return match[1];
+        if (url.port === '11434') return 'ollama';
+    } catch { /* no or invalid base: fall back to the endpoint */ }
+    return model.endpoint;
 };
 
 const getModelEndpointLabel = (model: ModelConfig): string => {
@@ -121,6 +163,13 @@ const getModelEndpointLabel = (model: ModelConfig): string => {
         return label;
     }
 };
+
+// Key-based providers whose models the backend can list (Azure can't with a key).
+const LISTABLE_PROVIDERS = new Set(['openai', 'orcarouter', 'cheaperinference', 'anthropic', 'gemini', 'ollama',
+    'deepseek', 'qwen', 'moonshot', 'zhipu']);
+
+// Shown first when DF is in Chinese, where OpenAI, Anthropic and Google often aren't reachable.
+const CHINESE_PROVIDERS = ['deepseek', 'qwen', 'moonshot', 'zhipu'];
 
 const connectionRequest = (provider: string, action: string, body: object = {}) => apiRequest(
     `/api/model-endpoints/connections/${provider}/${action}`,
@@ -175,7 +224,6 @@ interface ModelSelectionButtonProps {
 interface RememberedModelEndpoint {
     endpoint: string;
     model: string;
-    small_model?: string;
     api_base: string;
     api_version: string;
     auth_mode: string;
@@ -192,7 +240,8 @@ interface AzureDeploymentOption {
 }
 
 export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appearance = 'toolbar', onStageConnection, initialDefinition, hasStoredCredentials = false, actionContainer, hideStageAction = false }) => {
-    const { t } = useTranslation();
+    const { t, i18n } = useTranslation();
+    const chineseUi = (i18n?.language || '').toLowerCase().startsWith('zh');
 
     const dispatch = useDispatch();
     const globalModels = useSelector((state: DataFormulatorState) => state.globalModels ?? []);
@@ -227,14 +276,19 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
     const [tempSelectedModelId, setTempSelectedModelId] = useState<string | undefined>(selectedModelId);
     const [newEndpoint, setNewEndpoint] = useState<string>(initialDefinition?.endpoint || ""); // openai, azure, ollama etc
     const isAccountProvider = PROVIDERS[newEndpoint]?.connectionMethod === 'account';
+    // Step one of adding a model: sign in with an account, or paste an API key. A chosen
+    // provider implies it; admin stage connections only take keys.
+    const [pickedConnection, setPickedConnection] = useState<'' | 'account' | 'api' | 'recent'>('');
+    const connectionMethod: '' | 'account' | 'api' = PROVIDERS[newEndpoint]?.connectionMethod
+        ?? (onStageConnection ? 'api' : pickedConnection === 'recent' ? '' : pickedConnection);
     const isCopilot = newEndpoint === 'github_copilot';
     const isChatGPT = newEndpoint === 'chatgpt';
-    const usesDeviceCode = isCopilot || isChatGPT;
+    // ChatGPT signs in through the browser and a loopback callback, like OpenRouter.
+    const usesDeviceCode = isCopilot;
     const isDesktopApp = new URLSearchParams(window.location.search).get('desktop') === '1';
     const accountProvider = isAccountProvider ? newEndpoint : 'openrouter';
     const accountConnectionUrl = `/api/model-endpoints/connections/${accountProvider}`;
     const [newModel, setNewModel] = useState<string>(initialDefinition?.model || "");
-    const [newSmallModel, setNewSmallModel] = useState(initialDefinition?.small_model || '');
     const [newReasoningEffort, setNewReasoningEffort] = useState<'' | 'low' | 'medium' | 'high'>('');
     const [newApiKey, setNewApiKey] = useState<string>("");
     const [newApiBase, setNewApiBase] = useState<string>(initialDefinition?.api_base || "");
@@ -253,7 +307,6 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
     const [newModelDiagnostic, setNewModelDiagnostic] = useState<ApiError | null>(null);
     const [modelLogsOpen, setModelLogsOpen] = useState(false);
     const [rememberedEndpoints, setRememberedEndpoints] = useState<RememberedModelEndpoint[]>([]);
-    const [recentMenuAnchor, setRecentMenuAnchor] = useState<HTMLElement | null>(null);
     const [azureCliStatus, setAzureCliStatus] = useState<{
         installed: boolean;
         signed_in: boolean;
@@ -550,7 +603,6 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
         const entry = {
             endpoint: model.endpoint,
             model: model.model,
-            ...(model.small_model ? { small_model: model.small_model } : {}),
             api_base: model.api_base || '',
             api_version: model.api_version || '',
             auth_mode: model.auth_mode || '',
@@ -622,6 +674,10 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
 
     const allModels = serverConfig.DISABLE_CUSTOM_MODELS ? globalModels : [...globalModels, ...models];
     const detailModel = allModels.find(model => model.id === detailModelId);
+    // Back to the choice of how to connect, shown beside the title while adding a new model.
+    const canUseRecent = !serverConfig.DISABLE_CUSTOM_MODELS && rememberedEndpoints.length > 0;
+    const showingRecent = !onStageConnection && !connectionMethod && pickedConnection === 'recent' && canUseRecent;
+    const showConnectionBack = !onStageConnection && !detailModel && isEditingDetails && (Boolean(connectionMethod) || showingRecent);
     const detailIsGlobal = globalModels.some(model => model.id === detailModelId);
     const detailModelStatus = getStatus(detailModelId);
     const detailHasConfiguredApiKey = detailModel
@@ -632,7 +688,7 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
 
     let modelExists = allModels.some(m => m.id !== detailModelId &&
         m.endpoint == newEndpoint && m.model == newModel.trim()
-        && (m.small_model || m.model) === (newSmallModel.trim() || newModel.trim()) && (m.reasoning_effort || '') === newReasoningEffort && (isAccountProvider
+        && (m.reasoning_effort || '') === newReasoningEffort && (isAccountProvider
             ? m.connection_id === accountProvider
             : m.api_base == newApiBase && (m.api_key || '') == newApiKey && (m.api_version || '') == newApiVersion));
 
@@ -660,7 +716,6 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
     const baseIsPrimary = newEndpoint === 'azure' || newEndpoint === 'ollama';
     const hasConnection = isAccountProvider
         ? openRouterConnected && !openRouterLoading && !openRouterAuthUrl && openRouterModels.some(model => model.id === newModel)
-            && (!newSmallModel || openRouterModels.some(model => model.id === newSmallModel))
         : newEndpoint === 'azure'
         ? Boolean(newApiBase.trim()) && (azureAuthMethod !== 'api_key' || Boolean(newApiKey.trim()) || hasStoredCredentials)
             && (!browseAzure || (!!azureCliStatus?.signed_in && !azureSubscriptionsLoading && !azureDeploymentsLoading
@@ -671,10 +726,8 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
 
     const resetNewModelForm = () => {
         cancelOpenRouterLogin();
-        setRecentMenuAnchor(null);
         setNewEndpoint("");
         setNewModel("");
-        setNewSmallModel('');
         setNewReasoningEffort('');
         setNewApiKey("");
         setNewApiBase("");
@@ -695,7 +748,6 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
             setNewModelError('');
             try {
                 await onStageConnection({ endpoint: newEndpoint, model: newModel.trim(), api_key: newApiKey,
-                    small_model: newSmallModel.trim(),
                     api_base: newApiBase.trim(), api_version: newApiVersion.trim(),
                     auth_mode: newEndpoint === 'azure' && azureAuthMethod !== 'api_key'
                         ? (azureAuthMethod === 'managed_identity' ? 'managed_identity' : 'azure_identity') : 'key',
@@ -709,11 +761,10 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
         const updatingUserModel = detailModelId && !detailIsGlobal;
         const id = updatingUserModel
             ? detailModelId
-            : simpleHash(`${newEndpoint}-${newModel}-${newSmallModel.trim()}-${newApiKey}-${newApiBase}-${newApiVersion}${isAccountProvider ? '-account' : ''}${newReasoningEffort ? `-${newReasoningEffort}` : ''}`);
+            : simpleHash(`${newEndpoint}-${newModel}-${newApiKey}-${newApiBase}-${newApiVersion}${isAccountProvider ? '-account' : ''}${newReasoningEffort ? `-${newReasoningEffort}` : ''}`);
         const model: ModelConfig = {
             endpoint: newEndpoint,
             model: newModel.trim(),
-            small_model: newSmallModel.trim() || undefined,
             reasoning_effort: newReasoningEffort || undefined,
             api_key: isAccountProvider ? undefined : newApiKey,
             api_base: isAccountProvider ? undefined : newApiBase.trim(),
@@ -759,12 +810,10 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
 
     const loadModelDetails = (model: ModelConfig) => {
         cancelOpenRouterLogin();
-        setRecentMenuAnchor(null);
         setDetailModelId(model.id);
         setTempSelectedModelId(model.id);
         setNewEndpoint(model.endpoint);
         setNewModel(model.model);
-        setNewSmallModel(model.small_model || '');
         setNewReasoningEffort(model.reasoning_effort || '');
         setNewApiBase(model.api_base || '');
         setNewApiVersion(model.api_version || '');
@@ -988,35 +1037,198 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
         </Box>
     );
 
+    // Each card names its services as chips; a chip opens the form with that provider chosen.
+    // Two rows of chips; the rest sit behind a plain ellipsis.
+    const PROVIDER_CHIPS_SHOWN = 6;
+    const chipSx = {
+        display: 'inline-flex', alignItems: 'center', gap: 0.75, pl: 0.25, pr: 1.25, py: 0.25, minHeight: 26,
+        borderRadius: 999, bgcolor: 'action.hover', color: 'text.primary', fontSize: textVar.xs, whiteSpace: 'nowrap',
+    } as const;
+    const providerLogos = (method: 'account' | 'api') => {
+        const providers = providersFor(method);
+        const hidden = providers.slice(PROVIDER_CHIPS_SHOWN);
+        return <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
+            {providers.slice(0, PROVIDER_CHIPS_SHOWN).map(([provider, details]) => (
+                <ButtonBase key={provider} disabled={!isEditingDetails}
+                    onClick={event => {
+                        event.stopPropagation();
+                        chooseProvider(provider);
+                        setPickedConnection(method);
+                    }}
+                    sx={{
+                        ...chipSx,
+                        '&:hover': { bgcolor: 'action.selected' },
+                        '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 },
+                    }}>
+                    <Box component="span" sx={{
+                        width: 20, height: 20, borderRadius: '50%', bgcolor: 'background.paper',
+                        border: '1px solid', borderColor: 'divider',
+                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                    }}>
+                        <ProviderLogo provider={provider} label={details.label} size={12} />
+                    </Box>
+                    {provider === 'ollama' ? t('model.ollamaLocal') : details.label}
+                </ButtonBase>
+            ))}
+            {/* The rest are in the card's provider list; clicking here opens the card like anywhere else on it. */}
+            {hidden.length > 0 && <Tooltip title={hidden.map(([provider, details]) => provider === 'ollama' ? t('model.ollamaLocal') : details.label).join(', ')}>
+                <Box component="span" aria-label={hidden.map(([, details]) => details.label).join(', ')}
+                    sx={{ px: 0.5, color: 'text.secondary', fontSize: textVar.md, lineHeight: 1 }}>…</Box>
+            </Tooltip>}
+        </Box>;
+    };
+
+    // A key-based provider's live model list, loaded once the key stops changing.
+    const [listedModels, setListedModels] = useState<{ id: string; name: string }[]>([]);
+    const [listingModels, setListingModels] = useState(false);
+    const [modelListError, setModelListError] = useState('');
+    const canListModels = LISTABLE_PROVIDERS.has(newEndpoint) && isEditingDetails
+        && (newEndpoint === 'ollama' || Boolean(newApiKey.trim()));
+    useEffect(() => {
+        setListedModels([]);
+        setModelListError('');
+        if (!canListModels) {
+            setListingModels(false);
+            return;
+        }
+        let cancelled = false;
+        setListingModels(true);
+        const timer = window.setTimeout(() => {
+            apiRequest<{ models?: { id: string; name: string }[] }>('/api/model-endpoints/list-models', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ endpoint: newEndpoint, api_key: newApiKey, api_base: newApiBase.trim() }),
+            })
+                .then(({ data }) => { if (!cancelled) setListedModels(Array.isArray(data?.models) ? data.models : []); })
+                .catch(error => {
+                    if (!cancelled) setModelListError(error instanceof ApiRequestError ? error.apiError.message : String(error?.message ?? error));
+                })
+                .finally(() => { if (!cancelled) setListingModels(false); });
+        }, 500);
+        return () => { cancelled = true; window.clearTimeout(timer); };
+    }, [canListModels, newEndpoint, newApiKey, newApiBase]);
+
+    const applyRecentEndpoint = (option: RememberedModelEndpoint) => {
+        setNewEndpoint(option.endpoint);
+        setNewModel(option.model);
+        setNewApiBase(option.api_base);
+        setNewApiVersion(option.api_version);
+        setNewApiKey('');
+        setShowKeys(false);
+        setAdvancedOpen(Boolean(option.api_version || (
+            !['azure', 'ollama'].includes(option.endpoint) && option.api_base
+        )));
+        setAzureAuthMethod(option.auth_mode === 'azure_identity' ? 'azure_cli' : 'api_key');
+        setNewModelError('');
+        setNewModelDiagnostic(null);
+    };
+
+    const recentPage = (
+        <Box role="list" aria-label={t('model.recentConfigurations')} sx={{ display: 'grid', gap: 1 }}>
+            {rememberedEndpoints.map(option => {
+                const label = PROVIDERS[option.endpoint]?.label || option.endpoint;
+                return <ButtonBase key={JSON.stringify(option)} role="listitem" onClick={() => applyRecentEndpoint(option)}
+                    aria-label={`${label} / ${option.model}`}
+                    sx={{
+                        display: 'flex', alignItems: 'center', justifyContent: 'flex-start', gap: 1.25, textAlign: 'left',
+                        px: 1.5, py: 1, borderRadius: 2, border: '1px solid', borderColor: 'divider',
+                        '&:hover': { borderColor: 'text.disabled' },
+                    }}>
+                    <ProviderLogo provider={option.endpoint} label={label} size={18} />
+                    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                        <Typography variant="body2">{label} / {option.model}</Typography>
+                        {option.api_base && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                            {option.api_base}
+                        </Typography>}
+                    </Box>
+                </ButtonBase>;
+            })}
+        </Box>
+    );
+
+    const providersFor = (method: 'account' | 'api') => {
+        const entries = Object.entries(PROVIDERS).filter(([provider, details]) =>
+            details.connectionMethod === method && providerAvailable(provider));
+        if (!chineseUi) return entries;
+        return [...entries.filter(([provider]) => CHINESE_PROVIDERS.includes(provider)),
+            ...entries.filter(([provider]) => !CHINESE_PROVIDERS.includes(provider))];
+    };
+    // A provider with a China platform starts on it when DF is in Chinese; the region toggle switches it.
+    // An Ollama tag usually carries the parameter count (qwen3:8b, llama3.2:3b); small ones struggle as agents.
+    const ollamaModelSize = (() => {
+        const match = newEndpoint === 'ollama' ? /[:\-_](\d+(?:\.\d+)?)b\b/i.exec(newModel) : null;
+        return match ? Number(match[1]) : null;
+    })();
+    // Which platform the address points to; a custom address (e.g. an Alibaba workspace URL) is neither.
+    const providerRegion = (() => {
+        const details = PROVIDERS[newEndpoint];
+        const base = newApiBase.trim().replace(/\/$/, '');
+        if (!details?.chinaBase) return null;
+        if (!base || base === details.base) return 'international';
+        return base === details.chinaBase ? 'china' : null;
+    })();
+    const chooseProvider = (provider: string) => {
+        resetNewModelForm();
+        setNewEndpoint(provider);
+        const china = PROVIDERS[provider]?.chinaBase;
+        if (china && chineseUi) setNewApiBase(china);
+    };
+
+    // Sign in with ChatGPT returns to a loopback address on this machine, so it needs the local app.
+    const providerAvailable = (provider: string) => provider !== 'chatgpt' || Boolean(serverConfig.IS_LOCAL_MODE);
+
+    const providerOption = (provider: string) => {
+        const label = provider === 'ollama' ? t('model.ollamaLocal') : PROVIDERS[provider]?.label ?? provider;
+        return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+            <ProviderLogo provider={provider} label={label} size={16} />{label}
+        </Box>;
+    };
+
     const addModelForm = (
         <Box sx={{ display: 'grid', gap: 2 }}>
-            <TextField
+            {/* Two tiers: first how to connect (cards), then the normal form for that group. */}
+            {showingRecent && recentPage}
+
+            {!connectionMethod && !showingRecent && <SettingCards
+                label={t('model.connectHow')}
+                value=""
+                disabled={!isEditingDetails}
+                onChange={method => {
+                    resetNewModelForm();
+                    setPickedConnection(method);
+                }}
+                options={[
+                    { value: 'account', title: t('model.connectAccountTitle'), description: t('model.connectAccountDescription'),
+                        badge: t('model.recommended'), footer: providerLogos('account') },
+                    { value: 'api', title: t('model.connectApiTitle'), description: t('model.connectApiDescription'),
+                        footer: providerLogos('api') },
+                    ...(canUseRecent ? [{ value: 'recent' as const, title: t('model.recentConfigurations'),
+                        description: t('model.recentDescription') }] : []),
+                ]}
+            />}
+
+
+            {connectionMethod && <TextField
                 select
                 fullWidth
                 size="small"
                 disabled={!isEditingDetails || (!!onStageConnection && !!initialDefinition)}
                 label={t('model.provider')}
+
+                slotProps={{
+                    formHelperText: { sx: { mx: 0, mt: 1 } },
+                    select: { renderValue: (value) => providerOption(value as string) },
+                }}
                 value={newEndpoint}
                 onChange={(event) => {
                     const provider = event.target.value;
-                    resetNewModelForm();
-                    setNewEndpoint(provider);
+                    if (provider === newEndpoint) return;
+                    chooseProvider(provider);
                 }}
             >
-                {(onStageConnection ? ['api'] as const : ['account', 'api'] as const).flatMap(connectionMethod => [
-                    <ListSubheader key={connectionMethod} disableSticky aria-hidden="true" sx={{
-                        fontSize: textVar.sm, lineHeight: '28px', color: 'text.secondary',
-                        ...(connectionMethod === 'api' && { borderTop: 1, borderColor: 'divider', mt: 0.5, pt: 0.5 }),
-                    }}>
-                        {t(connectionMethod === 'account' ? 'model.signInCategory' : 'model.apiCategory')}
-                    </ListSubheader>,
-                    ...Object.entries(PROVIDERS)
-                        .filter(([, details]) => details.connectionMethod === connectionMethod)
-                        .map(([provider, details]) => (
-                            <MenuItem key={provider} value={provider}>{details.label}</MenuItem>
-                        )),
-                ])}
-            </TextField>
+                {providersFor(connectionMethod)
+                    .map(([provider]) => <MenuItem key={provider} value={provider}>{providerOption(provider)}</MenuItem>)}
+            </TextField>}
 
             {baseIsPrimary && newEndpoint !== 'azure' && baseUrlField}
 
@@ -1100,7 +1312,65 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
 
             {baseIsPrimary && newEndpoint === 'azure' && !browseAzure && baseUrlField}
 
-            {newEndpoint && !isAccountProvider && !browseAzure && <TextField
+            {newEndpoint === 'ollama' && <Alert severity="warning" sx={{
+                py: 0.25, px: 1.25, fontSize: textVar.sm,
+                '& .MuiAlert-icon': { fontSize: iconVar.md, mr: 1, py: 0.75 }, '& .MuiAlert-message': { py: 0.75 },
+            }}>
+                {t('model.ollamaNote')}
+                {ollamaModelSize !== null && ollamaModelSize < 20 && <> {t('model.ollamaSmallModel', { size: `${ollamaModelSize}B` })}</>}
+            </Alert>}
+
+            {PROVIDERS[newEndpoint]?.chinaBase && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                <Typography id="model-region-label" variant="body2" sx={{ flex: 1 }}>{t('model.region')}</Typography>
+                <ToggleButtonGroup exclusive size="small" aria-labelledby="model-region-label" disabled={!isEditingDetails}
+                    value={providerRegion}
+                    onChange={(_event, value) => {
+                        if (!value) return;
+                        // Keys belong to one platform, so a key typed for the other region won't work.
+                        setNewApiBase(value === 'china' ? PROVIDERS[newEndpoint].chinaBase! : '');
+                    }}
+                    sx={{ '& .MuiToggleButton-root': { textTransform: 'none', fontSize: textVar.sm, px: 1.5, py: 0.25 } }}>
+                    <ToggleButton value="international">{t('model.regionInternational')}</ToggleButton>
+                    <ToggleButton value="china">{t('model.regionChina')}</ToggleButton>
+                </ToggleButtonGroup>
+            </Box>}
+
+            {newEndpoint && newEndpoint !== 'ollama' && !isAccountProvider
+                && (newEndpoint !== 'azure' || azureAuthMethod === 'api_key') && apiKeyField}
+
+            {newEndpoint && !isAccountProvider && !browseAzure && (LISTABLE_PROVIDERS.has(newEndpoint) ? <Autocomplete
+                freeSolo
+                fullWidth
+                size="small"
+                disabled={!isEditingDetails}
+                options={listedModels.map(model => model.id)}
+                inputValue={newModel}
+                onInputChange={(_event, value) => setNewModel(value)}
+                filterOptions={(options, state) => {
+                    const query = state.inputValue.trim().toLowerCase();
+                    return query ? options.filter(id => id.toLowerCase().includes(query)
+                        || listedModels.find(model => model.id === id)?.name.toLowerCase().includes(query)) : options;
+                }}
+                renderOption={(props, id) => {
+                    const name = listedModels.find(model => model.id === id)?.name;
+                    return <Box component="li" {...props} key={id}
+                        sx={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start !important', overflowWrap: 'anywhere' }}>
+                        <Typography variant="body2">{name || id}</Typography>
+                        {name && name !== id && <Typography variant="caption" color="text.secondary">{id}</Typography>}
+                    </Box>;
+                }}
+                renderInput={params => <TextField {...params} required label={t('model.model')}
+                    placeholder={PROVIDERS[newEndpoint]?.model}
+                    helperText={modelListError || (!detailModelId && isEditingDetails ? t('landing.modelTip') : undefined)}
+                    FormHelperTextProps={{ sx: { mx: 0, mt: 1 } }}
+                    InputProps={{
+                        ...params.InputProps,
+                        endAdornment: <>
+                            {listingModels && <CircularProgress size={14} aria-label={t('model.loadingModels')} />}
+                            {params.InputProps.endAdornment}
+                        </>,
+                    }} />}
+            /> : <TextField
                 fullWidth
                 size="small"
                 required
@@ -1110,7 +1380,7 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                 onChange={(event) => setNewModel(event.target.value)}
                 placeholder={PROVIDERS[newEndpoint]?.model}
                 autoComplete="off"
-            />}
+            />)}
 
             {browseAzure && azureCliStatus?.signed_in && <Box
                 aria-busy={azureSubscriptionsLoading || azureDeploymentsLoading}
@@ -1188,38 +1458,23 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                 </Box>}
             </Box>}
 
-            {newEndpoint && (isAccountProvider ? <Autocomplete
-                fullWidth size="small"
-                options={openRouterModels}
-                value={openRouterModels.find(model => model.id === newSmallModel) || null}
-                getOptionLabel={model => model.name}
-                isOptionEqualToValue={(option, value) => option.id === value.id}
-                disabled={!isEditingDetails || !openRouterConnected || openRouterLoading}
-                onChange={(_event, model) => setNewSmallModel(model?.id || '')}
-                renderInput={params => <TextField {...params} label={t('model.smallModelOptional')}
-                    placeholder={t('model.sameAsModel')} />}
-            /> : <TextField
-                fullWidth size="small" disabled={!isEditingDetails}
-                label={t('model.smallModelOptional')}
-                value={newSmallModel}
-                onChange={event => setNewSmallModel(event.target.value)}
-                placeholder={t('model.sameAsModel')}
-                autoComplete="off"
-            />)}
 
-            {newEndpoint && !onStageConnection && <TextField
-                select fullWidth size="small" disabled={!isEditingDetails}
-                label={t('model.thinking')} value={newReasoningEffort || 'default'}
-                onChange={event => setNewReasoningEffort(event.target.value === 'default' ? '' : event.target.value as typeof newReasoningEffort)}
-                helperText={t('model.thinkingHint')}>
-                <MenuItem value="default">{t('model.thinkingDefault')}</MenuItem>
-                <MenuItem value="low">{t('model.thinkingLow')}</MenuItem>
-                <MenuItem value="medium">{t('model.thinkingMedium')}</MenuItem>
-                <MenuItem value="high">{t('model.thinkingHigh')}</MenuItem>
-            </TextField>}
-
-            {newEndpoint && newEndpoint !== 'ollama' && !isAccountProvider
-                && (newEndpoint !== 'azure' || azureAuthMethod === 'api_key') && apiKeyField}
+            {newEndpoint && !onStageConnection && <Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                    <Tooltip title={t('model.thinkingHint')}>
+                        <Typography id="model-thinking-label" variant="body2" sx={{ flex: 1 }}>{t('model.thinking')}</Typography>
+                    </Tooltip>
+                    <ToggleButtonGroup exclusive size="small" aria-labelledby="model-thinking-label"
+                        disabled={!isEditingDetails} value={newReasoningEffort || 'default'}
+                        onChange={(_event, value) => value && setNewReasoningEffort(value === 'default' ? '' : value)}
+                        sx={{ '& .MuiToggleButton-root': { textTransform: 'none', fontSize: textVar.sm, px: 1.5, py: 0.25 } }}>
+                        <ToggleButton value="default">{t('model.thinkingDefault')}</ToggleButton>
+                        <ToggleButton value="low">{t('model.thinkingLow')}</ToggleButton>
+                        <ToggleButton value="medium">{t('model.thinkingMedium')}</ToggleButton>
+                        <ToggleButton value="high">{t('model.thinkingHigh')}</ToggleButton>
+                    </ToggleButtonGroup>
+                </Box>
+            </Box>}
 
             {canBrowseAzure && <Button
                 variant="text" size="small" disabled={!isEditingDetails}
@@ -1331,8 +1586,6 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                     {newEndpoint === 'azure' ? t('model.deploymentName') : t('model.model')}
                 </Typography>
                 <Typography component="dd" variant="body2">{newModel}</Typography>
-                <Typography component="dt" variant="body2">{t('model.smallModel')}</Typography>
-                <Typography component="dd" variant="body2">{newSmallModel || t('model.sameAsModel')}</Typography>
                 <Typography component="dt" variant="body2">{t('model.thinking')}</Typography>
                 <Typography component="dd" variant="body2">{t(newReasoningEffort === 'high' ? 'model.thinkingHigh'
                     : newReasoningEffort === 'medium' ? 'model.thinkingMedium' : newReasoningEffort === 'low' ? 'model.thinkingLow'
@@ -1414,22 +1667,15 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                             >
                                 <Box sx={{ minWidth: 0 }}>
                                     <Tooltip title={endpointLabel}>
-                                        <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mb: 0.5 }}>
-                                            {endpointLabel}
+                                        <Typography variant="caption" color="text.secondary" noWrap
+                                            sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 0.5 }}>
+                                            <ProviderLogo provider={logoProviderFor(model)} label={endpointLabel} size={13} />
+                                            <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{endpointLabel}</Box>
                                         </Typography>
                                     </Tooltip>
-                                    <Box component="dl" sx={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', alignItems: 'baseline', columnGap: 1, rowGap: 0.25, m: 0 }}>
-                                        <Typography component="dt" variant="caption" color="text.secondary">{t('model.mainShort')}</Typography>
-                                        <Tooltip title={model.model}>
-                                            <Typography component="dd" variant="body2" noWrap sx={{ m: 0, fontWeight: weight(500) }}>{model.model}</Typography>
-                                        </Tooltip>
-                                        {model.small_model?.trim() && model.small_model.trim() !== model.model.trim() && <>
-                                            <Typography component="dt" variant="caption" color="text.secondary">{t('model.smallShort')}</Typography>
-                                            <Tooltip title={`${t('model.smallModel')}: ${model.small_model}`}>
-                                                <Typography component="dd" variant="body2" color="text.secondary" noWrap sx={{ m: 0 }}>{model.small_model}</Typography>
-                                            </Tooltip>
-                                        </>}
-                                    </Box>
+                                    <Tooltip title={model.model}>
+                                        <Typography variant="body2" noWrap sx={{ fontWeight: weight(500) }}>{model.model}</Typography>
+                                    </Tooltip>
                                 </Box>
                                 <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', alignSelf: 'start', width: 24, height: 48 }}>
                                     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 24, width: 24 }}>
@@ -1479,72 +1725,23 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
             <Box sx={{ minWidth: 0 }}>
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
                     <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                        <Typography variant="subtitle1" sx={{ fontWeight: weight(600) }}>
-                            {detailModel ? detailModel.display_name || detailModel.model : t(serverConfig.DISABLE_CUSTOM_MODELS ? 'model.pleaseSelectModel' : 'model.newModel')}
-                        </Typography>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                            {showConnectionBack && <IconButton size="small" aria-label={t('model.back')} sx={{ ml: -0.75 }}
+                                onClick={() => { resetNewModelForm(); setPickedConnection(''); }}>
+                                <ArrowBackIcon sx={{ fontSize: iconVar.md }} />
+                            </IconButton>}
+                            <Typography variant="subtitle1" sx={{ fontWeight: weight(600) }}>
+                                {detailModel ? detailModel.display_name || detailModel.model : t(serverConfig.DISABLE_CUSTOM_MODELS ? 'model.pleaseSelectModel' : 'model.newModel')}
+                            </Typography>
+                            {showConnectionBack && <Typography variant="subtitle1" color="text.secondary">
+                                / {t(showingRecent ? 'model.recentConfigurations'
+                                    : connectionMethod === 'account' ? 'model.connectAccountTitle' : 'model.connectApiTitle')}
+                            </Typography>}
+                        </Box>
                         {detailIsGlobal && (
                             <Typography variant="caption" color="text.secondary">{t('model.serverManaged')}</Typography>
                         )}
                     </Box>
-                    {!serverConfig.DISABLE_CUSTOM_MODELS && isEditingDetails && !detailModelId && rememberedEndpoints.length > 0 && <>
-                        <Button
-                            size="small"
-                            variant="text"
-                            sx={{ color: 'text.secondary' }}
-                            endIcon={<ExpandMoreIcon />}
-                            aria-haspopup="menu"
-                            aria-expanded={Boolean(recentMenuAnchor)}
-                            aria-controls={recentMenuAnchor ? 'recent-model-menu' : undefined}
-                            onClick={event => setRecentMenuAnchor(event.currentTarget)}
-                        >
-                            {t('model.useRecent')}
-                        </Button>
-                        <Menu
-                            id="recent-model-menu"
-                            anchorEl={recentMenuAnchor}
-                            open={Boolean(recentMenuAnchor)}
-                            onClose={() => setRecentMenuAnchor(null)}
-                            anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-                            transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-                            slotProps={{ paper: { sx: { maxWidth: 'calc(100vw - 32px)', maxHeight: 360 } } }}
-                            MenuListProps={{ 'aria-label': t('model.recentConfigurations') }}
-                        >
-                            {rememberedEndpoints.map(option => (
-                                <MenuItem
-                                    key={JSON.stringify(option)}
-                                    sx={{ whiteSpace: 'normal', maxWidth: 420 }}
-                                    onClick={() => {
-                                        setNewEndpoint(option.endpoint);
-                                        setNewModel(option.model);
-                                        setNewSmallModel(option.small_model || '');
-                                        setNewApiBase(option.api_base);
-                                        setNewApiVersion(option.api_version);
-                                        setNewApiKey('');
-                                        setShowKeys(false);
-                                        setAdvancedOpen(Boolean(option.api_version || (
-                                            !['azure', 'ollama'].includes(option.endpoint) && option.api_base
-                                        )));
-                                        setAzureAuthMethod(option.auth_mode === 'azure_identity' ? 'azure_cli' : 'api_key');
-                                        setNewModelError('');
-                                        setNewModelDiagnostic(null);
-                                        setRecentMenuAnchor(null);
-                                    }}
-                                >
-                                    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                                        <Typography variant="body2">
-                                            {PROVIDERS[option.endpoint]?.label || option.endpoint} / {option.model}
-                                        </Typography>
-                                        {option.small_model && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                                            {t('model.smallModel')}: {option.small_model}
-                                        </Typography>}
-                                        {option.api_base && <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                                            {option.api_base}
-                                        </Typography>}
-                                    </Box>
-                                </MenuItem>
-                            ))}
-                        </Menu>
-                    </>}
                     {!isEditingDetails && detailModel && (
                         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
                             {detailModelStatus === 'error' ? (

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import copy
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
@@ -21,6 +22,7 @@ def connection_api(monkeypatch, tmp_path):
     app = Flask(__name__)
     register_error_handlers(app)
     app.register_blueprint(model_endpoints.model_endpoints_bp)
+    app.register_blueprint(model_endpoints.chatgpt_callback_bp)
     identity = ["user:alice"]
     stored = {}
     vault = Mock()
@@ -46,7 +48,7 @@ def test_copilot_managed_endpoint_works_with_custom_url_allowlist(connection_api
     stored[(identity[0], model_endpoints._COPILOT_CONNECTION_KEY)] = {
         "id": "connected", "access_token": "private-oauth", "api_key": "private-copilot",
         "api_base": api_base, "expires_at": model_endpoints.time.time() + 3600,
-        "model_api_types": {"test-model": "responses", "small-test-model": "chat_completions"},
+        "model_api_types": {"test-model": "responses"},
     }
     client_constructor = Mock()
     monkeypatch.setattr("data_formulator.routes.agents.Client", client_constructor)
@@ -56,10 +58,6 @@ def test_copilot_managed_endpoint_works_with_custom_url_allowlist(connection_api
     assert client_constructor.call_args.args[2:4] == ("private-copilot", api_base)
     assert client_constructor.call_args.kwargs["api_type"] == "responses"
     assert "api_base" not in config
-
-    get_client({**config, 'small_model': 'small-test-model'}, use_small_model=True)
-    assert client_constructor.call_args.args[1:4] == ('small-test-model', 'private-copilot', api_base)
-    assert client_constructor.call_args.kwargs['api_type'] == 'chat_completions'
 
     client_constructor.reset_mock()
     with pytest.raises(model_endpoints.AppError, match="Invalid model connection configuration"):
@@ -73,43 +71,36 @@ def test_copilot_managed_endpoint_works_with_custom_url_allowlist(connection_api
 
 
 @pytest.mark.parametrize('route', ['test-model', 'check-available-models'])
-@pytest.mark.parametrize('small_model,small_passes,expected_models', [
-    (None, True, ['openai/main-model']),
-    ('main-model', True, ['openai/main-model']),
-    ('small-model', True, ['openai/main-model', 'openai/small-model']),
-    ('small-model', False, ['openai/main-model', 'openai/small-model']),
-])
-def test_model_pair_connectivity(connection_api, monkeypatch, route, small_model, small_passes, expected_models):
+def test_connectivity_checks_only_the_one_model(connection_api, monkeypatch, route):
     from data_formulator.routes import agents
     from data_formulator.agents.client_utils import Client
 
     client, _, _ = connection_api
     client.application.register_blueprint(agents.agent_bp)
+    # A leftover small_model from an older saved connection is not tested.
     config = {'id': 'pair', 'endpoint': 'openai', 'model': 'main-model',
-              'small_model': small_model, 'api_key': 'private-key'}
+              'small_model': 'small-model', 'api_key': 'private-key'}
     checked = []
 
     def completion(instance, **kwargs):
         checked.append(instance.model)
         response = Mock()
-        response.choices = [Mock(message=Mock(content='I can hear you.' if small_passes or instance.model != 'openai/small-model' else 'wrong response'))]
+        response.choices = [Mock(message=Mock(content='I can hear you.'))]
         return response
 
     def ping(instance, **kwargs):
         checked.append(instance.model)
-        if not small_passes and instance.model == 'openai/small-model':
-            raise ValueError('Small model unavailable')
 
     monkeypatch.setattr(Client, 'get_completion', completion)
     monkeypatch.setattr(Client, 'ping', ping)
     monkeypatch.setattr(agents.model_registry, 'get_config', lambda identifier: config)
     monkeypatch.setattr(agents.model_registry, 'list_public', lambda: [{'id': 'pair', 'endpoint': 'openai', 'model': 'main-model'}])
     response = client.post('/api/agent/' + route, json={'model': config}).get_json()
-    assert checked == expected_models
+    assert checked == ['openai/main-model']
     if route == 'test-model':
-        assert response['status'] == ('success' if small_passes else 'error')
+        assert response['status'] == 'success'
     else:
-        assert response['data'][0]['status'] == ('connected' if small_passes else 'disconnected')
+        assert response['data'][0]['status'] == 'connected'
 
 
 def test_kusto_cluster_discovery_uses_explicit_subscription(connection_api, monkeypatch):
@@ -184,91 +175,116 @@ def test_copilot_exchange_denial_identifies_stage_without_leaking_response(monke
     assert "private-" not in str(caught.value)
 
 
-def test_chatgpt_login_refresh_catalog_and_disconnect_are_private(connection_api, monkeypatch):
-    import base64
+def _siwc_signer(monkeypatch):
+    """Sign ID tokens with a test key and serve its public half as OpenAI's JWKS."""
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    monkeypatch.setattr(model_endpoints, "_siwc_jwks_client",
+                        Mock(get_signing_key_from_jwt=Mock(return_value=Mock(key=key.public_key()))))
+
+    def sign(client_id, nonce, sub="chatgpt-user", **extra):
+        claims = {"iss": "https://auth.openai.com", "aud": client_id, "sub": sub, "nonce": nonce,
+                  "email": "alice@example.com", "exp": int(time.time()) + 3600, "iat": int(time.time()), **extra}
+        return jwt.encode(claims, key, algorithm="RS256")
+    return sign
+
+
+def _siwc_tokens(id_token, scope="openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"):
+    return Mock(status_code=200, json=lambda: {"access_token": "private-access", "refresh_token": "private-refresh",
+                                               "id_token": id_token, "expires_in": 3600, "scope": scope})
+
+
+def test_sign_in_with_chatgpt_registers_signs_in_refreshes_and_reuses_the_client(connection_api, monkeypatch):
+    from urllib.parse import parse_qs, urlsplit as split
 
     client, identity, stored = connection_api
     base = "/api/model-endpoints/connections/chatgpt"
     headers = {"X-Model-Connection": "1"}
-    clock = [1000]
-    monkeypatch.setattr(model_endpoints.time, "time", lambda: clock[0])
+    sign = _siwc_signer(monkeypatch)
+    assert client.post(base + "/start", json={"origin": "http://localhost:5567"}).get_json()["error"]["code"] == "INVALID_REQUEST"
 
-    def token(expiry):
-        claims = {"exp": expiry, "https://api.openai.com/auth": {"chatgpt_account_id": "alice"}}
-        return "header." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=") + ".signature"
+    started = client.post(base + "/start", json={"origin": "http://localhost:5567"}, headers=headers).get_json()["data"]
+    query = {key: values[0] for key, values in parse_qs(split(started["authorization_url"]).query).items()}
+    assert started["authorization_url"].startswith("https://auth.openai.com/api/accounts/authorize?")
+    assert query["client_id"] == "dynamic_agent_client" and query["agent_name_hint"] == "Data Formulator"
+    assert query["redirect_uri"] == "http://127.0.0.1:5567/auth/callback"
+    assert "chatgpt.tokens.use.direct" in query["scope"].split()
+    assert query["resource"] == "https://api.openai.com/v1" and query["code_challenge_method"] == "S256"
+    assert "ext_agent_host_id" not in query
+    flow = stored[(identity[0], model_endpoints._CHATGPT_FLOW_KEY)]
 
-    post = Mock(side_effect=[
-        Mock(status_code=200, json=lambda: {"device_auth_id": "private-device", "user_code": "ABCD-1234", "interval": "5"}),
-        Mock(status_code=403),
-        Mock(status_code=200, json=lambda: {"authorization_code": "private-code", "code_verifier": "private-verifier"}),
-        Mock(status_code=200, json=lambda: {"access_token": token(1400), "id_token": token(1400), "refresh_token": "private-refresh"}),
-        Mock(status_code=200, json=lambda: {"access_token": token(2400), "id_token": token(2400), "refresh_token": "private-rotated"}),
-    ])
+    post = Mock(return_value=_siwc_tokens(sign("oaiapp_issued", flow["nonce"])))
     monkeypatch.setattr(model_endpoints.http, "post", post)
-    assert client.post(base + "/start", json={}).get_json()["error"]["code"] == "INVALID_REQUEST"
-    response = client.post(base + "/start", json={}, headers=headers)
-    started = response.get_json()["data"]
-    assert started["authorization_url"] == "https://auth.openai.com/codex/device"
-    assert "private-device" not in response.get_data(as_text=True)
-    assert response.headers["Cache-Control"] == "no-store"
-    body = {"flow_id": started["flow_id"]}
-    assert client.post(base + "/poll", json=body, headers=headers).get_json()["data"]["flow"]["status"] == "pending"
-    assert post.call_count == 1
-    clock[0] += 5
-    assert client.post(base + "/poll", json=body, headers=headers).get_json()["data"]["flow"]["status"] == "pending"
-    identity[0] = "user:bob"
-    assert client.get(base).get_json()["data"]["flow"] is None
-    assert client.post(base + "/poll", json=body, headers=headers).get_json()["error"]["code"] == "INVALID_REQUEST"
-    identity[0] = "user:alice"
-    clock[0] += 5
-    response = client.post(base + "/poll", json=body, headers=headers)
-    assert response.get_json()["data"]["flow"]["status"] == "connected"
-    assert "private-" not in response.get_data(as_text=True)
-    clock[0] = 1380
+    page = client.get("/auth/callback", query_string={"state": started["flow_id"], "code": "private-code",
+                                                        "client_id": "oaiapp_issued"})
+    assert page.status_code == 200 and "private-" not in page.get_data(as_text=True)
+    exchange = post.call_args.kwargs["data"]
+    assert exchange["grant_type"] == "authorization_code" and exchange["client_id"] == "oaiapp_issued"
+    assert exchange["redirect_uri"] == query["redirect_uri"] and exchange["resource"] == "https://api.openai.com/v1"
+    status = client.get(base).get_json()["data"]
+    assert status["connected"] and status["flow"]["status"] == "connected"
+    assert status["connection"]["account_label"] == "alice@example.com"
+
     get = Mock(return_value=Mock(status_code=200, json=lambda: {"models": [
-        {"slug": "gpt-5.4", "display_name": "GPT-5.4", "visibility": "list"},
-        {"slug": "hidden", "visibility": "hide"},
-    ]}))
+        {"slug": "gpt-6.1-sol", "display_name": "GPT Sol", "visibility": "list"}, {"slug": "hidden", "visibility": "hide"}]}))
     monkeypatch.setattr(model_endpoints.http, "get", get)
-    catalog = client.get(base + "/models").get_json()["data"]
-    assert catalog["models"] == [{"id": "gpt-5.4", "name": "GPT-5.4"}]
-    assert stored[(identity[0], model_endpoints._CHATGPT_CONNECTION_KEY)]["refresh_token"] == "private-rotated"
-    assert post.call_args.kwargs["data"]["refresh_token"] == "private-refresh"
+    assert client.get(base + "/models").get_json()["data"]["models"] == [{"id": "gpt-6.1-sol", "name": "GPT Sol"}]
+    assert get.call_args.args[0] == "https://api.openai.com/v1/models"
+    assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer private-access"
+
+    stored[(identity[0], model_endpoints._CHATGPT_CONNECTION_KEY)]["expires_at"] = time.time()
+    post.return_value = Mock(status_code=200, json=lambda: {"access_token": "private-renewed", "expires_in": 3600})
     with client.application.test_request_context():
         from data_formulator.routes.agents import get_client
+        agent_client = get_client({"endpoint": "chatgpt", "connection_id": "chatgpt", "model": "gpt-6.1-sol"})
+    refresh = post.call_args.kwargs["data"]
+    assert refresh == {"grant_type": "refresh_token", "client_id": "oaiapp_issued",
+                       "refresh_token": "private-refresh", "resource": "https://api.openai.com/v1"}
+    assert agent_client.endpoint == "openai" and agent_client.stream_only and agent_client.api_type == "responses"
+    assert agent_client.params == {"api_key": "private-renewed", "api_base": "https://api.openai.com/v1"}
 
-        config = {"endpoint": "chatgpt", "connection_id": "chatgpt", "model": "gpt-5.4"}
-        agent_client = get_client(config)
-        assert agent_client.api_type == "responses"
-        assert agent_client.params["api_key"] == token(2400)
-        assert "api_key" not in config
-        with pytest.raises(model_endpoints.AppError):
-            model_endpoints.resolve_model_connection({"endpoint": "chatgpt", "connection_id": "chatgpt", "api_base": "https://other.invalid"})
     client.post(base + "/disconnect", json={}, headers=headers)
     assert client.get(base).get_json()["data"]["connected"] is False
-    assert (identity[0], model_endpoints._CHATGPT_CONNECTION_KEY) not in stored
+    again = client.post(base + "/start", json={"origin": "http://localhost:5567"}, headers=headers).get_json()["data"]
+    query = {key: values[0] for key, values in parse_qs(split(again["authorization_url"]).query).items()}
+    assert query["client_id"] == "oaiapp_issued" and query["login_hint"] == "alice@example.com"
+    assert "agent_name_hint" not in query
 
 
-def test_chatgpt_cancel_during_exchange_cannot_restore_connection(connection_api, monkeypatch):
+@pytest.mark.parametrize("problem", ["no_plan_scope", "wrong_nonce", "denied"])
+def test_sign_in_with_chatgpt_rejects_incomplete_sign_ins(connection_api, monkeypatch, problem):
     client, identity, stored = connection_api
     base = "/api/model-endpoints/connections/chatgpt"
-    stored[(identity[0], model_endpoints._CHATGPT_FLOW_KEY)] = {
-        "id": "flow", "status": "pending", "expires_at": model_endpoints.time.time() + 900,
-        "next_poll_at": 0, "interval": 5, "device_auth_id": "private-device", "user_code": "code",
-    }
-
-    def respond(url, **kwargs):
-        if url.endswith("/oauth/token"):
-            client.post(base + "/cancel", json={"flow_id": "flow"}, headers={"X-Model-Connection": "1"})
-            return Mock(status_code=200, json=lambda: {"access_token": "private-access"})
-        return Mock(status_code=200, json=lambda: {"authorization_code": "code", "code_verifier": "verifier"})
-
-    monkeypatch.setattr(model_endpoints.http, "post", respond)
-    monkeypatch.setattr(model_endpoints, "_chatgpt_tokens", lambda result: result)
-    response = client.post(base + "/poll", json={"flow_id": "flow"}, headers={"X-Model-Connection": "1"})
-    assert response.get_json()["error"]["code"] == "INVALID_REQUEST"
+    sign = _siwc_signer(monkeypatch)
+    started = client.post(base + "/start", json={"origin": "http://127.0.0.1:5567"},
+                          headers={"X-Model-Connection": "1"}).get_json()["data"]
+    nonce = stored[(identity[0], model_endpoints._CHATGPT_FLOW_KEY)]["nonce"]
+    token = sign("oaiapp_issued", "another-nonce" if problem == "wrong_nonce" else nonce)
+    scope = "openid profile email offline_access" if problem == "no_plan_scope" else None
+    monkeypatch.setattr(model_endpoints.http, "post", Mock(return_value=_siwc_tokens(token, scope) if scope else _siwc_tokens(token)))
+    params = {"state": started["flow_id"], "client_id": "oaiapp_issued",
+              **({"error": "access_denied"} if problem == "denied" else {"code": "private-code"})}
+    client.get("/auth/callback", query_string=params)
+    status = client.get(base).get_json()["data"]
+    assert status["connected"] is False and status["flow"]["status"] == "error"
     assert (identity[0], model_endpoints._CHATGPT_CONNECTION_KEY) not in stored
-    assert client.get(base).get_json()["data"]["flow"] is None
+
+
+def test_sign_in_with_chatgpt_is_local_only_and_ignores_device_code_credentials(connection_api, monkeypatch):
+    client, identity, stored = connection_api
+    base = "/api/model-endpoints/connections/chatgpt"
+    stored[(identity[0], model_endpoints._CHATGPT_CONNECTION_KEY)] = {
+        "access_token": "old", "refresh_token": "old", "account_id": "alice", "expires_at": time.time() + 3600}
+    assert client.get(base).get_json()["data"]["connected"] is False
+    with client.application.test_request_context(), pytest.raises(model_endpoints.AppError):
+        model_endpoints.resolve_model_connection({"endpoint": "chatgpt", "connection_id": "chatgpt"})
+    monkeypatch.setattr(model_endpoints, "is_local_mode", lambda: False)
+    hosted = client.post(base + "/start", json={"origin": "https://df.example.com"}, headers={"X-Model-Connection": "1"})
+    assert hosted.get_json()["error"]["code"] == "ACCESS_DENIED"
+    monkeypatch.setattr("data_formulator.configuration.user_models_disabled", lambda: True)
+    assert client.get("/auth/callback", query_string={"state": "x"}).get_json()["error"]["code"] == "ACCESS_DENIED"
 
 
 def test_copilot_device_start_is_private_scoped_and_cancellable(connection_api, monkeypatch):
@@ -598,21 +614,20 @@ def test_invalid_history_is_treated_as_empty(tmp_path):
     assert model_endpoints._read_history(path) == []
 
 
-@pytest.mark.parametrize('small_model', [None, 'llama-small'])
-def test_history_file_contains_no_unrecognized_fields(tmp_path, small_model):
+def test_history_file_contains_no_unrecognized_fields(tmp_path):
     path = tmp_path / "model_endpoints.json"
     entry = model_endpoints._sanitize_entry({
         "endpoint": "ollama",
         "model": "llama3",
-        "small_model": small_model,
+        "small_model": "llama-small",
         "api_base": "http://localhost:11434",
         "api_key": "secret",
     })
     model_endpoints._write_history(path, [entry])
 
     stored = json.loads(path.read_text(encoding="utf-8"))
-    assert set(stored[0]) == set(model_endpoints._FIELDS) - (set() if small_model else {'small_model'})
-    assert model_endpoints._read_history(path)[0].get('small_model') == small_model
+    assert set(stored[0]) == set(model_endpoints._FIELDS)
+    assert 'small_model' not in model_endpoints._read_history(path)[0]
     assert "secret" not in path.read_text(encoding="utf-8")
 
 
@@ -645,3 +660,68 @@ def test_api_isolates_history_by_identity_and_drops_keys(tmp_path, monkeypatch):
     entries = client.get("/api/model-endpoints").get_json()["data"]
     assert entries[0]["model"] == "sales-deployment"
     assert "api_key" not in entries[0]
+
+def _listing_response(status=200, payload=None):
+    response = Mock(status_code=status)
+    response.json.return_value = payload or {}
+    return response
+
+
+@pytest.mark.parametrize("endpoint,api_base,payload,url,auth_header,expected", [
+    ("anthropic", "https://api.anthropic.com", {"data": [
+        {"id": "claude-old", "display_name": "Claude Old", "created_at": "2025-01-01T00:00:00Z"},
+        {"id": "claude-new", "display_name": "Claude New", "created_at": "2026-06-01T00:00:00Z"}]},
+     "https://api.anthropic.com/v1/models", "x-api-key",
+     [{"id": "claude-new", "name": "Claude New"}, {"id": "claude-old", "name": "Claude Old"}]),
+    ("openai", "", {"data": [{"id": "gpt-a", "created": 1}, {"id": "gpt-b", "created": 2}]},
+     "https://api.openai.com/v1/models", "Authorization",
+     [{"id": "gpt-b", "name": "gpt-b"}, {"id": "gpt-a", "name": "gpt-a"}]),
+    ("gemini", "", {"models": [{"name": "models/gemini-x", "displayName": "Gemini X"}]},
+     "https://generativelanguage.googleapis.com/v1beta/models", "x-goog-api-key",
+     [{"id": "gemini-x", "name": "Gemini X"}]),
+    ("ollama", "", {"models": [{"name": "qwen3:8b"}]}, "http://localhost:11434/api/tags", None,
+     [{"id": "qwen3:8b", "name": "qwen3:8b"}]),
+    ("deepseek", "", {"data": [{"id": "deepseek-chat"}]}, "https://api.deepseek.com/models", "Authorization",
+     [{"id": "deepseek-chat", "name": "deepseek-chat"}]),
+    ("zhipu", "https://open.bigmodel.cn/api/paas/v4", {"data": [{"id": "glm-5.3"}]},
+     "https://open.bigmodel.cn/api/paas/v4/models", "Authorization", [{"id": "glm-5.3", "name": "glm-5.3"}]),
+])
+def test_lists_provider_models_with_the_typed_key(connection_api, monkeypatch, endpoint, api_base, payload, url,
+                                                  auth_header, expected):
+    client, _, _ = connection_api
+    get = Mock(return_value=_listing_response(payload=payload))
+    monkeypatch.setattr(model_endpoints.http, "get", get)
+    response = client.post("/api/model-endpoints/list-models", json={
+        "endpoint": endpoint, "api_key": "" if endpoint == "ollama" else "typed-key", "api_base": api_base})
+    assert response.get_json()["data"]["models"] == expected
+    assert get.call_args.args[0] == url
+    assert get.call_args.kwargs["allow_redirects"] is False
+    if auth_header:
+        assert "typed-key" in get.call_args.kwargs["headers"][auth_header]
+
+
+def test_model_listing_reports_a_rejected_key_and_needs_one(connection_api, monkeypatch):
+    client, _, _ = connection_api
+    get = Mock(return_value=_listing_response(status=401))
+    monkeypatch.setattr(model_endpoints.http, "get", get)
+    rejected = client.post("/api/model-endpoints/list-models", json={"endpoint": "openai", "api_key": "bad"}).get_json()
+    assert rejected["status"] == "error" and "did not accept" in str(rejected)
+    missing = client.post("/api/model-endpoints/list-models", json={"endpoint": "anthropic", "api_key": " "}).get_json()
+    assert missing["status"] == "error"
+    azure = client.post("/api/model-endpoints/list-models", json={"endpoint": "azure", "api_key": "k"}).get_json()
+    assert azure["status"] == "error"
+    assert get.call_count == 1
+
+
+def test_model_listing_respects_the_url_allowlist_and_custom_model_policy(connection_api, monkeypatch):
+    client, _, _ = connection_api
+    get = Mock(return_value=_listing_response(payload={"data": []}))
+    monkeypatch.setattr(model_endpoints.http, "get", get)
+    monkeypatch.setenv("DF_ALLOWED_API_BASES", "https://api.openai.com/*")
+    blocked = client.post("/api/model-endpoints/list-models", json={
+        "endpoint": "openai", "api_key": "k", "api_base": "https://elsewhere.example/v1"}).get_json()
+    assert blocked["status"] == "error"
+    monkeypatch.setattr("data_formulator.configuration.user_models_disabled", lambda: True)
+    disabled = client.post("/api/model-endpoints/list-models", json={"endpoint": "openai", "api_key": "k"}).get_json()
+    assert disabled["status"] == "error"
+    get.assert_not_called()

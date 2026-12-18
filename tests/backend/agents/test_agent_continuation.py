@@ -32,6 +32,12 @@ def workspace(tmp_path):
     return Workspace("test-user", root_dir=tmp_path)
 
 
+@pytest.fixture(autouse=True)
+def _no_learned_windows(monkeypatch):
+    from data_formulator.analyst import context_budget
+    monkeypatch.setattr(context_budget, "_learned", {})
+
+
 def _agent(workspace, replies, seen, *, model="model-a", skill=None):
     """An agent whose model answers with ``replies`` (final texts, or ``("ask", text)`` to pause on a question)."""
     client = MagicMock()
@@ -745,3 +751,137 @@ def test_a_failed_action_is_shown_to_the_user_and_its_reason_returned_to_the_age
                        "message": "Unknown or mismatched input source: d_result_5.",
                        "message_code": "agent.parseActionFailed"}]
     assert "FAILED" in finished.value.value
+
+
+def _overflowing_client(overflows: int, summary: str = "The user compared regions; North leads.", prompt_tokens=None):
+    """A model that finds the first ``overflows`` requests too long, then answers "Done." (counting
+    ``prompt_tokens`` input tokens); ``summary`` is what it writes when asked to summarize."""
+    from types import SimpleNamespace
+
+    def chunk(content=None, finish_reason=None):
+        delta = SimpleNamespace(content=content, tool_calls=None, reasoning_content=None)
+        return SimpleNamespace(choices=[SimpleNamespace(delta=delta, finish_reason=finish_reason)])
+
+    client = MagicMock()
+    client.model = "m"
+    client.reasoning_effort = None
+    sent: list = []
+    replies = [RuntimeError("Your input exceeds the context window of this model.")] * overflows + [
+        iter([chunk("Done."), chunk(finish_reason="stop"),
+              SimpleNamespace(choices=[], usage=SimpleNamespace(prompt_tokens=prompt_tokens))])]
+
+    def complete(messages, **kwargs):
+        sent.append([dict(message) for message in messages])
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    client.get_completion_with_tools.side_effect = complete
+    client.get_completion.return_value.choices = [SimpleNamespace(message=SimpleNamespace(content=summary))]
+    return client, sent
+
+
+def test_a_request_too_long_for_the_model_continues_from_the_summary(workspace) -> None:
+    store = SessionHistory(workspace)
+    _long_conversation(store)
+    data = store.load()
+    covers = data["turn_starts"][2]
+    store.store_summary("The user compared regions; North leads.", covers,
+                        history_module.fingerprint(data["messages"][:covers]))
+    # Too long with the earlier tool output shortened, too.
+    client, sent = _overflowing_client(2)
+    events = list(AnalystAgent(client=client, workspace=workspace).run(
+        [], "next", session_state=json.loads(json.dumps(STATE)), conversation_id="c"))
+
+    assert events[-1]["type"] == "completion" and events[-1]["content"]["summary"] == "Done."
+    retried = sent[-1]
+    assert retried[1]["content"].startswith(history_module.SUMMARY_LABEL) and "North leads" in retried[1]["content"]
+    assert "question 0" not in json.dumps(retried) and "question 2" in json.dumps(retried)
+    # The conversation starts over from the summary, so the next request does not resend what was too long.
+    stored = store.load()
+    assert stored["messages"] == retried[1:] + [{"role": "assistant", "content": "Done."}]
+    assert stored["turn_starts"] == [0] and client.get_completion.call_count == 0
+
+
+def test_a_request_still_too_long_summarizes_then_drops_the_earlier_conversation(workspace) -> None:
+    _long_conversation(SessionHistory(workspace))
+    client, sent = _overflowing_client(3)
+    events = list(AnalystAgent(client=client, workspace=workspace).run(
+        [], "next", session_state=json.loads(json.dumps(STATE)), conversation_id="c"))
+
+    assert events[-1]["type"] == "completion"
+    # Its own tool output first, then a summary made now, then nothing of the earlier requests.
+    assert "y" * 8_000 in json.dumps(sent[0]) and "y" * 8_000 not in json.dumps(sent[1])
+    assert sent[2][1]["content"].startswith(history_module.SUMMARY_LABEL) and client.get_completion.call_count == 1
+    final = sent[3]
+    assert "question 3" not in json.dumps(final) and "North leads" not in json.dumps(final)
+    assert "[SESSION INDEX]" in json.dumps(final) and final[-1]["content"].endswith("[USER QUESTION]\n\nnext")
+
+
+def test_a_response_ended_early_is_reported_for_the_reason_the_provider_gave() -> None:
+    from data_formulator.error_handler import classify_and_wrap_llm_error
+    from data_formulator.errors import ErrorCode
+    from data_formulator.security.sanitize import classify_llm_error
+
+    # As LiteLLM wraps it mid-stream (#547): its dump of the response matched "max...tokens" (too long).
+    dump = ("Received chunk: type=<ResponsesAPIStreamEvents.RESPONSE_INCOMPLETE: 'response.incomplete'> "
+            "response=ResponsesAPIResponse(top_p=0.98, max_output_tokens=None, reasoning={'context': 'all'})")
+    filtered = RuntimeError("litellm.MidStreamFallbackError: litellm.APIConnectionError: AzureException "
+                            "APIConnectionError - Error parsing chunk: Model response incomplete: "
+                            '{"reason": "content_filter"},\n' + dump)
+    assert classify_and_wrap_llm_error(filtered).code == ErrorCode.LLM_CONTENT_FILTERED
+    assert "content filter blocked" in classify_llm_error(filtered)
+    cut_off = ValueError('Model response incomplete: {"reason": "max_output_tokens"}')
+    assert classify_and_wrap_llm_error(cut_off).code == ErrorCode.LLM_OUTPUT_LIMIT
+    assert "cut off" in classify_llm_error(cut_off)
+    too_long = ValueError("This model's maximum context length is 128000 tokens (120000 in max_completion_tokens).")
+    assert classify_and_wrap_llm_error(too_long).code == ErrorCode.LLM_CONTEXT_TOO_LONG
+
+
+def test_a_too_long_error_teaches_the_model_window() -> None:
+    from data_formulator.analyst import context_budget
+
+    context_budget.learn("a", RuntimeError("Input tokens exceed the configured limit of 272,000 tokens."))
+    context_budget.learn("b", RuntimeError("This model's maximum context length is 128000 tokens. However, you "
+                                           "requested 130000 tokens."))
+    context_budget.learn("c", RuntimeError("Your input exceeds the context window of this model."), attempted=100_000)
+    context_budget.learn("d", RuntimeError("context window exceeded"), attempted=10**7)
+    assert [context_budget.window(model) for model in "abcd"] == [
+        context_budget.DEFAULT_WINDOW, 128_000, 90_000, context_budget.DEFAULT_WINDOW]
+
+
+def test_a_request_near_the_model_window_is_made_smaller_before_it_is_sent(workspace, monkeypatch) -> None:
+    from data_formulator.analyst import context_budget
+    store = SessionHistory(workspace)
+    _long_conversation(store)
+    data = store.load()
+    covers = data["turn_starts"][2]
+    store.store_summary("North leads.", covers, history_module.fingerprint(data["messages"][:covers]))
+    # Under MAX_TOKENS, so continued as it is; but too long for what this model was found to take.
+    monkeypatch.setitem(context_budget._learned, "m", 30_000)
+    client, sent = _overflowing_client(0, prompt_tokens=24_000)
+    events = list(AnalystAgent(client=client, workspace=workspace).run(
+        [], "next", session_state=json.loads(json.dumps(STATE)), conversation_id="c"))
+
+    # Sent once, without ever being refused.
+    assert events[-1]["type"] == "completion" and len(sent) == 1
+    assert "y" * 8_000 not in json.dumps(sent[0])
+    # What the provider counted, less the estimate of the messages, is kept for the next request.
+    stored = store.load()
+    assert stored["overhead"] == 24_000 - history_module.estimate_tokens(sent[0][1:])
+
+
+def test_the_conversation_is_summarized_sooner_for_a_model_with_a_small_window(workspace, monkeypatch) -> None:
+    from data_formulator.analyst import context_budget
+    store = SessionHistory(workspace)
+    _long_conversation(store)
+    assert store.summary_due() is None
+    monkeypatch.setitem(context_budget._learned, "m", 40_000)
+    store.commit("m", [{"role": "user", "content": "q"}], continued=True, overhead=14_000)
+    # Far under the fixed limits, but past their shares of this window with what a request adds.
+    assert store.summary_due() is not None
+    assert store.load()["messages"][2]["content"].endswith(history_module._COMPACTED)
+    assert store.continuable("m")[1] == "continuing"
+    store.commit("m", [{"role": "user", "content": "q"}], continued=True, overhead=30_000)
+    assert store.continuable("m")[1] == "history too large"

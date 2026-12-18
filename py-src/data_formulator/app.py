@@ -320,6 +320,10 @@ def _register_blueprints():
         from data_formulator.auth.gateways.oidc_gateway import oidc_bp, oidc_callback_bp
         app.register_blueprint(oidc_bp)
         app.register_blueprint(oidc_callback_bp)
+    else:
+        # Sign in with ChatGPT returns to the same path; it is local-only, where backend OIDC is never on.
+        from data_formulator.routes.model_endpoints import chatgpt_callback_bp
+        app.register_blueprint(chatgpt_callback_bp)
 
     # Register credential vault API (safe even when vault is not configured)
     from data_formulator.routes.credentials import credential_bp

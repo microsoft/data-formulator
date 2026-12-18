@@ -47,10 +47,17 @@ KEEP_RECENT_TURNS = 2
 # refreshed once SUMMARY_REFRESH_TOKENS more are not in it.
 SUMMARY_TOKENS = IDLE_RESET_TOKENS
 SUMMARY_REFRESH_TOKENS = 20_000
+# The same steps on a model with a small window: past these shares of what it takes in (context_budget.budget),
+# counting what a request adds to the conversation (system prompt, tools; the "overhead" the agent measured).
+SUMMARY_SHARE, COMPACT_SHARE, MAX_SHARE = 0.35, 0.5, 0.7
+# A rough size for an image; its data is not text the model reads.
+_IMAGE_TOKENS = 1_000
 _COMPACTED = "[Shortened to keep the conversation small; rerun or reread for the full output.]"
 # What a message holds that only the model that wrote it can read back.
 _MODEL_FIELDS = ("reasoning_items", "reasoning_content")
 SUMMARY_LABEL = "[CONVERSATION SUMMARY]"
+_SUMMARY_INTRO = (f"{SUMMARY_LABEL}\nThe earlier requests of this session, summarized to keep the conversation small. "
+                  "What they made is in the session (read it for detail); skills loaded then are loaded again when needed.")
 
 
 def continuation_enabled() -> bool:
@@ -58,7 +65,23 @@ def continuation_enabled() -> bool:
 
 
 def estimate_tokens(messages: list[dict[str, Any]]) -> int:
-    return len(json.dumps(messages, ensure_ascii=False, default=str)) // 4
+    images = 0
+    plain = []
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list) and any(isinstance(part, dict) and part.get("type") == "image_url" for part in content):
+            images += sum(isinstance(part, dict) and part.get("type") == "image_url" for part in content)
+            message = {**message, "content": [part for part in content
+                                              if not (isinstance(part, dict) and part.get("type") == "image_url")]}
+        plain.append(message)
+    return len(json.dumps(plain, ensure_ascii=False, default=str)) // 4 + images * _IMAGE_TOKENS
+
+
+def past(tokens: int, overhead: int, limit: int, share: float, model: str | None) -> bool:
+    """Whether a conversation of ``tokens`` is past ``limit``, or, with ``overhead``, past ``share`` of what
+    ``model`` takes in."""
+    from data_formulator.analyst.context_budget import budget
+    return tokens > limit or tokens + overhead > share * budget(model)
 
 
 def compact(messages: list[dict[str, Any]], starts: list[int]) -> list[dict[str, Any]]:
@@ -116,10 +139,15 @@ def fingerprint(messages: list[dict[str, Any]]) -> str:
 
 
 def summary_message(text: str) -> dict[str, Any]:
-    return {"role": "user", "content": (
-        f"{SUMMARY_LABEL}\nThe earlier requests of this session, summarized to keep the conversation small. "
-        "What they made is in the session (read it for detail); skills loaded then are loaded again when needed."
-        f"\n\n{text.strip()}")}
+    return {"role": "user", "content": f"{_SUMMARY_INTRO}\n\n{text.strip()}"}
+
+
+def summary_text(message: dict[str, Any]) -> str | None:
+    """The text of a message made by ``summary_message``."""
+    content = message.get("content")
+    if message.get("role") == "user" and isinstance(content, str) and content.startswith(_SUMMARY_INTRO):
+        return content[len(_SUMMARY_INTRO):].strip()
+    return None
 
 
 def _without_images(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -179,8 +207,9 @@ class SessionHistory:
             return None, "no history"
         other_model = data.get("model") != model
         tokens = estimate_tokens(data["messages"])
+        overhead = int(data.get("overhead") or 0)
         idle = time.time() - float(data.get("updated_at") or 0) > IDLE_SECONDS and tokens > IDLE_RESET_TOKENS
-        if idle or tokens > MAX_TOKENS:
+        if idle or past(tokens, overhead, MAX_TOKENS, MAX_SHARE, model):
             messages = self._continue_from_summary()
             if messages is None:
                 return None, "idle with a large history" if idle else "history too large"
@@ -208,11 +237,22 @@ class SessionHistory:
             logger.warning("Could not continue from the conversation's summary", exc_info=True)
             return None
 
+    def ready_summary(self, messages: list[dict[str, Any]]) -> tuple[str, int] | None:
+        """The stored summary's text and how many of ``messages`` (a conversation as sent) it covers, if it
+        was made from their start."""
+        summary = (self.load() or {}).get("summary") or {}
+        covers = summary.get("covers")
+        if (isinstance(covers, int) and 0 < covers <= len(messages) and summary.get("text")
+                and summary.get("fingerprint") == fingerprint(messages[:covers])):
+            return str(summary["text"]), covers
+        return None
+
     def summary_due(self) -> dict[str, Any] | None:
         """What a new or refreshed summary would take in: the previous summary and the turns after it, up to
         the last KEEP_RECENT_TURNS (which stay as they are). None when the current one still serves."""
         data = self.load()
-        if not data or estimate_tokens(data["messages"]) <= SUMMARY_TOKENS:
+        if not data or not past(estimate_tokens(data["messages"]), int(data.get("overhead") or 0),
+                                SUMMARY_TOKENS, SUMMARY_SHARE, data.get("model")):
             return None
         starts = data.get("turn_starts") or []
         if len(starts) <= KEEP_RECENT_TURNS or starts[-KEEP_RECENT_TURNS] <= 0:
@@ -240,10 +280,11 @@ class SessionHistory:
         except Exception:
             logger.warning("Could not store the conversation's summary", exc_info=True)
 
-    def commit(self, model: str, turn: list[dict[str, Any]], *, continued: bool) -> None:
+    def commit(self, model: str, turn: list[dict[str, Any]], *, continued: bool, overhead: int | None = None) -> None:
         """Add a finished turn. A continued turn is appended to the stored conversation as it is now (other
         turns may have been added meanwhile); a fresh one replaces it. Past COMPACT_TOKENS, older tool
-        output is shortened in this one step, so the stored conversation stays what the next request sends."""
+        output is shortened in this one step, so the stored conversation stays what the next request sends.
+        ``overhead`` is what the run measured a request to add to its conversation (kept from before if None)."""
         if not continuation_enabled() or not turn:
             return
         turn = _without_images(turn)
@@ -255,9 +296,11 @@ class SessionHistory:
                     data = {**data, "messages": without_reasoning(data["messages"])}
                 messages = (data["messages"] if data else []) + turn
                 starts = (list(data.get("turn_starts") or []) if data else []) + [len(messages) - len(turn)]
-                if estimate_tokens(messages) > COMPACT_TOKENS:
+                overhead = overhead if overhead is not None else (data or {}).get("overhead")
+                if past(estimate_tokens(messages), int(overhead or 0), COMPACT_TOKENS, COMPACT_SHARE, model):
                     messages = compact(messages, starts)
                 self._save({"version": VERSION, "model": model, "updated_at": time.time(),
+                            **({"overhead": int(overhead)} if overhead is not None else {}),
                             "revision": int((data or {}).get("revision") or 0) + 1,
                             "turn_starts": starts, "messages": messages,
                             # Shortening keeps the start of each message, so a summary still matches its turns.

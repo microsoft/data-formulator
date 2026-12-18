@@ -71,7 +71,8 @@ from data_formulator.analyst.skills import (
     build_registry,
 )
 from data_formulator.analyst.tools import build_tools
-from data_formulator.analyst.history import SessionHistory, close_unfinished, summarize
+from data_formulator.analyst import context_budget
+from data_formulator.analyst.history import SessionHistory, close_unfinished, estimate_tokens, summarize
 from data_formulator.analyst.plan import RunPlan, read_plan, split_plan
 
 # The agent's request to move a referenced request to a thread of its own (see AnalystAgent._reference_note).
@@ -92,6 +93,8 @@ logger = logging.getLogger(__name__)
 
 _AGENT_ID = "analyst"
 _COMPACTED_NOTE = "[Earlier output shortened to fit the model's context window.]"
+# How a reply the provider's content filter stopped reads (client_utils), in llm_error_text.
+_FILTERED_REPLY = 'response incomplete: {"reason": "content_filter"'
 
 
 # Actions whose success can complete a request on its own.
@@ -689,6 +692,13 @@ class AnalystAgent:
         # available; ``_loaded_skills`` only tracks which skills the model has
         # been *exposed* to (tools + actions + guidance) this run.
         self._loaded_skills: set[str] = set()
+        # The skills a run starts with, and how far it has shrunk its earlier conversation to fit the model
+        # (see _fit_context).
+        self._base_skills: set[str] = set()
+        self._earlier_stage = 0
+        # What a request adds to its messages, in tokens, as the provider last counted it (system prompt, tools,
+        # and how far the estimate is off); None until measured.
+        self._overhead: int | None = None
         # Free-form payload for skill dispatch (charts, etc.), set per run.
         self._run_payload: dict[str, Any] = {}
         # Live-streaming bookkeeping (design-docs/36 §5). ``_streamed_channels``
@@ -849,6 +859,8 @@ class AnalystAgent:
         # (e.g. the report skill's chart and thread context).
         preloads = self._initial_loaded_skills(workspace_inputs, session_state)
         self._loaded_skills = {_META_SKILL} | (self._system_skills() & preloads)
+        self._base_skills = set(self._loaded_skills)
+        self._earlier_stage, self._overhead = 0, None
         self._run_payload = {
             # Artifacts the agent may replace to fix one the user wants fixed, and this run's own
             # (skill contexts copy the payload but share this dict), see analyst/replacement.py.
@@ -957,8 +969,10 @@ class AnalystAgent:
                     if history is not None and turn_start is not None else None
 
             def commit() -> None:
-                if self._take_open_turn() is not None:
-                    history.commit(self.client.model, trajectory[turn_start:], continued=continued)
+                if (turn := self._take_open_turn()) is not None:
+                    # A run that dropped its earlier conversation to fit the model moved its turn's start.
+                    history.commit(self.client.model, trajectory[turn["start"]:], continued=turn["continued"],
+                                   overhead=self._overhead)
                     self._refresh_summary(history)
 
             while True:
@@ -969,6 +983,7 @@ class AnalystAgent:
                 action = None
                 action_reason = "ok"
                 action_error = ""
+                action_error_code = None
                 final_text = ""
                 action_narration = ""
                 action_tool_call_id = None
@@ -977,6 +992,7 @@ class AnalystAgent:
                         action = event.get("action_data")
                         action_reason = event.get("reason", "ok")
                         action_error = event.get("error_message", "")
+                        action_error_code = event.get("error_code")
                         final_text = event.get("final_text", "")
                         action_narration = event.get("narration", "")
                         action_tool_call_id = event.get("tool_call_id")
@@ -1000,6 +1016,7 @@ class AnalystAgent:
                             iteration,
                             action_error or "LLM API error",
                             message_code="" if action_error else "agent.llmApiError",
+                            error_code=action_error_code,
                         )
                         self._log_session_end(rlog, final_status, iteration, total_llm_calls, session_start_time)
                         return
@@ -1092,8 +1109,8 @@ class AnalystAgent:
                     # A deliverable that completed the run joins the conversation; a pause
                     # joins it when its resumed run finishes.
                     if self._run_end == "interact":
-                        if self._take_open_turn() is not None:
-                            history.remember_paused(conversation_id, turn_start, continued)
+                        if (turn := self._take_open_turn()) is not None:
+                            history.remember_paused(conversation_id, turn["start"], turn["continued"])
                     else:
                         commit()
                     self._log_session_end(
@@ -1152,7 +1169,7 @@ class AnalystAgent:
         messages = [dict(message) for message in list(turn["trajectory"])[start:]]
         if messages:
             history.commit(self.client.model, close_unfinished(messages, self._unfinished_note(error)),
-                           continued=turn["continued"])
+                           continued=turn["continued"], overhead=self._overhead)
 
     def _unfinished_note(self, error: str | None) -> str:
         how = f"ended on an error ({error.strip()[:300]})" if error else "was stopped (by the user or a lost connection)"
@@ -2134,6 +2151,7 @@ class AnalystAgent:
         SandboxSession context manager."""
         empty_responses = 0
         stalled = 0
+        filtered = False
         for round_idx in count():
             llm_calls_in_cycle += 1
             if self._remind_progress_if_due(messages, "this request", "ask the user"):
@@ -2142,6 +2160,8 @@ class AnalystAgent:
                 messages.append({"role": "user", "content": _CHECK_IN_NOTE})
                 rlog.log("check_in", iteration=outer_iteration, round=round_idx + 1)
             tools = self._current_tools()
+            if self._fit_before_sending(messages, tools):
+                tools = self._current_tools()
             tool_parameters = {spec["function"]["name"]: spec["function"].get("parameters")
                                for spec in tools if isinstance(spec.get("function"), dict)}
             rlog.log("llm_request", iteration=outer_iteration,
@@ -2163,18 +2183,35 @@ class AnalystAgent:
                        "error_message": "The model stopped responding. Please retry.", "llm_calls": llm_calls_in_cycle}
                 return
             except Exception as exc:
+                # A request found too long once streaming began: smaller, the round can be asked again.
+                if not self._streamed_channels and self._is_context_window_error(exc):
+                    context_budget.learn(self.client.model, exc, self._request_tokens(messages, tools))
+                    if self._fit_context(messages):
+                        logger.warning("[AnalystAgent] Context window exceeded mid-stream; retrying with a smaller request")
+                        continue
+                # A reply the content filter stopped, often over nothing: asked once more, if none of it was shown.
+                from data_formulator.security.sanitize import llm_error_text
+                if (not self._streamed_channels and not self._answer_streamed and not filtered
+                        and _FILTERED_REPLY in llm_error_text(exc)):
+                    filtered = True
+                    logger.warning("[AnalystAgent] The content filter stopped the reply; retrying the round once")
+                    continue
                 llm_latency = int((time.time() - llm_t0) * 1000)
                 rlog.log("llm_response", iteration=outer_iteration,
                          round=round_idx + 1,
                          latency_ms=llm_latency, finish_reason="error",
                          error=type(exc).__name__)
                 logger.error("[AnalystAgent] LLM call failed", exc_info=exc)
-                from data_formulator.security.sanitize import classify_llm_error
+                from data_formulator.error_handler import classify_and_wrap_llm_error
+                from data_formulator.errors import ErrorCode
+                error = classify_and_wrap_llm_error(exc)
                 yield {
                     "type": "agent_action",
                     "action_data": None,
                     "reason": "llm_error",
-                    "error_message": classify_llm_error(exc),
+                    "error_message": error.message,
+                    # Unknown errors keep their message (it can be more specific than the generic code's).
+                    "error_code": None if error.code == ErrorCode.LLM_UNKNOWN_ERROR else error.code,
                     "llm_calls": llm_calls_in_cycle,
                 }
                 return
@@ -2632,6 +2669,9 @@ class AnalystAgent:
     @staticmethod
     def _is_transient_error(exc: Exception) -> bool:
         msg = str(exc).lower()
+        if _FILTERED_REPLY in msg:
+            # LiteLLM names it a connection error; the round retries it once (_tool_loop).
+            return False
         if any(kw in msg for kw in (
             "timeout", "timed out", "rate limit", "rate_limit",
             "429", "503", "502", "connection", "reset by peer",
@@ -2670,9 +2710,11 @@ class AnalystAgent:
                 # Responses streams send the request lazily, so request errors surface on the first chunk.
                 return _PrimedStream(source, deadline=_first_chunk_deadline())
             except Exception as e:
-                if self._is_context_window_error(e) and self._compact_tool_results(messages):
-                    logger.warning("[AnalystAgent] Context window exceeded; retrying with older tool output shortened")
-                    continue
+                if self._is_context_window_error(e):
+                    context_budget.learn(self.client.model, e, self._request_tokens(messages, tools))
+                    if self._fit_context(messages):
+                        logger.warning("[AnalystAgent] Context window exceeded; retrying with a smaller request")
+                        continue
                 attempt += 1
                 rate_limited = self._is_rate_limit_error(e)
                 limit = self.execution_config.rate_limit_retries + 1 if rate_limited else max_attempts
@@ -2708,11 +2750,13 @@ class AnalystAgent:
         return classify_and_wrap_llm_error(exc).code == ErrorCode.LLM_CONTEXT_TOO_LONG
 
     @staticmethod
-    def _compact_tool_results(messages: list[dict]) -> bool:
+    def _compact_tool_results(messages: list[dict], before: int | None = None) -> bool:
         """Shorten older tool results in place, keeping the latest two before
-        touching them; False when nothing is left to shorten."""
-        tool_indexes = [index for index, message in enumerate(messages) if message.get("role") == "tool"]
-        for keep in (2, 0):
+        touching them; False when nothing is left to shorten. With ``before``,
+        only results before that index, all of them."""
+        tool_indexes = [index for index, message in enumerate(messages)
+                        if message.get("role") == "tool" and (before is None or index < before)]
+        for keep in ((2, 0) if before is None else (0,)):
             changed = False
             for index in tool_indexes[:len(tool_indexes) - keep]:
                 content = messages[index].get("content")
@@ -2722,6 +2766,89 @@ class AnalystAgent:
             if changed:
                 return True
         return False
+
+    def _request_tokens(self, messages: list[dict], tools: list[dict]) -> int:
+        """About how many input tokens sending ``messages`` with ``tools`` takes."""
+        if self._overhead is not None:
+            return estimate_tokens(messages[1:]) + self._overhead
+        return estimate_tokens(messages) + len(json.dumps(tools, ensure_ascii=False, default=str)) // 4
+
+    def _fit_before_sending(self, messages: list[dict], tools: list[dict]) -> bool:
+        """Make a request that would be near the model's limit smaller before it is sent; whether it was."""
+        limit = context_budget.FIT_SHARE * context_budget.budget(self.client.model)
+        fitted = False
+        while self._request_tokens(messages, tools) > limit and self._fit_context(messages):
+            fitted = True
+        if fitted:
+            logger.warning("[AnalystAgent] Request near the model's limit (%d tokens); made smaller to about %d",
+                           int(limit), self._request_tokens(messages, tools))
+        return fitted
+
+    def _fit_context(self, messages: list[dict]) -> bool:
+        """Make a request the model found too long smaller, in place; False when nothing is left to give up.
+        What matters least goes first: the earlier conversation's tool output, then the earlier conversation
+        itself (for its summary, then for nothing), then this request's older tool output."""
+        with self._open_turn_lock:
+            turn = self._open_turn if self._open_turn is not None and self._open_turn["trajectory"] is messages else None
+        if turn is not None:
+            if self._compact_tool_results(messages, before=turn.get("own_from", turn["start"])):
+                return True
+            if self._shrink_earlier(messages, turn):
+                return True
+        return self._compact_tool_results(messages)
+
+    def _shrink_earlier(self, messages: list[dict], turn: dict[str, Any]) -> bool:
+        """Replace the conversation before this request with less of it: the stored summary (and the turns after
+        it), then a summary made now, then nothing. The session index comes back with the request when it goes,
+        and the request then starts the session's conversation over (it is stored from the system prompt on)."""
+        from data_formulator.analyst.history import summary_message, summary_text
+
+        own_from = turn.get("own_from", turn["start"])
+        earlier = messages[1:own_from]
+        if not earlier:
+            return False
+        replacement = None
+        while replacement is None and self._earlier_stage < 3:
+            self._earlier_stage += 1
+            try:
+                if self._earlier_stage == 1 and (ready := turn["history"].ready_summary(earlier)):
+                    replacement = [summary_message(ready[0]), *earlier[ready[1]:]]
+                elif self._earlier_stage == 2:
+                    ready = turn["history"].ready_summary(earlier)
+                    previous, rest = (ready[0], earlier[ready[1]:]) if ready else (None, earlier)
+                    if previous is None and rest and (text := summary_text(rest[0])) is not None:
+                        previous, rest = text, rest[1:]
+                    if rest:
+                        replacement = [summary_message(summarize(self.client, previous, rest))]
+                    elif previous is not None:
+                        replacement = [summary_message(previous)]
+                elif self._earlier_stage == 3:
+                    replacement = []
+            except Exception:
+                logger.warning("[AnalystAgent] Could not summarize the earlier conversation", exc_info=True)
+            if replacement is not None and estimate_tokens(replacement) >= estimate_tokens(earlier):
+                replacement = None
+        if replacement is None:
+            return False
+
+        messages[1:own_from] = replacement
+        own_from = 1 + len(replacement)
+        shift = own_from - (1 + len(earlier))
+        if not has_seen_index(messages[1:]):
+            ctx = SimpleNamespace(workspace=self.workspace, payload=getattr(self, "_run_payload", None) or {})
+            messages.insert(own_from, {"role": "user", "content": render_session_context(ctx)})
+            shift += 1
+        self._progress_scope_start = max(own_from, self._progress_scope_start + shift)
+        self._progress_reminder_start = max(own_from, self._progress_reminder_start + shift)
+        # Skills whose bodies went with the earlier conversation are loaded again when needed.
+        self._loaded_skills = set(self._base_skills)
+        self._rehydrate_loaded_skills(messages)
+        with self._open_turn_lock:
+            if self._open_turn is turn:
+                turn.update(start=1, continued=False, own_from=own_from)
+        logger.warning("[AnalystAgent] Context window exceeded; the earlier conversation was %s",
+                       "dropped" if not replacement else "summarized")
+        return True
 
     def _stream_llm(
         self, messages: list[dict], tools: list[dict],
@@ -2753,6 +2880,7 @@ class AnalystAgent:
         # Status for the user while the model works (it is ~95% of a request): thinking until it writes,
         # then what it is writing (the tool's name arrives first), and its narration as it streams.
         yield {"type": "status", "phase": "thinking"}
+        sent = estimate_tokens(messages[1:])
         stream = self._open_stream(messages, tools)
         announced: set[int] = set()
         narrated, narrated_at = "", 0.0
@@ -2770,6 +2898,10 @@ class AnalystAgent:
         available_tool_names = {tool["function"]["name"] for tool in tools}
 
         for chunk in stream:
+            # The provider's count of what it took in (the last chunk, with include_usage).
+            prompt_tokens = getattr(getattr(chunk, "usage", None), "prompt_tokens", None)
+            if isinstance(prompt_tokens, int) and prompt_tokens > 0:
+                self._overhead = prompt_tokens - sent
             if not getattr(chunk, "choices", None):
                 continue
             choice0 = chunk.choices[0]
@@ -2942,13 +3074,17 @@ class AnalystAgent:
         display_instruction: str = "",
         message_code: str = "",
         message_params: dict | None = None,
+        error_code: str | None = None,
     ) -> dict[str, Any]:
-        """Build an ``"error"`` event dict for the streaming response."""
+        """Build an ``"error"`` event dict for the streaming response. With ``error_code`` (an ErrorCode) the
+        app shows the error in the user's language."""
         event: dict[str, Any] = {
             "type": "error",
             "iteration": iteration,
             "message": message,
         }
+        if error_code:
+            event["error"] = {"code": error_code, "message": message}
         if message_code:
             event["message_code"] = message_code
         if message_params:

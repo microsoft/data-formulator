@@ -13,10 +13,11 @@
     "llmAuthFailed": "Authentication failed — please check your API key",
     "llmRateLimit": "Rate limit exceeded — please wait and try again",
     "llmContextTooLong": "Input too long — please reduce the data size or prompt length",
+    "llmOutputLimit": "The model's reply was too long and was cut off — try again, or ask for less at once.",
     "llmModelNotFound": "Model not found — please check the model name",
     "llmTimeout": "Request timed out — please check connectivity and try again",
     "llmServiceError": "The model service returned an error — please try again later",
-    "llmContentFiltered": "The request was blocked by the content safety filter",
+    "llmContentFiltered": "The model's content filter blocked this request. It sometimes flags harmless requests — try again or rephrase.",
     "llmUnknownError": "Model request failed",
 
     "connectorAuthFailed": "Data source authentication failed",

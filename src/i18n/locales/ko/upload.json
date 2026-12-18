@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "다음과 같이 요청해 보세요",
     "agentChatSendTooltip": "에이전트와 대화 시작",
     "dataSourcesLabel": "연결된 데이터 소스:",
+    "mentionSources": "데이터 소스",
+    "mentionNoMatch": "일치하는 데이터 소스가 없습니다",
+    "mentionNotConnected": "연결 안 됨",
     "addSourceLabel": "데이터 추가:",
     "agentChatQuickAction": {
       "connect": "데이터베이스나 데이터 소스 연결을 도와줘",

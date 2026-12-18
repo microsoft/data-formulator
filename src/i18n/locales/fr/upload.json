@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "Essayez de demander :",
     "agentChatSendTooltip": "Démarrer une conversation avec l'agent",
     "dataSourcesLabel": "Connecté à :",
+    "mentionSources": "Sources de données",
+    "mentionNoMatch": "Aucune source ne correspond",
+    "mentionNotConnected": "non connectée",
     "addSourceLabel": "Ajouter des données :",
     "agentChatQuickAction": {
       "connect": "Aide-moi à connecter une base de données ou une source de données",

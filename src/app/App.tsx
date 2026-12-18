@@ -43,15 +43,11 @@ import {
     Link,
     DialogContentText,
     DialogActions,
-    ToggleButtonGroup,
-    ToggleButton,
     Menu,
     MenuItem,
     TextField,
-    IconButton,
     Select,
-    FormControl,
-    InputLabel,
+    IconButton,
     ListItemIcon,
     ListItemText,
     LinearProgress,
@@ -62,13 +58,13 @@ import {
 import MuiAppBar from '@mui/material/AppBar';
 import { styled, ThemeProvider, useTheme } from '@mui/material/styles';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
-import ClearIcon from '@mui/icons-material/Clear';
 
 import { DataFormulatorFC } from '../views/DataFormulator';
 import { themeIconUrl, useThemeChoices } from '../views/ChartThemePicker';
 import { LayoutProvider, useLayout, type DensityPreference } from './LayoutProvider';
 import { createDfTheme } from './theme';
 import { applyLookVariables, DEFAULT_LOOK, LOOK_NAMES, LOOKS, saveLook, useLook, type Look } from './look';
+import { SettingGroup, SettingPills, SettingRow, SettingTiles } from '../components/SettingPicker';
 import { setChartInk } from './savedThemes';
 import { MIN_SUPPORTED } from './layout';
 import { useAutoSave } from './useAutoSave';
@@ -546,6 +542,76 @@ const useGoHome = (onAppPage: boolean) => {
  * Settings dialog. Renders its own icon-button trigger by default; the
  * compact toolbar hides the trigger and drives `open` from its overflow menu.
  */
+/** Text-size tiles draw "Aa" at fixed sizes, so the preview doesn't move with the current setting. */
+const sizeSample = (...px: number[]) => (
+    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: '2px', color: 'text.primary', fontWeight: 500, lineHeight: 1 }}>
+        {px.map((size, i) => <span key={i} style={{ fontSize: size }}>{px.length > 1 ? 'A' : 'Aa'}</span>)}
+    </Box>
+);
+
+const DISPLAY_SIZE_CHOICES: [DensityPreference, string, React.ReactNode][] = [
+    ['auto', 'displaySizeAuto', sizeSample(11, 15, 19)],
+    ['compact', 'displaySizeSmall', sizeSample(12)],
+    ['reference', 'displaySizeMedium', sizeSample(15)],
+    ['comfortable', 'displaySizeLarge', sizeSample(19)],
+];
+
+/** A miniature window in the look: sidebar, two cards, an accent line. */
+const LookPreview: React.FC<{ look: Look }> = ({ look }) => {
+    const dark = look === 'dark';
+    const soft = look === 'soft';
+    const page = dark ? '#171b21' : soft ? '#f3f4f7' : '#ffffff';
+    const card = dark ? '#222831' : '#ffffff';
+    const line = dark ? 'rgba(255,255,255,0.22)' : soft ? 'rgba(0,0,0,0.06)' : 'rgba(0,0,0,0.28)';
+    const text = dark ? 'rgba(255,255,255,0.55)' : 'rgba(0,0,0,0.3)';
+    const radius = soft ? 4 : 1;
+    const cardSx = {
+        flex: 1, bgcolor: card, borderRadius: `${radius}px`, border: `1px solid ${line}`, p: '4px',
+        boxShadow: soft ? '0 1px 3px rgba(0,0,0,0.12)' : 'none',
+        display: 'flex', flexDirection: 'column', gap: '3px',
+    } as const;
+    const bar = (width: string, color = text) => <Box sx={{ height: 3, width, bgcolor: color, borderRadius: soft ? 2 : 0 }} />;
+    return (
+        <Box sx={{ width: '100%', height: '100%', bgcolor: page, display: 'flex', gap: '4px', p: '5px', boxSizing: 'border-box' }}>
+            <Box sx={{ width: 10, borderRight: `1px solid ${line}`, display: 'flex', flexDirection: 'column', gap: '3px', pt: '2px' }}>
+                {bar('6px')}{bar('6px')}
+            </Box>
+            <Box sx={cardSx}>{bar('70%', '#1976d2')}{bar('90%')}{bar('50%')}</Box>
+            <Box sx={cardSx}>{bar('60%')}{bar('80%')}</Box>
+        </Box>
+    );
+};
+
+const settingSelectSx = { width: 180, fontSize: textVar.md } as const;
+
+const PaletteDots: React.FC<{ paletteKey: string }> = ({ paletteKey }) => (
+    <Box sx={{ display: 'flex' }}>
+        {[palettes[paletteKey].primary.main, palettes[paletteKey].custom.main].map((color, i) => (
+            <Box key={i} sx={{ width: 10, height: 10, borderRadius: '50%', backgroundColor: color, ml: i ? '-3px' : 0,
+                boxShadow: theme => `0 0 0 1px ${theme.palette.background.paper}` }} />
+        ))}
+    </Box>
+);
+
+const NumberField: React.FC<{
+    label: string; value: number; onChange: (value: number) => void;
+    min: number; max: number; step?: number; width: number; unit?: string; float?: boolean;
+}> = ({ label, value, onChange, min, max, step, width, unit, float }) => (
+    <>
+        <TextField size="small" type="number" value={isNaN(value) ? '' : value}
+            onChange={(e) => onChange(float ? parseFloat(e.target.value) : parseInt(e.target.value))}
+            error={isNaN(value) || value < min || value > max}
+            sx={{
+                width,
+                '& input': { fontSize: textVar.md, py: 0.75, px: 1, textAlign: 'right', MozAppearance: 'textfield' },
+                // Spinner arrows eat the digits' room in a narrow field.
+                '& input::-webkit-outer-spin-button, & input::-webkit-inner-spin-button': { WebkitAppearance: 'none', m: 0 },
+            }}
+            slotProps={{ htmlInput: { min, max, step, 'aria-label': label } }} />
+        {unit && <Typography sx={{ fontSize: textVar.sm, color: 'text.secondary' }}>{unit}</Typography>}
+    </>
+);
+
 const FLINT_DEFAULT_THEME_VALUE = '__flint_default__';
 
 const ConfigDialog: React.FC<{
@@ -581,9 +647,14 @@ const ConfigDialog: React.FC<{
     const configChartThemeId = resolveDefaultChartTheme(config, spaceThemeId) ?? '';
     const [defaultChartThemeId, setDefaultChartThemeId] = useState(configChartThemeId);
     const themeChoices = useThemeChoices();
-    // UI size is a per-browser preference: Auto follows the window width, the others pin it.
+    // UI size is a per-browser preference: Auto follows the screen, the others pin it.
     const { densityPreference, setDensityPreference } = useLayout();
     const [displaySize, setDisplaySize] = useState<DensityPreference>(densityPreference);
+
+    const chartSizeValid = [defaultChartWidth, defaultChartHeight].every(v => !isNaN(v) && v >= 100 && v <= 1000);
+    const stretchValid = !isNaN(maxStretchFactor) && maxStretchFactor >= 1 && maxStretchFactor <= 5;
+    const rowLimitValid = !isNaN(frontendRowLimit) && frontendRowLimit >= 100 && frontendRowLimit <= rowLimitMax;
+    const timeoutValid = !isNaN(formulateTimeoutSeconds) && formulateTimeoutSeconds > 0 && formulateTimeoutSeconds <= 3600;
 
     const hasChanges = formulateTimeoutSeconds !== config.formulateTimeoutSeconds || 
                       defaultChartWidth !== config.defaultChartWidth ||
@@ -613,251 +684,103 @@ const ConfigDialog: React.FC<{
                 </IconButton>
             </Tooltip>
             )}
-            <Dialog onClose={() => setOpen(false)} open={open}>
+            <Dialog onClose={() => setOpen(false)} open={open} maxWidth="md">
                 <DialogTitle sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 3, py: 2 }}>
                     <Typography component="span" sx={{ fontSize: textVar.xl, fontWeight: weight(600), flex: 1 }}>
                         {t('app.settings')}
                     </Typography>
                 </DialogTitle>
                 <DialogContent>
-                    <Box sx={{ 
-                        display: 'flex', 
-                        flexDirection: 'column', 
-                        gap: 2,
-                        maxWidth: 400
+                    {/* Two columns so it all fits on one page: the big look choices as
+                        tiles on the left, finer settings as grouped rows on the right. */}
+                    <Box sx={{
+                        display: 'grid',
+                        gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 330px) minmax(0, 390px)' },
+                        columnGap: 4, rowGap: 3, alignItems: 'start', pt: 0.5,
                     }}>
-                        <Divider><Typography variant="caption">{t('config.frontend')}</Typography></Divider>
-                        <FormControl fullWidth size="small">
-                            <InputLabel id="palette-select-label" sx={{ fontSize: textVar.md }}>{t('config.colorTheme')}</InputLabel>
-                            <Select
-                                labelId="palette-select-label"
-                                value={paletteKey}
-                                label={t('config.colorTheme')}
-                                onChange={(e) => setPaletteKey(e.target.value)}
-                                sx={{ fontSize: textVar.md }}
-                                renderValue={(key) => {
-                                    const p = palettes[key];
-                                    return (
-                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                            <Box sx={{ width: 12, height: 12, borderRadius: '50%', backgroundColor: p.primary.main, flexShrink: 0 }} />
-                                            <Box sx={{ width: 12, height: 12, borderRadius: '50%', backgroundColor: p.custom.main, flexShrink: 0 }} />
-                                            <Typography sx={{ fontSize: textVar.md }}>{p.name}</Typography>
-                                        </Box>
-                                    );
-                                }}
-                            >
-                                {paletteKeys.map(key => {
-                                    const p = palettes[key];
-                                    return (
-                                        <MenuItem key={key} value={key} sx={{ py: 0.5 }}>
-                                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mr: 1.5 }}>
-                                                <Box sx={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: p.primary.main, border: `1px solid ${ink(0.1)}` }} />
-                                                <Box sx={{ width: 14, height: 14, borderRadius: '50%', backgroundColor: p.custom.main, border: `1px solid ${ink(0.1)}` }} />
-                                            </Box>
-                                            <ListItemText primary={p.name} slotProps={{ primary: { sx: { fontSize: textVar.md } } }} />
-                                        </MenuItem>
-                                    );
-                                })}
-                            </Select>
-                        </FormControl>
-                        <FormControl fullWidth size="small">
-                            <InputLabel id="chart-theme-select-label" sx={{ fontSize: textVar.md }}>{t('config.defaultChartTheme')}</InputLabel>
-                            <Select
-                                labelId="chart-theme-select-label"
-                                value={defaultChartThemeId || FLINT_DEFAULT_THEME_VALUE}
-                                label={t('config.defaultChartTheme')}
-                                onChange={(e) => setDefaultChartThemeId(e.target.value === FLINT_DEFAULT_THEME_VALUE ? '' : e.target.value)}
-                                sx={{ fontSize: textVar.md }}
-                                MenuProps={{ slotProps: { paper: { sx: { maxHeight: 320 } } } }}
-                            >
-                                {themeChoices.map(choice => (
-                                    <MenuItem key={choice.id ?? FLINT_DEFAULT_THEME_VALUE} value={choice.id ?? FLINT_DEFAULT_THEME_VALUE}
-                                        title={choice.description} sx={{ py: 0.5 }}>
-                                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                            <Box component="img" src={themeIconUrl(choice.icon)} alt="" sx={{ width: 14, height: 14, display: 'block' }} />
-                                            <Typography sx={{ fontSize: textVar.md }}>{choice.label}</Typography>
-                                        </Box>
-                                    </MenuItem>
-                                ))}
-                            </Select>
-                            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
-                                {t('config.defaultChartThemeHint')}
-                            </Typography>
-                        </FormControl>
-                        <Box>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                <Typography id="contrast-label" sx={{ flex: 1, fontSize: textVar.md }}>{t('config.contrast')}</Typography>
-                                <ToggleButtonGroup size="small" exclusive value={look} aria-labelledby="contrast-label"
-                                    onChange={(_, value: Look | null) => value && setLook(value)}
-                                    sx={{ '& .MuiToggleButton-root': { py: 0.25, px: 1.25, fontSize: textVar.sm, textTransform: 'none' } }}>
-                                    {LOOK_NAMES.map(name => <ToggleButton key={name} value={name}>
-                                        {t(`config.contrast${name[0].toUpperCase()}${name.slice(1)}`)}</ToggleButton>)}
-                                </ToggleButtonGroup>
-                            </Box>
-                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
-                                {t('config.contrastHint')}
-                            </Typography>
-                        </Box>
-                        <FormControl fullWidth size="small">
-                            <InputLabel id="display-size-label" sx={{ fontSize: textVar.md }}>{t('config.displaySize')}</InputLabel>
-                            <Select
-                                labelId="display-size-label"
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            <SettingTiles
+                                title={t('config.contrast')}
+                                value={look}
+                                onChange={setLook}
+                                options={LOOK_NAMES.map(name => ({
+                                    value: name,
+                                    label: t(`config.contrast${name[0].toUpperCase()}${name.slice(1)}`),
+                                    preview: <LookPreview look={name} />,
+                                }))}
+                                tileWidth={92}
+                                previewHeight={58}
+                            />
+                            <SettingTiles
+                                title={t('config.displaySize')}
                                 value={displaySize}
-                                label={t('config.displaySize')}
-                                onChange={(e) => setDisplaySize(e.target.value as DensityPreference)}
-                                sx={{ fontSize: textVar.md }}
-                            >
-                                {([['auto', 'displaySizeAuto'], ['compact', 'displaySizeSmall'], ['reference', 'displaySizeMedium'],
-                                    ['comfortable', 'displaySizeLarge']] as const).map(([value, key]) => (
-                                    <MenuItem key={value} value={value} sx={{ fontSize: textVar.md }}>{t(`config.${key}`)}</MenuItem>
-                                ))}
-                            </Select>
-                            <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5 }}>
-                                {t('config.displaySizeHint')}
-                            </Typography>
-                        </FormControl>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            <Box sx={{ flex: 1 }}>
-                                <TextField
-                                    label={t('config.defaultChartWidth')}
-                                    size="small"
-                                    type="number"
-                                    variant="outlined"
-                                    value={defaultChartWidth}
-                                    onChange={(e) => {
-                                        const value = parseInt(e.target.value);
-                                        setDefaultChartWidth(value);
-                                    }}
-                                    fullWidth
-                                    slotProps={{
-                                        input: {
-                                            inputProps: {
-                                                min: 100,
-                                                max: 1000
-                                            }
-                                        }
-                                    }}
-                                    error={defaultChartWidth < 100 || defaultChartWidth > 1000}
-                                    helperText={defaultChartWidth < 100 || defaultChartWidth > 1000 ? 
-                                        t('config.chartSizeRangeError') : ""}
-                                />
-                            </Box>
-                            <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-                                <ClearIcon fontSize="small" />
-                            </Typography>
-                            <Box sx={{ flex: 1 }}>
-                                <TextField
-                                    label={t('config.defaultChartHeight')}
-                                    size="small"
-                                    type="number"
-                                    variant="outlined"
-                                    value={defaultChartHeight}
-                                    onChange={(e) => {
-                                        const value = parseInt(e.target.value);
-                                        setDefaultChartHeight(value);
-                                    }}
-                                    fullWidth
-                                    slotProps={{
-                                        input: {
-                                            inputProps: {
-                                                min: 100,
-                                                max: 1000
-                                            }
-                                        }
-                                    }}
-                                    error={defaultChartHeight < 100 || defaultChartHeight > 1000}
-                                    helperText={defaultChartHeight < 100 || defaultChartHeight > 1000 ? 
-                                        t('config.chartSizeRangeError') : ""}
+                                onChange={setDisplaySize}
+                                options={DISPLAY_SIZE_CHOICES.map(([value, key, preview]) => ({
+                                    value, label: t(`config.${key}`), preview,
+                                }))}
+                                hint={t('config.displaySizeHint')}
+                            />
+                            <Box>
+                                <Typography sx={{ fontSize: textVar.md, fontWeight: 500, mb: 1 }}>{t('config.colorTheme')}</Typography>
+                                <SettingPills
+                                    label={t('config.colorTheme')}
+                                    value={paletteKey}
+                                    onChange={setPaletteKey}
+                                    options={paletteKeys.map(key => ({
+                                        value: key,
+                                        label: palettes[key].name,
+                                        icon: <PaletteDots paletteKey={key} />,
+                                    }))}
                                 />
                             </Box>
                         </Box>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            <Box sx={{ flex: 1 }}>
-                                <TextField
-                                    label={t('config.localRowLimit')}
-                                    size="small"
-                                    type="number"
-                                    variant="outlined"
-                                    value={frontendRowLimit}
-                                    onChange={(e) => {
-                                        const value = parseInt(e.target.value);
-                                        setFrontendRowLimit(value);
-                                    }}
-                                    fullWidth
-                                    slotProps={{
-                                        input: {
-                                            inputProps: {
-                                                min: 100,
-                                                max: rowLimitMax
-                                            }
-                                        }
-                                    }}
-                                    error={frontendRowLimit < 100 || frontendRowLimit > rowLimitMax}
-                                    helperText={frontendRowLimit < 100 || frontendRowLimit > rowLimitMax ? 
-                                        t('config.localRowLimitRangeError') : ""}
-                                />
-                                <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-                                    {t('config.localRowLimitHint')}
-                                </Typography>
-                            </Box>
-                        </Box>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            <Box sx={{ flex: 1 }}>
-                                <TextField
-                                    label={t('config.maxStretchFactor')}
-                                    size="small"
-                                    type="number"
-                                    variant="outlined"
-                                    value={maxStretchFactor}
-                                    onChange={(e) => {
-                                        const value = parseFloat(e.target.value);
-                                        setMaxStretchFactor(value);
-                                    }}
-                                    fullWidth
-                                    slotProps={{
-                                        input: {
-                                            inputProps: {
-                                                min: 1,
-                                                max: 5,
-                                                step: 0.1
-                                            }
-                                        }
-                                    }}
-                                    error={isNaN(maxStretchFactor) || maxStretchFactor < 1 || maxStretchFactor > 5}
-                                    helperText={isNaN(maxStretchFactor) || maxStretchFactor < 1 || maxStretchFactor > 5 ? 
-                                        t('config.maxStretchFactorRangeError') : ""}
-                                />
-                                <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-                                    {t('config.maxStretchFactorHint')}
-                                </Typography>
-                            </Box>
-                        </Box>
-                        <Divider><Typography variant="caption">{t('config.backend')}</Typography></Divider>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                            <Box sx={{ flex: 1 }}>
-                                <TextField
-                                    label={t('config.formulateTimeout')}
-                                    size="small"
-                                    type="number"
-                                    variant="outlined"
-                                    value={formulateTimeoutSeconds}
-                                    onChange={(e) => {
-                                        const value = parseInt(e.target.value);
-                                        setFormulateTimeoutSeconds(value);
-                                    }}
-                                    inputProps={{
-                                        min: 0,
-                                        max: 3600,
-                                    }}
-                                    error={formulateTimeoutSeconds <= 0 || formulateTimeoutSeconds > 3600}
-                                    helperText={formulateTimeoutSeconds <= 0 || formulateTimeoutSeconds > 3600 ? 
-                                        t('config.formulateTimeoutRangeError') : ""}
-                                    fullWidth
-                                />
-                                <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
-                                    {t('config.formulateTimeoutHint')}
-                                </Typography>
-                            </Box>
+                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                            <SettingGroup title={t('config.sectionCharts')}>
+                                <SettingRow label={t('config.defaultChartTheme')} hint={t('config.defaultChartThemeHint')}>
+                                    <Select size="small" value={defaultChartThemeId || FLINT_DEFAULT_THEME_VALUE}
+                                        onChange={(e) => setDefaultChartThemeId(e.target.value === FLINT_DEFAULT_THEME_VALUE ? '' : e.target.value)}
+                                        inputProps={{ 'aria-label': t('config.defaultChartTheme') }} sx={settingSelectSx}
+                                        MenuProps={{ slotProps: { paper: { sx: { maxHeight: 320 } } } }}>
+                                        {themeChoices.map(choice => (
+                                            <MenuItem key={choice.id ?? FLINT_DEFAULT_THEME_VALUE} value={choice.id ?? FLINT_DEFAULT_THEME_VALUE}
+                                                title={choice.description} sx={{ py: 0.5 }}>
+                                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                                                    <Box component="img" src={themeIconUrl(choice.icon)} alt="" sx={{ width: 14, height: 14, display: 'block' }} />
+                                                    <Typography sx={{ fontSize: textVar.md }}>{choice.label}</Typography>
+                                                </Box>
+                                            </MenuItem>
+                                        ))}
+                                    </Select>
+                                </SettingRow>
+                                <SettingRow label={t('config.defaultChartSize')}
+                                    error={!chartSizeValid ? t('config.chartSizeRangeError') : undefined}>
+                                    <NumberField label={t('config.defaultChartWidth')} value={defaultChartWidth} onChange={setDefaultChartWidth}
+                                        min={100} max={1000} width={68} />
+                                    <Typography sx={{ fontSize: textVar.sm, color: 'text.secondary' }}>×</Typography>
+                                    <NumberField label={t('config.defaultChartHeight')} value={defaultChartHeight} onChange={setDefaultChartHeight}
+                                        min={100} max={1000} width={68} unit="px" />
+                                </SettingRow>
+                                <SettingRow label={t('config.maxStretchFactor')}
+                                    hint={t('config.maxStretchFactorHint')}
+                                    error={!stretchValid ? t('config.maxStretchFactorRangeError') : undefined}>
+                                    <NumberField label={t('config.maxStretchFactor')} value={maxStretchFactor} onChange={setMaxStretchFactor}
+                                        min={1} max={5} step={0.1} width={80} unit="×" float />
+                                </SettingRow>
+                            </SettingGroup>
+                            <SettingGroup title={t('config.sectionData')}>
+                                <SettingRow label={t('config.localRowLimit')}
+                                    hint={t('config.localRowLimitHint')}
+                                    error={!rowLimitValid ? t('config.localRowLimitRangeError') : undefined}>
+                                    <NumberField label={t('config.localRowLimit')} value={frontendRowLimit} onChange={setFrontendRowLimit}
+                                        min={100} max={rowLimitMax} width={110} />
+                                </SettingRow>
+                                <SettingRow label={t('config.formulateTimeout')}
+                                    hint={t('config.formulateTimeoutHint')}
+                                    error={!timeoutValid ? t('config.formulateTimeoutRangeError') : undefined}>
+                                    <NumberField label={t('config.formulateTimeout')} value={formulateTimeoutSeconds} onChange={setFormulateTimeoutSeconds}
+                                        min={1} max={3600} width={90} unit="s" />
+                                </SettingRow>
+                            </SettingGroup>
                         </Box>
                     </Box>
                 </DialogContent>
@@ -876,11 +799,7 @@ const ConfigDialog: React.FC<{
                     <Button onClick={() => setOpen(false)}>{t('app.cancel')}</Button>
                     <Button 
                         variant={hasChanges ? "contained" : "text"}
-                        disabled={!hasChanges || isNaN(formulateTimeoutSeconds) || formulateTimeoutSeconds <= 0 || formulateTimeoutSeconds > 3600
-                            || isNaN(defaultChartWidth) || defaultChartWidth <= 0 || defaultChartWidth > 1000
-                            || isNaN(defaultChartHeight) || defaultChartHeight <= 0 || defaultChartHeight > 1000
-                            || isNaN(maxStretchFactor) || maxStretchFactor < 1 || maxStretchFactor > 5
-                            || isNaN(frontendRowLimit) || frontendRowLimit < 100 || frontendRowLimit > rowLimitMax}
+                        disabled={!hasChanges || !chartSizeValid || !stretchValid || !rowLimitValid || !timeoutValid}
                         onClick={() => {
                             dispatch(dfActions.setConfig({formulateTimeoutSeconds, defaultChartWidth, defaultChartHeight, maxStretchFactor, frontendRowLimit, paletteKey, defaultChartThemeId}));
                             saveLook(look);

@@ -47,7 +47,9 @@ Common chart contracts:
 | spatial | a map file: load `map` and call `write_map`; Map or Choropleth charts only when a chart is explicitly asked for | longitude/latitude or region id |
 
 Pass raw values to Histogram and ECDF Plot rather than precomputing bins or a
-CDF. Regression computes its trend line; do not calculate predictions in code.
+CDF. Keep every row: never sample or `head()` a table to make a chart draw
+faster; the app chooses the rows it draws, and a sample changes the statistics
+you read from the table. Regression computes its trend line; do not calculate predictions in code.
 Pie Chart uses `size` for wedge values. Grouped Bar Chart uses `group`. Map uses
 longitude/latitude; Choropleth uses region `id` and quantitative `color`.
 All encoded fields must exist in the output DataFrame.

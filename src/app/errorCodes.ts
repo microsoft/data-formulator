@@ -33,6 +33,7 @@ export const ERROR_CODE_I18N_MAP: Record<string, string> = {
     LLM_TIMEOUT: 'errors.llmTimeout',
     LLM_SERVICE_ERROR: 'errors.llmServiceError',
     LLM_CONTENT_FILTERED: 'errors.llmContentFiltered',
+    LLM_OUTPUT_LIMIT: 'errors.llmOutputLimit',
     LLM_UNKNOWN_ERROR: 'errors.llmUnknownError',
 
     // Data / connector

@@ -120,12 +120,15 @@
     "colorTheme": "颜色主题",
     "defaultChartTheme": "默认图表主题",
     "defaultChartThemeHint": "新建图表时使用的主题。可在图表工具栏中为每个图表单独更改。",
+    "sectionCharts": "图表",
+    "sectionData": "数据与智能体",
+    "defaultChartSize": "默认图表大小",
     "displaySize": "界面大小",
     "displaySizeAuto": "自动",
     "displaySizeSmall": "小",
     "displaySizeMedium": "中",
     "displaySizeLarge": "大",
-    "displaySizeHint": "自动模式随窗口宽度调整；选择具体大小可保持固定。",
+    "displaySizeHint": "自动模式根据屏幕选择大小。按 Ctrl/⌘ + 或 − 可进一步缩放。",
     "contrast": "外观",
     "contrastSoft": "柔和",
     "contrastSharp": "清晰",
@@ -154,7 +157,7 @@
     "demoBannerCta": "安装指南",
     "demoBannerSuffix": "。",
     "firstSelectModelPrefix": "首先，请",
-    "modelTip": "具备较强编程和多模态能力的模型可提供更好的 Data Formulator 使用体验。"
+    "modelTip": "建议从 GPT Sol 或 Claude Sonnet 这类模型开始，质量和速度都比较均衡。"
   },
   "footer": {
     "privacyCookies": "隐私与 Cookie",
@@ -733,6 +736,16 @@
     "tablePreviewSize": "{{rows}} 行 · {{columns}} 列",
     "addMoreData": "向工作区添加更多数据",
     "mentionTable": "添加表到上下文 (@)",
+    "mentionInContext": "已在上下文中",
+    "mentionNoMatch": "没有匹配的表",
+    "mentionNoTables": "还没有表",
+    "mentionGroup": {
+      "view": "当前",
+      "lineage": "来源",
+      "thread": "本线程",
+      "source": "源表",
+      "derived": "派生"
+    },
     "searchTables": "搜索表...",
     "noMoreTables": "没有更多可用的表",
     "getIdeaSuggestions": "获取建议",

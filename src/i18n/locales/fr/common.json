@@ -120,12 +120,15 @@
     "colorTheme": "Thème de couleurs",
     "defaultChartTheme": "Thème de graphique par défaut",
     "defaultChartThemeHint": "Thème appliqué aux nouveaux graphiques. Modifiable pour chaque graphique depuis sa barre d'outils.",
+    "sectionCharts": "Graphiques",
+    "sectionData": "Données et agent",
+    "defaultChartSize": "Taille de graphique par défaut",
     "displaySize": "Taille d'affichage",
     "displaySizeAuto": "Automatique",
     "displaySizeSmall": "Petite",
     "displaySizeMedium": "Moyenne",
     "displaySizeLarge": "Grande",
-    "displaySizeHint": "Automatique suit la largeur de la fenêtre. Choisissez une taille pour la fixer.",
+    "displaySizeHint": "Automatique choisit une taille adaptée à l'écran. Appuyez sur Ctrl/⌘ + ou − pour zoomer davantage.",
     "contrast": "Apparence",
     "contrastSoft": "Doux",
     "contrastSharp": "Net",
@@ -154,7 +157,7 @@
     "demoBannerCta": "guide d'installation",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "Tout d'abord,",
-    "modelTip": "Les modèles dotés de solides capacités de programmation et multimodales offrent la meilleure expérience avec Data Formulator."
+    "modelTip": "Des modèles comme GPT Sol ou Claude Sonnet sont un bon point de départ, qui équilibre qualité et rapidité."
   },
   "footer": {
     "privacyCookies": "Confidentialité et cookies",
@@ -678,6 +681,16 @@
     "tablePreviewSize": "{{rows}} lignes · {{columns}} colonnes",
     "addMoreData": "Ajouter plus de données à l'espace de travail",
     "mentionTable": "Ajouter une table au contexte (@)",
+    "mentionInContext": "dans le contexte",
+    "mentionNoMatch": "Aucune table ne correspond",
+    "mentionNoTables": "Aucune table pour l'instant",
+    "mentionGroup": {
+      "view": "affichée",
+      "lineage": "source de celle-ci",
+      "thread": "ce fil",
+      "source": "source",
+      "derived": "dérivée"
+    },
     "searchTables": "Rechercher des tables...",
     "noMoreTables": "Aucune autre table disponible",
     "getIdeaSuggestions": "Obtenir des suggestions d'idées",

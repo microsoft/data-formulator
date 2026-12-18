@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "Попробуйте спросить",
     "agentChatSendTooltip": "Начать диалог с агентом",
     "dataSourcesLabel": "Подключено к:",
+    "mentionSources": "Источники данных",
+    "mentionNoMatch": "Нет подходящих источников",
+    "mentionNotConnected": "не подключён",
     "addSourceLabel": "Добавить данные:",
     "agentChatQuickAction": {
       "connect": "Помогите подключить базу данных или источник данных",

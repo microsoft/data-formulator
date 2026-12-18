@@ -35,7 +35,16 @@ GATEWAY_DEFAULT_API_BASES = {
     "openrouter": "https://openrouter.ai/api/v1",
     "orcarouter": "https://api.orcarouter.ai/v1",
     "cheaperinference": "https://api.cheaperinference.com/v1",
+    # Chinese providers, OpenAI-compatible. These are the international addresses; the
+    # China ones (api.moonshot.cn, open.bigmodel.cn, dashscope.aliyuncs.com) come in api_base.
+    "deepseek": "https://api.deepseek.com",
+    "qwen": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "moonshot": "https://api.moonshot.ai/v1",
+    "zhipu": "https://api.z.ai/api/paas/v4",
 }
+
+# Providers reached through LiteLLM's openai provider with bare model ids against their base URL.
+OPENAI_COMPATIBLE_PRESETS = ("cheaperinference", "deepseek", "qwen", "moonshot", "zhipu")
 
 
 # Backoff before re-sending a request whose connection never opened (e.g. a dropped TLS handshake).
@@ -335,7 +344,7 @@ class Client(object):
     Supports OpenAI, Azure, Ollama, OrcaRouter, Cheaper Inference, and other providers via LiteLLM.
     """
     def __init__(self, endpoint, model, api_key=None,  api_base=None, api_version=None,
-                 *, api_type=None, chatgpt_account_id=None, managed_identity=False, managed_identity_client_id=None):
+                 *, api_type=None, stream_only=False, managed_identity=False, managed_identity_client_id=None):
         
         self.endpoint = endpoint
         self.model = model
@@ -345,9 +354,10 @@ class Client(object):
         self.params = {}
         if api_type not in (None, "chat_completions", "responses"):
             raise ValueError("Unsupported model API type")
-        if api_type == "responses" and endpoint not in ("openai", "azure", "github_copilot", "chatgpt"):
+        if api_type == "responses" and endpoint not in ("openai", "azure", "github_copilot"):
             raise ValueError("Unsupported Responses provider")
         self.api_type = api_type
+        self.stream_only = stream_only
 
         if api_key is not None and api_key != "":
             self.params["api_key"] = api_key
@@ -370,15 +380,6 @@ class Client(object):
             self.model = model.removeprefix("github_copilot/")
             self.params["custom_llm_provider"] = "openai"
             self.params["extra_headers"] = {**get_copilot_default_headers(api_key), "X-Initiator": "agent"}
-        elif self.endpoint == "chatgpt":
-            from data_formulator.agents.chatgpt_transport import install_chatgpt_transport
-
-            if not api_key or not chatgpt_account_id or api_base or api_version:
-                raise ValueError("ChatGPT requires a resolved account connection")
-            install_chatgpt_transport()
-            self.model = "chatgpt/" + model.removeprefix("chatgpt/")
-            self.api_type = "responses"
-            self.params["extra_headers"] = {"ChatGPT-Account-Id": chatgpt_account_id}
         elif self.endpoint == "gemini":
             if model.startswith("gemini/"):
                 self.model = model
@@ -430,11 +431,10 @@ class Client(object):
             self.params["custom_llm_provider"] = "openai"
             if "/" not in model:
                 self.model = f"orcarouter/{model}"
-        elif self.endpoint == "cheaperinference":
-            # Cheaper Inference exposes an OpenAI-compatible API with bare
-            # model ids (e.g. ``gpt-5.4-mini``, ``claude-sonnet-5``), so route
-            # the model unchanged through LiteLLM's openai provider against
-            # the Cheaper Inference base URL.
+        elif self.endpoint in OPENAI_COMPATIBLE_PRESETS:
+            # OpenAI-compatible APIs with bare model ids (e.g. ``gpt-5.4-mini``,
+            # ``deepseek-chat``, ``kimi-k3``), so route the model unchanged
+            # through LiteLLM's openai provider against the provider's base URL.
             self.params["api_base"] = effective_api_base(endpoint, api_base).rstrip("/")
             self.params["custom_llm_provider"] = "openai"
 
@@ -578,7 +578,7 @@ class Client(object):
             model_config.get("api_base"),
             model_config.get("api_version"),
             api_type=model_config.get("api_type"),
-            chatgpt_account_id=model_config.get("chatgpt_account_id"),
+            stream_only=bool(model_config.get("stream_only")),
                 **({'managed_identity': True, 'managed_identity_client_id': model_config.get('managed_identity_client_id')}
                     if model_config.get('auth_mode') == 'managed_identity' else {}),
         )
@@ -601,10 +601,6 @@ class Client(object):
     def _dispatch_responses(self, call_kwargs):
         """Adapt the chat contract through LiteLLM's Responses bridge without storing server-side history."""
         request = dict(call_kwargs)
-        if self.endpoint == "chatgpt":
-            request["model"] = "responses/" + self.model.removeprefix("chatgpt/")
-            request["custom_llm_provider"] = "chatgpt"
-            return litellm.completion(**request)
         model = self.model.removeprefix("openai/").removeprefix("azure/")
         request["model"] = model if model.startswith("responses/") else "responses/" + model
         request["custom_llm_provider"] = "azure" if self.endpoint == "azure" else "openai"
@@ -629,7 +625,13 @@ class Client(object):
         Ollama's streaming path in LiteLLM fails to parse native tool calls, so
         for Ollama we always call non-streaming and, when the caller asked for a
         stream, replay the buffered response as streaming chunks via
-        ``_synthesize_stream``. All other providers stream natively."""
+        ``_synthesize_stream``. All other providers stream natively.
+
+        A stream-only connection (Sign in with ChatGPT) must stream every
+        request; a caller that wants one response gets the stream reassembled."""
+        if self.stream_only and not stream:
+            chunks = list(self._dispatch(messages=messages, stream=True, params=params, tools=tools, extra=extra))
+            return litellm.stream_chunk_builder(chunks, messages=messages)
         if tools and self.api_type is None and self._route_key() in _RESPONSES_FOR_TOOLS:
             self.api_type = "responses"
         if self.endpoint == "azure":

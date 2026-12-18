@@ -41,6 +41,7 @@ import { Chart, ClarificationResponse, ComputationInputSource, DictTable, DraftN
 import { normalizeClarifyEvent, formatClarificationResponses } from '../app/clarification';
 import { parseDataOperation } from '../dataOperations/models';
 import { buildDictTableFromWorkspace } from '../app/tableThunks';
+import { rankMentionTables } from './mentionOptions';
 import { codeCallsOf, isCodeCall } from '../app/toolCalls';
 import { toAnalystTableRef } from '../app/tableResolution';
 
@@ -606,14 +607,14 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         return inputTables.some(t => t.id === currentTable.id) ? [currentTable.id] : [];
     }, [currentTable, inputTables]);
 
-    // Combined primary table IDs: defaults + user @-mentioned (deduplicated, source tables only)
+    // Combined primary table IDs: defaults + user @-mentioned (deduplicated; any loaded table)
     const primaryTableIds = React.useMemo(() => {
         const ids = new Set(defaultPrimaryTableIds);
         for (const id of mentionedTableIds) {
-            if (inputTables.some(t => t.id === id)) ids.add(id);
+            if (tables.some(t => t.id === id)) ids.add(id);
         }
         return [...ids];
-    }, [defaultPrimaryTableIds, mentionedTableIds, inputTables]);
+    }, [defaultPrimaryTableIds, mentionedTableIds, tables]);
     // The tables shown as chips: only those the user added, beyond the ones in view.
     const mentionedChipIds = primaryTableIds.filter(id => !defaultPrimaryTableIds.includes(id));
 
@@ -625,16 +626,13 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         return chatPrompt.slice(lastAt + 1).toLowerCase();
     }, [chatPrompt, mentionDropdownOpen]);
 
-    // Filtered available options for the @ dropdown (tables only)
-    const mentionAvailableTables = React.useMemo(() => {
-        return inputTables
-            .filter(t => !primaryTableIds.includes(t.id))
-            .filter(t => {
-                if (!mentionFilter) return true;
-                const name = (t.displayId || t.id).toLowerCase();
-                return name.includes(mentionFilter);
-            });
-    }, [inputTables, primaryTableIds, mentionFilter]);
+    // The @ menu: every loaded table, ranked by where the user is (see mentionOptions.ts).
+    // Tables already in context stay listed but can't be added twice.
+    const mentionCandidates = React.useMemo(() => mentionDropdownOpen
+        ? rankMentionTables(tables, focusedTableId, [...primaryTableIds, ...(focusedTableId ? [focusedTableId] : [])], mentionFilter)
+        : [], [mentionDropdownOpen, tables, focusedTableId, primaryTableIds, mentionFilter]);
+    const mentionAvailableTables = React.useMemo(
+        () => mentionCandidates.filter(candidate => !candidate.inContext), [mentionCandidates]);
 
     // Reset highlight index when filter changes
     React.useEffect(() => {
@@ -1357,6 +1355,10 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         function chainHead(): string {
             return runLastNodeRef.current || askedFromNode;
         }
+        // The run's draft once its first steps have replaced it: a failure after them still takes a node where the
+        // run stopped, which shows the error and its retry.
+        const failureDraft = () => currentDraftId
+            ?? createNextDraft(chainHead(), lastCreatedTableId || askedFromTable || askedFromNode);
         const advanceTo = (nodeId: string) => {
             runLastNodeRef.current = nodeId;
             if (currentDraftId) dispatch(dfActions.moveDraftNode({ draftId: currentDraftId, parentNodeId: nodeId }));
@@ -2498,14 +2500,13 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                         }));
                         agentAbortRef.current = null;
                         finalizeReport('error');
-                        if (currentDraftId) {
-                            dispatch(dfActions.appendDraftInteraction({ draftId: currentDraftId, entry: {
-                                from: 'data-agent', to: 'user', role: 'error',
-                                content: errMsg, timestamp: Date.now(),
-                            }}));
-                            failDraft(currentDraftId);
-                            currentDraftId = null;
-                        }
+                        const failedDraftId = failureDraft();
+                        dispatch(dfActions.appendDraftInteraction({ draftId: failedDraftId, entry: {
+                            from: 'data-agent', to: 'user', role: 'error',
+                            content: errMsg, timestamp: Date.now(),
+                        }}));
+                        failDraft(failedDraftId);
+                        currentDraftId = null;
                         return;
                     }
 
@@ -2562,21 +2563,22 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                         }));
                     }
                 }
-                if (currentDraftId) {
+                if (currentDraftId || (!isCancelled && !isCompleted)) {
+                    const failedDraftId = failureDraft();
                     if (isCancelled) {
                         // A stopped run keeps its place, even before any reply: the agent keeps what it did, and the
                         // thread marks the stop. The chat box is cleared for the next message, which continues from it.
-                        dispatch(dfActions.appendDraftInteraction({ draftId: currentDraftId, entry: {
+                        dispatch(dfActions.appendDraftInteraction({ draftId: failedDraftId, entry: {
                             from: 'data-agent', to: 'user', role: 'error', content: errorMessage, timestamp: Date.now(),
                         }}));
-                        dispatch(dfActions.updateDeriveStatus({ nodeId: currentDraftId, status: 'interrupted' }));
-                        dispatch(dfActions.setFocused({ type: 'draft', draftId: currentDraftId }));
+                        dispatch(dfActions.updateDeriveStatus({ nodeId: failedDraftId, status: 'interrupted' }));
+                        dispatch(dfActions.setFocused({ type: 'draft', draftId: failedDraftId }));
                         clearSentMessage();
                     } else {
-                        dispatch(dfActions.appendDraftInteraction({ draftId: currentDraftId, entry: {
+                        dispatch(dfActions.appendDraftInteraction({ draftId: failedDraftId, entry: {
                             from: 'data-agent', to: 'user', role: 'error', content: errorMessage, timestamp: Date.now(),
                         }}));
-                        failDraft(currentDraftId);
+                        failDraft(failedDraftId);
                     }
                     currentDraftId = null;
                 }
@@ -3208,19 +3210,29 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 </Box>
             )}
             {/* @-mention dropdown */}
-            <Popper open={mentionDropdownOpen && mentionAvailableTables.length > 0} anchorEl={inputCardRef.current} placement="top-start" style={{ zIndex: 1300 }}>
-                <Paper elevation={4} sx={{ maxHeight: 200, overflow: 'auto', minWidth: 180, mb: 0.5 }}>
-                    <MenuList dense sx={{ py: 0.5 }}>
-                        {mentionAvailableTables.map((opt, idx) => (
-                            <MenuItem
-                                key={opt.id}
-                                selected={idx === mentionHighlightIdx}
-                                sx={{ fontSize: textVar.xs, py: 0.5 }}
-                                onClick={() => confirmMention(opt.id)}
-                            >
-                                @{opt.displayId || opt.id}
+            <Popper open={mentionDropdownOpen} anchorEl={inputCardRef.current} placement="top-start" style={{ zIndex: 1300 }}>
+                <Paper elevation={4} sx={{ maxHeight: 240, overflow: 'auto', minWidth: 220, maxWidth: 360, mb: 0.5 }}>
+                    <MenuList dense sx={{ py: 0.5 }} aria-label={t('chartRec.mentionTable')}>
+                        {mentionCandidates.filter(candidate => candidate.inContext).map(candidate => (
+                            <MenuItem key={candidate.id} disabled sx={{ fontSize: textVar.xs, py: 0.5, gap: 1, '&.Mui-disabled': { opacity: 0.7 } }}>
+                                <Box component="span" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>✓ @{candidate.name}</Box>
+                                <Box component="span" sx={{ color: 'text.secondary', flexShrink: 0 }}>{t('chartRec.mentionInContext')}</Box>
                             </MenuItem>
                         ))}
+                        {mentionAvailableTables.map((candidate, idx) => (
+                            <MenuItem
+                                key={candidate.id}
+                                selected={idx === mentionHighlightIdx}
+                                sx={{ fontSize: textVar.xs, py: 0.5, gap: 1 }}
+                                onClick={() => confirmMention(candidate.id)}
+                            >
+                                <Box component="span" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>@{candidate.name}</Box>
+                                <Box component="span" sx={{ color: 'text.secondary', flexShrink: 0 }}>{t(`chartRec.mentionGroup.${candidate.group}`)}</Box>
+                            </MenuItem>
+                        ))}
+                        {mentionCandidates.length === 0 && <MenuItem disabled sx={{ fontSize: textVar.xs, py: 0.5 }}>
+                            {t(tables.length === 0 ? 'chartRec.mentionNoTables' : 'chartRec.mentionNoMatch')}
+                        </MenuItem>}
                     </MenuList>
                 </Paper>
             </Popper>

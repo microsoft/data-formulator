@@ -151,7 +151,6 @@ export interface ModelConfig {
     display_name?: string;
     endpoint: string;
     model: string;
-    small_model?: string;
     /** Thinking level for analysis and workflow agents; unset uses each agent's default. */
     reasoning_effort?: 'low' | 'medium' | 'high';
     api_key?: string;

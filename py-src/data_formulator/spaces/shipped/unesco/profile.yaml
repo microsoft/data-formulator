@@ -93,7 +93,7 @@ analyst_rules: >-
 # "{release}" reads as the release's month and year.
 attribution: >-
   Four datasets from the [UNESCO Institute for Statistics](https://databrowser.uis.unesco.org/), the UN's official
-  source of statistics on education, science and culture: its [bulk releases](https://uis.unesco.org/bdds) of
+  source of statistics on education, science and culture: its [bulk releases](https://databrowser.uis.unesco.org/resources/bulk) of
   {release} (education) and February 2026 (research and heritage spending), licensed under
   [CC BY-SA 3.0 IGO](https://creativecommons.org/licenses/by-sa/3.0/igo/).
 data_label: UIS Data
