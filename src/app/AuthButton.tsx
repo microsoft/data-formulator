@@ -22,7 +22,7 @@ import { dfActions, type DataFormulatorState } from "./dfSlice";
 import type { AppDispatch } from "./store";
 import type { AuthInfo } from "./oidcConfig";
 import { persistor } from "./store";
-import { getBrowserId, safeStorageSet } from "./identity";
+import { getBrowserId } from "./identity";
 import { apiRequest } from "./apiClient";
 import { iconVar, textVar } from './layout';
 
@@ -66,8 +66,8 @@ export const AuthButton: FC = () => {
             await apiRequest(authInfo?.logout_url || "/api/auth/oidc/logout", { method: "POST" });
             const browserId = getBrowserId();
             dispatch(dfActions.setIdentity({ type: "browser", id: browserId }));
-            safeStorageSet("df_identity_type", "browser");
-            safeStorageSet("df_browser_id", browserId);
+            localStorage.setItem("df_identity_type", "browser");
+            localStorage.setItem("df_browser_id", browserId);
             await persistor.flush();
             window.location.href = "/";
             return;

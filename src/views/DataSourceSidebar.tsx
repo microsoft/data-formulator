@@ -35,7 +35,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import { requestWormholeDialog } from '../app/wormholeService';
 import { AllSessions, formatCompactTime, SessionBadges, sessionDateGroup, sessionGroupHeaderSx,
     sessionGroupLabelsFor, sessionTimeFor, sortSessions, useSessionActions, type SessionDateGroup, type SessionSortKey } from './AllSessions';
-import { generateUUID, safeStorageGet, safeStorageSet } from '../app/identity';
+import { generateUUID } from '../app/identity';
 import { generateWorkspaceId, startNewSession } from '../app/sessionThunks';
 import { defaultSessionName } from '../app/useWorkspaceAutoName';
 import { openSessionInNewTab } from '../app/sessionTabs';
@@ -199,10 +199,10 @@ export const DataSourceSidebar: React.FC<{
 
     // Resizable panel width, persisted in localStorage
     const [panelWidth, setPanelWidth] = useState<number>(() => {
-        const saved = safeStorageGet(SIDEBAR_WIDTH_KEY);
+        const saved = localStorage.getItem(SIDEBAR_WIDTH_KEY);
         return saved ? Math.max(MIN_PANEL_WIDTH, Math.min(MAX_PANEL_WIDTH, Number(saved))) : DEFAULT_PANEL_WIDTH;
     });
-    const [isPinned, setIsPinned] = useState(() => safeStorageGet(SIDEBAR_PINNED_KEY) === 'true');
+    const [isPinned, setIsPinned] = useState(() => localStorage.getItem(SIDEBAR_PINNED_KEY) === 'true');
     const panelRef = useRef<HTMLDivElement>(null);
     const liveWidthRef = useRef(panelWidth);
     useEffect(() => { liveWidthRef.current = panelWidth; }, [panelWidth]);
@@ -210,7 +210,7 @@ export const DataSourceSidebar: React.FC<{
     const togglePinned = useCallback(() => {
         setIsPinned(previous => {
             const next = !previous;
-            safeStorageSet(SIDEBAR_PINNED_KEY, String(next));
+            localStorage.setItem(SIDEBAR_PINNED_KEY, String(next));
             return next;
         });
     }, []);
@@ -234,7 +234,7 @@ export const DataSourceSidebar: React.FC<{
     }, []);
 
     const handleResizeEnd = useCallback(() => {
-        safeStorageSet(SIDEBAR_WIDTH_KEY, String(liveWidthRef.current));
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, String(liveWidthRef.current));
         setPanelWidth(liveWidthRef.current);
     }, []);
 

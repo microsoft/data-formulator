@@ -22,7 +22,6 @@ import { iconVar, textVar } from '../app/layout';
 import { ResizeHandle } from './ResizeHandle';
 import { InlineLoadingStatus, LoadingStatus } from './FunComponents';
 import { borderColor, weight } from '../app/tokens';
-import { safeStorageGet, safeStorageSet } from '../app/identity';
 
 const CATALOG_PREVIEW_ROW_LIMIT = 50;
 // The table list's width beside the table pane: draggable, remembered across sources and sessions.
@@ -83,7 +82,7 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
     const [browserElement, setBrowserElement] = useState<HTMLDivElement | null>(null);
     const [splitView, setSplitView] = useState(false);
     const [listWidth, setListWidth] = useState(() => {
-        const saved = Number(safeStorageGet(LIST_WIDTH_KEY));
+        const saved = Number(localStorage.getItem(LIST_WIDTH_KEY));
         return Number.isFinite(saved) && saved > 0 ? clampListWidth(saved) : LIST_WIDTH_DEFAULT;
     });
     // Dragging sets the grid's columns directly; React lays out once on release.
@@ -94,7 +93,7 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
         if (splitGridRef.current) splitGridRef.current.style.gridTemplateColumns = `${liveListWidth.current}px minmax(0, 1fr)`;
     }, []);
     const finishListResize = useCallback(() => {
-        safeStorageSet(LIST_WIDTH_KEY, String(Math.round(liveListWidth.current)));
+        localStorage.setItem(LIST_WIDTH_KEY, String(Math.round(liveListWidth.current)));
         setListWidth(liveListWidth.current);
     }, []);
     const previewRequest = useRef<AbortController | null>(null);

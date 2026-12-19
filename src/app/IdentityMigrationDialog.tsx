@@ -30,7 +30,6 @@ import { useTranslation } from "react-i18next";
 import { getUrls } from "./utils";
 import { apiRequest } from "./apiClient";
 import { persistor } from "./store";
-import { safeStorageSet } from "./identity";
 
 export interface MigrationDialogProps {
     oldBrowserId: string;
@@ -78,7 +77,7 @@ export const IdentityMigrationDialog: FC<MigrationDialogProps> = ({
     }, [sourceIdentity]);
 
     const finishMigration = useCallback(async () => {
-        safeStorageSet('df_identity_type', 'user');
+        localStorage.setItem('df_identity_type', 'user');
         await persistor.purge();
         window.location.href = "/";
     }, []);

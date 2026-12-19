@@ -96,7 +96,7 @@ _HOST_PARAM_EXEMPTIONS = {
     # A connection string can embed endpoints; the generic connector
     # check cannot parse it, but the Azure Blob loader parses its own
     # connection string and runs the metadata check on every endpoint
-    # component (BUG_FINDINGS #8).
+    # component.
     "connection_string": "embeds endpoints; the Azure Blob loader checks them itself",
 }
 

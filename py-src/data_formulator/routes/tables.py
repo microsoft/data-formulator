@@ -476,7 +476,7 @@ def open_workspace():
     # Opening a file manager on the server and disclosing its home
     # path are local-machine affordances. The backend check below is
     # not a substitute: 'local' is the default backend and is also
-    # what anonymous hosted deployments run (BUG_FINDINGS #13). The
+    # what anonymous hosted deployments run. The
     # comparable routes (logs, model endpoints, browser) all gate on
     # is_local_mode().
     if not is_local_mode():

@@ -114,7 +114,6 @@ import { SimpleChartRecBox } from './SimpleChartRecBox';
 import { InteractionEntryCard, getEntryGutterIcon, getDefaultGutterIcon, PlanStepsView, RunPlanChecklist } from './InteractionEntryCard';
 import { fittableThreadColumnsFor, iconVar, textVar } from '../app/layout';
 import { useLayout } from '../app/LayoutProvider';
-import { safeStorageGet, safeStorageRemove, safeStorageSet } from '../app/identity';
 
 /** Pick the icon component for a step line based on known prefixes. */
 // Re-exported from InteractionEntryCard — kept here for backward compat with gutter icon logic
@@ -2733,7 +2732,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     useEffect(() => {
         if (!workspaceId) return;
         try {
-            const saved = JSON.parse(safeStorageGet(`df_thread_expansion:${workspaceId}`) || '{}');
+            const saved = JSON.parse(localStorage.getItem(`df_thread_expansion:${workspaceId}`) || '{}');
             const valid = Object.entries(saved ?? {}).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean');
             if (valid.length) setThreadExpansion(previous => ({ ...previous, ...Object.fromEntries(valid) }));
         } catch { /* ignore unreadable entries */ }
@@ -2741,7 +2740,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     useEffect(() => {
         if (!workspaceId) return;
         const entries = Object.entries(threadExpansion).filter(([key]) => key.startsWith(`${workspaceId}:`));
-        if (entries.length) safeStorageSet(`df_thread_expansion:${workspaceId}`, JSON.stringify(Object.fromEntries(entries)));
+        if (entries.length) localStorage.setItem(`df_thread_expansion:${workspaceId}`, JSON.stringify(Object.fromEntries(entries)));
     }, [threadExpansion, workspaceId]);
     // Where each long thread breaks into sub-threads (the turns that start them), kept once made. Breaks made by the
     // column height (`df_thread_segments`) split nearly every request off, so those are dropped.
@@ -2755,9 +2754,9 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     const pendingBreaksRef = useRef<Record<string, string[]>>({});
     useEffect(() => {
         if (!workspaceId) return;
-        safeStorageRemove(`df_thread_segments:${workspaceId}`);
+        localStorage.removeItem(`df_thread_segments:${workspaceId}`);
         try {
-            const saved = JSON.parse(safeStorageGet(`df_thread_breaks:${workspaceId}`) || '{}');
+            const saved = JSON.parse(localStorage.getItem(`df_thread_breaks:${workspaceId}`) || '{}');
             const valid = Object.entries(saved ?? {}).filter((entry): entry is [string, string[]] =>
                 Array.isArray(entry[1]) && entry[1].every(id => typeof id === 'string'));
             const loaded = Object.fromEntries(valid);
@@ -2776,7 +2775,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         // in this same effect pass on a workspace switch.
         const next = { ...threadBreaksRef.current, ...pending };
         const own = Object.entries(next).filter(([key]) => key.startsWith(`${workspaceId}:`));
-        safeStorageSet(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
+        localStorage.setItem(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
         threadBreaksRef.current = next;
         setThreadBreaks(next);
     });
@@ -3262,7 +3261,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
             const key = element.dataset.threadEntry!;
             // Skip already-measured entries before reading offsetHeight:
             // the read forces a layout, and during streaming this loop
-            // runs on every render (BUG_FINDINGS #15). The skip set is
+            // runs on every render. The skip set is
             // unchanged; only the order of the checks moved.
             if ((!relayout && key in measuredEntryHeights) || element.offsetHeight <= 0) continue;
             const style = getComputedStyle(element);

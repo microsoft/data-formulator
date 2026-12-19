@@ -177,8 +177,7 @@ class MSSQLDataLoader(ExternalDataLoader):
         # database of "master;Encrypt=no" would override the Encrypt
         # key set below it. Reject connection-string delimiters in all
         # of them. The password is the exception, handled where it is
-        # interpolated, because real passwords may contain ';' or '}'
-        # (BUG_FINDINGS #12).
+        # interpolated, because real passwords may contain ';' or '}'.
         for param_name, param_value in (
             ("server", self.server),
             ("database", connect_db),

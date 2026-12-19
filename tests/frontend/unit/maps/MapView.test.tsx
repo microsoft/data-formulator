@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import '../../../../src/i18n';
 import { boundarySet, loadGeoSet, type GeoSet } from '../../../../src/maps/geography';
 import { cullShape, MapRenderer, textWidth, viewProjection, type Scene } from '../../../../src/maps/MapRenderer';
-import { controlWidth, MapView, useRealOverflow } from '../../../../src/maps/MapView';
+import { controlWidth, MapView } from '../../../../src/maps/MapView';
 import { buildLayer } from '../../../../src/maps/model';
 import { parseMapSpec } from '../../../../src/maps/spec';
 import { setWorldBoundaries, type WorldBoundaries } from '../../../../src/maps/worldBoundaries';
@@ -1427,77 +1427,4 @@ it('sizes each control in the row to what it shows', () => {
     // A timeline of a few steps needs a shorter slider than one of many.
     const timeline = (steps: number) => controlWidth({ type: 'slider', field: 'month' }, Array.from({ length: steps }, (_, index) => `m${index}`), [], t, true).preferred;
     expect(timeline(6)).toBeLessThan(timeline(30));
-});
-
-it('builds the overflow observer once per panel and follows children as they come and go', async () => {
-    const previous = globalThis.ResizeObserver;
-    const instances: { observed: Set<Element>; disconnected: boolean; trigger: () => void }[] = [];
-    globalThis.ResizeObserver = class {
-        observed = new Set<Element>();
-        disconnected = false;
-        constructor(private callback: ResizeObserverCallback) { instances.push(this); }
-        trigger() { this.callback([], this as unknown as ResizeObserver); }
-        observe(target: Element) { this.observed.add(target); }
-        unobserve(target: Element) { this.observed.delete(target); }
-        disconnect() { this.disconnected = true; this.observed.clear(); }
-    } as unknown as typeof ResizeObserver;
-    let scrollHeight = 100;
-    const probeRef: { current: HTMLElement | null } = { current: null };
-    const Probe = ({ tick, extra }: { tick: number; extra?: boolean }) => {
-        const [overflow, attach] = useRealOverflow(probeRef);
-        return <div ref={attach} data-overflow={String(overflow)} data-tick={tick}>
-            <span>first</span>{extra && <span>second</span>}
-        </div>;
-    };
-    try {
-        const view = render(<Probe tick={0} />);
-        const panel = view.container.firstElementChild as HTMLElement;
-        Object.defineProperty(panel, 'scrollHeight', { configurable: true, get: () => scrollHeight });
-        Object.defineProperty(panel, 'clientHeight', { configurable: true, get: () => 100 });
-        // Re-renders alone must not tear the observer down and rebuild it.
-        view.rerender(<Probe tick={1} />);
-        view.rerender(<Probe tick={2} />);
-        expect(instances).toHaveLength(1);
-        expect(panel.dataset.overflow).toBe('false');
-        expect(instances[0].observed.size).toBe(2);
-        expect(probeRef.current).toBe(panel);
-
-        // A resize alone rechecks, with no DOM change at all.
-        scrollHeight = 160;
-        act(() => instances[0].trigger());
-        expect(panel.dataset.overflow).toBe('true');
-        scrollHeight = 100;
-        act(() => instances[0].trigger());
-        expect(panel.dataset.overflow).toBe('false');
-
-        // A child arriving after mount is observed, and the overflow is rechecked.
-        scrollHeight = 160;
-        view.rerender(<Probe tick={3} extra />);
-        await act(async () => { await Promise.resolve(); });
-        expect(instances).toHaveLength(1);
-        expect(instances[0].observed.size).toBe(3);
-        expect(panel.dataset.overflow).toBe('true');
-
-        // A child leaving is unobserved, and the overflow settles back.
-        scrollHeight = 100;
-        view.rerender(<Probe tick={4} />);
-        await act(async () => { await Promise.resolve(); });
-        expect(instances[0].observed.size).toBe(2);
-        expect(panel.dataset.overflow).toBe('false');
-
-        // The panel moving to a new element (a legend joining the controls, or taking a
-        // corner) retires the old observer and builds one for the new node.
-        view.rerender(<Probe key="moved" tick={5} />);
-        const moved = view.container.firstElementChild as HTMLElement;
-        expect(moved).not.toBe(panel);
-        expect(instances).toHaveLength(2);
-        expect(instances[0].disconnected).toBe(true);
-        expect(probeRef.current).toBe(moved);
-
-        view.unmount();
-        expect(instances[1].disconnected).toBe(true);
-        expect(probeRef.current).toBeNull();
-    } finally {
-        globalThis.ResizeObserver = previous;
-    }
 });

@@ -148,7 +148,7 @@ class MySQLDataLoader(ExternalDataLoader):
             # NO_BACKSLASH_ESCAPES is set, and _esc_str only doubles
             # quotes: a value ending in a backslash would escape the
             # closing quote and break out of the literal. Escape
-            # backslashes first (BUG_FINDINGS #11 follow-up).
+            # backslashes first.
             safe_schema = _esc_str(schema.replace("\\", "\\\\"))
             safe_table = _esc_str(table_name.replace("\\", "\\\\"))
             columns_query = f"""
@@ -209,7 +209,7 @@ class MySQLDataLoader(ExternalDataLoader):
         # segment is quoted as an identifier (the structured path's
         # approach in _structured_target); interpolating the raw value
         # let a caller-supplied source_table inject SQL into the FROM
-        # clause (BUG_FINDINGS #11).
+        # clause.
         if '.' in source_table:
             parts = source_table.split('.', 1)
             db_name = parts[0].strip('`')
