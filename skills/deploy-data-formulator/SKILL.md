@@ -110,10 +110,11 @@ restrictions.
 - Local-owner administration is only for genuine single-user localhost operation.
   A reverse proxy or a WSGI listener does not make local-owner identity safe for
   remote users. Explicitly configure hosted authentication.
-- For Azure EasyAuth, enable App Service Authentication with the approved issuer,
-  audience, and user/guest policy. Prevent direct access bypassing the trusted
-  ingress. The provider trusts platform-injected principal headers; client-supplied
-  headers are not authentication proof.
+- For Azure EasyAuth, enable Azure built-in authentication (App Service
+  Authentication or Container Apps built-in authentication) with the approved
+  issuer, audience, and user/guest policy. Prevent direct access bypassing the
+  trusted ingress. The provider trusts platform-injected principal headers;
+  client-supplied headers are not authentication proof.
 - `DF_ADMIN_EMAILS` must match the actual EasyAuth sign-in name, which can differ
   from a secondary email alias or guest user's home email. Missing names deny
   email-based admin access. Access follows an address if reassigned; maintain the
@@ -122,6 +123,16 @@ restrictions.
   explicitly supports authenticated email-based administration for that provider.
 - Never grant administration through an anonymous browser identity. Check for
   stale entries in both admin allowlists when removing access.
+- Azure Container Apps built-in authentication injects the same EasyAuth
+  principal headers as App Service, so `azure_easyauth` applies there too
+  (see DEVELOPMENT.md, Profile 4). Two platform differences matter: the
+  unauthenticated client action values are Container Apps' own
+  (`AllowAnonymous` to serve the app publicly while administrators sign in,
+  `RedirectToLoginPage` to force sign-in), and the token store persists
+  through the app's system-assigned managed identity, which needs Storage
+  Blob Data Contributor on the token-store storage account; without it the
+  sign-in callback can fail with HTTP 500 (a mismatched client-secret
+  setting produces the same symptom).
 
 ### Persistence and Isolation
 

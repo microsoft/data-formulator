@@ -8,8 +8,11 @@ from __future__ import annotations
 import logging
 import os
 from typing import Optional
+from urllib.parse import urlsplit
 
 import requests
+
+from data_formulator.data_loader.safe_http import request_following_safe_redirects
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +26,8 @@ class SupersetAuthBridge:
 
     def login(self, username: str, password: str) -> dict:
         """Forward credentials to Superset and return the JWT payload."""
-        resp = requests.post(
+        resp = request_following_safe_redirects(
+            requests, "POST",
             f"{self.superset_url}/api/v1/security/login",
             json={
                 "username": username,
@@ -38,10 +42,12 @@ class SupersetAuthBridge:
 
     def get_user_info(self, access_token: str) -> dict:
         """Fetch the authenticated user's profile."""
-        resp = requests.get(
+        resp = request_following_safe_redirects(
+            requests, "GET",
             f"{self.superset_url}/api/v1/me/",
-            headers={"Authorization": f"Bearer {access_token}"},
             timeout=self.timeout,
+            credential_headers={"Authorization": f"Bearer {access_token}"},
+            credential_host=urlsplit(self.superset_url).hostname,
         )
         resp.raise_for_status()
         return resp.json().get("result", {})
@@ -60,10 +66,12 @@ class SupersetAuthBridge:
         Superset (flask-jwt-extended) expects the refresh token as a
         Bearer header, not in the JSON body.
         """
-        resp = requests.post(
+        resp = request_following_safe_redirects(
+            requests, "POST",
             f"{self.superset_url}/api/v1/security/refresh",
-            headers={"Authorization": f"Bearer {refresh_tok}"},
             timeout=self.timeout,
+            credential_headers={"Authorization": f"Bearer {refresh_tok}"},
+            credential_host=urlsplit(self.superset_url).hostname,
         )
         resp.raise_for_status()
         return resp.json()
@@ -79,11 +87,13 @@ class SupersetAuthBridge:
         """
         secret = os.environ.get("PLG_SUPERSET_EXCHANGE_SECRET", "").strip()
         headers = {"X-DF-Exchange-Secret": secret} if secret else {}
-        resp = requests.post(
+        resp = request_following_safe_redirects(
+            requests, "POST",
             f"{self.superset_url}/api/v1/df-token-exchange/",
             json={"sso_access_token": sso_access_token},
-            headers=headers,
             timeout=self.timeout,
+            credential_headers=headers or None,
+            credential_host=urlsplit(self.superset_url).hostname,
         )
         resp.raise_for_status()
         data = resp.json()

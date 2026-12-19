@@ -23,6 +23,7 @@ import requests
 
 from data_formulator.data_loader import probe_utils
 from data_formulator.data_loader.external_data_loader import ExternalDataLoader
+from data_formulator.data_loader.safe_http import request_following_safe_redirects
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.security.sanitize import sanitize_error_message
 
@@ -110,15 +111,22 @@ class CubeDataLoader(ExternalDataLoader):
         self.api_url = url
         self._session = requests.Session()
         self._session.headers.update({"Content-Type": "application/json"})
-        if token:
-            self._session.headers["Authorization"] = token
+        # The token is not a session header: _request passes it as a
+        # credential header so a redirect to another host never carries it.
+        self._token = token
         self._meta_cache: dict[str, Any] | None = None
 
     # -- HTTP -----------------------------------------------------------------
 
     def _request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-        response = self._session.request(
-            method, f"{self.api_url}{path}", json=body, timeout=_REQUEST_TIMEOUT_SECONDS,
+        response = request_following_safe_redirects(
+            self._session,
+            method,
+            f"{self.api_url}{path}",
+            json=body,
+            timeout=_REQUEST_TIMEOUT_SECONDS,
+            credential_headers={"Authorization": self._token} if self._token else None,
+            credential_host=urlsplit(self.api_url).hostname,
         )
         try:
             payload = response.json()

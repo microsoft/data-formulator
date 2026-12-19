@@ -29,6 +29,11 @@ def _dq(name: str) -> str:
     return _esc_id(name, '"')
 
 
+# An org-account name or account locator, optionally with region and cloud (xy12345.us-east-1.aws).
+_ACCOUNT_IDENT = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*$")
+
+
 def _normalize_ident(name: str) -> str:
     """Resolve a user-typed identifier the way Snowflake SQL would.
 
@@ -126,6 +131,14 @@ class SnowflakeDataLoader(ExternalDataLoader):
 
         if not self.account:
             raise ValueError("Snowflake account is required")
+        # People often paste the host from their Snowflake URL; the connector wants only the identifier.
+        if self.account.lower().endswith(".snowflakecomputing.com"):
+            self.account = self.account[: -len(".snowflakecomputing.com")]
+        if not _ACCOUNT_IDENT.match(self.account):
+            raise ValueError(
+                "Snowflake account must be an account identifier "
+                "(e.g. 'myorg-myaccount' or 'xy12345.us-east-1'), "
+                f"not {self.account!r}")
         if not self.user:
             raise ValueError("Snowflake user is required")
         if not self.password:
