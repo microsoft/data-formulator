@@ -205,6 +205,7 @@ const LANGUAGE_LABELS: Record<string, string> = {
     es: 'ES',
     pt: 'PT',
     ru: 'RU',
+    ar: 'العربية',
 };
 
 const LanguageSwitcher: React.FC = () => {

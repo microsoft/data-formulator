@@ -12,5 +12,6 @@ import ko from './ko';
 import es from './es';
 import pt from './pt';
 import ru from './ru';
+import ar from './ar';
 
-export { en, zh, hi, id, ja, de, fr, ko, es, pt, ru };
+export { en, zh, hi, id, ja, de, fr, ko, es, pt, ru, ar };
