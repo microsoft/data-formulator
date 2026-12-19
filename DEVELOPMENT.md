@@ -1378,6 +1378,7 @@ FLASK_SECRET_KEY=<generate-with-secrets-token-hex-32>
 | `AUTH_PROVIDER` | `oidc` / `github` / `azure_easyauth` | Verified identity from SSO |
 | `ALLOW_ANONYMOUS` | `false` | Login required — no anonymous fallback |
 | `WORKSPACE_BACKEND` | `azure_blob` or `local` | Persistent per-user workspaces |
+| `DF_STATE_STORE` | `azure_blob` (with `CREDENTIAL_VAULT_KEY`) | Installation configuration, share links and stored credentials survive redeploys and are shared by replicas; with `local` they live on the server's disk |
 | `DISABLE_DATA_CONNECTORS` | `false` | Not deployment-locked; Administration controls whether user-created connections are permitted |
 | `DISABLE_CUSTOM_MODELS` | `true` | Users only use server-configured models |
 | `DISABLE_DISPLAY_KEYS` | `true` | Hide server keys; users add their own |
@@ -1514,7 +1515,9 @@ scale-to-zero only removes idle cost.
 | `--azure-blob-connection-string` | `AZURE_BLOB_CONNECTION_STRING` | — | Azure Blob shared-key connection string |
 | `--azure-blob-account-url` | `AZURE_BLOB_ACCOUNT_URL` | — | Azure Blob account URL for Entra ID auth |
 | `--azure-blob-container` | `AZURE_BLOB_CONTAINER` | `data-formulator` | Azure Blob container name |
-
+| — | `DF_STATE_STORE` | `local` | Where server state lives (installation configuration, its workflow files, share links, and the credential vault): `local` (files under `DATA_FORMULATOR_HOME`) or `azure_blob` (survives redeploys, shared by replicas; the vault then requires `CREDENTIAL_VAULT_KEY`). Independent of `WORKSPACE_BACKEND`; see [design-docs/83](design-docs/83-server-state-store.md) |
+| — | `DF_STATE_BLOB_CONTAINER` | the workspace container | Blob container for `DF_STATE_STORE=azure_blob` (same account settings as the workspace backend) |
+| — | `DF_STATE_BLOB_PREFIX` | `_server/` | Blob prefix for server state in that container |
 
 ### Configured-Only Models
 
@@ -1770,13 +1773,19 @@ When migrating Data Formulator to a new server (or rebuilding a Docker container
 | `users/` & `workspaces/` | `DATA_FORMULATOR_HOME/` | User workspace data (parquet files, session metadata). |
 | `configuration.json` | `DATA_FORMULATOR_HOME/configuration.json` | Installation policies, enabled resources, defaults, and shared-connection vault references. |
 | `workflows/` | `DATA_FORMULATOR_HOME/workflows/` | Administrator-published workflow YAML referenced by installation configuration. |
+| `shares/` | `DATA_FORMULATOR_HOME/shares/` | Share links (`/s/<id>`) stop working. |
+
+With `DF_STATE_STORE=azure_blob`, `configuration.json`, `workflows/`, `shares/` and the credential
+vault live in the state blob container (prefix `_server/`) instead of on the server's disk, so they
+carry over with the storage account; keep `CREDENTIAL_VAULT_KEY`, which must match for the vault to be
+readable (no `.vault_key` or `credentials.db` is used).
 
 **Minimum migration steps:**
 
 Stop all application workers before taking the backup, and restore before any
 worker starts. Keep installation configuration, workflow files, credential vault,
 and encryption keys from the same backup. Blob workspace storage does not back
-up this installation state. If `--data-dir` is set, use that directory for
+up this installation state unless `DF_STATE_STORE=azure_blob` is set. If `--data-dir` is set, use that directory for
 installation configuration and workflows. Preserve deployment environment
 settings too, including admin allowlists and immutable policy flags; securely
 export these through your deployment platform if they are not stored in `.env`.

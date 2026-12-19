@@ -137,7 +137,12 @@ restrictions.
 ### Persistence and Isolation
 
 - Persist the installation home even with Blob-backed workspaces: configuration,
-  workflow files, credentials, and sessions are not all stored in Blob.
+  workflow files, credentials, and sessions are not all stored in Blob. Or set
+  `DF_STATE_STORE=azure_blob` (with `CREDENTIAL_VAULT_KEY`): installation
+  configuration, workflow files, share links and the credential vault then live
+  under `_server/` in the blob container, survive redeploys, and can be shared
+  by instances (the multi-instance caveats below still apply to sessions and
+  other local state). Workspace scratch folders, logs and caches stay local.
 - For `azure_blob`, configure `AZURE_BLOB_ACCOUNT_URL` and `AZURE_BLOB_CONTAINER`
   with working runtime identity permissions, or an approved connection-string
   alternative. Use the actual endpoint, including sovereign-cloud suffixes.
