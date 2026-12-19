@@ -520,6 +520,8 @@
     "status": {
       "actionFailed": "प्रयास विफल: {{reason}}",
       "chartFailed": "चार्ट का प्रयास विफल: {{reason}}",
+      "connectingSource": "{{name}} से कनेक्ट हो रहा है…",
+      "indexingSource": "{{name}} का कैटलॉग पढ़ा जा रहा है…",
       "stillWaiting": "अभी भी मॉडल की प्रतीक्षा है ({{seconds}} सेकंड)...",
       "designingChart": "चार्ट की रूपरेखा बन रही है...",
       "writingCode": "Python कोड लिख रहा है...",

@@ -22,6 +22,8 @@ import json
 import logging
 import re
 import threading
+import time
+from contextlib import contextmanager
 from uuid import uuid4
 
 import flask
@@ -212,6 +214,45 @@ def flush_stream_warnings() -> list[str]:
             json.dumps({"type": "warning", "warning": w}, ensure_ascii=False) + "\n"
             for w in warnings
         ]
+    except RuntimeError:
+        return []
+
+
+# A step shows only once it has taken this long, so quick ones do not flicker.
+STREAM_STEP_SHOW_AFTER = 1.0
+
+
+@contextmanager
+def stream_step(step: str, name: str = ""):
+    """Mark slow work the run is waiting on (``connecting`` / ``indexing`` a source ``name``) so the
+    stream can tell the user what it is waiting for (see :func:`flush_stream_step`). Code that cannot
+    ``yield`` uses it; outside a request it does nothing."""
+    entry = {"step": step, "name": name, "since": time.monotonic(), "sent": False}
+    try:
+        with _stream_warnings_lock:
+            previous = getattr(g, "_stream_step", None)
+            g._stream_step = entry
+    except RuntimeError:
+        yield
+        return
+    try:
+        yield
+    finally:
+        with _stream_warnings_lock:
+            if getattr(g, "_stream_step", None) is entry:
+                g._stream_step = previous
+
+
+def flush_stream_step() -> list[str]:
+    """The current step as a ``status`` event, once, after it has run :data:`STREAM_STEP_SHOW_AFTER` seconds."""
+    try:
+        with _stream_warnings_lock:
+            entry = getattr(g, "_stream_step", None)
+            if not entry or entry["sent"] or time.monotonic() - entry["since"] < STREAM_STEP_SHOW_AFTER:
+                return []
+            entry["sent"] = True
+        return [json.dumps({"type": "status", "phase": "preparing", "step": entry["step"], "name": entry["name"]},
+                           ensure_ascii=False) + "\n"]
     except RuntimeError:
         return []
 

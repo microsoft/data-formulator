@@ -520,6 +520,8 @@
     "status": {
       "actionFailed": "失敗しました: {{reason}}",
       "chartFailed": "グラフの作成に失敗しました: {{reason}}",
+      "connectingSource": "{{name}} に接続しています…",
+      "indexingSource": "{{name}} のカタログを読み込んでいます…",
       "stillWaiting": "モデルの応答を待っています（{{seconds}}秒）...",
       "designingChart": "グラフを設計しています...",
       "writingCode": "Python コードを書いています...",

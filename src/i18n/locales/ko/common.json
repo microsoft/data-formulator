@@ -520,6 +520,8 @@
     "status": {
       "actionFailed": "시도 실패: {{reason}}",
       "chartFailed": "차트 시도 실패: {{reason}}",
+      "connectingSource": "{{name}}에 연결하는 중…",
+      "indexingSource": "{{name}} 카탈로그를 읽는 중…",
       "stillWaiting": "모델 응답 대기 중 ({{seconds}}초)...",
       "designingChart": "차트 설계 중...",
       "writingCode": "Python 코드 작성 중...",

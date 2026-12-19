@@ -520,6 +520,8 @@
     "status": {
       "actionFailed": "尝试失败：{{reason}}",
       "chartFailed": "图表尝试失败：{{reason}}",
+      "connectingSource": "正在连接 {{name}}…",
+      "indexingSource": "正在读取 {{name}} 的数据目录…",
       "stillWaiting": "仍在等待模型响应（{{seconds}} 秒）...",
       "designingChart": "设计图表中...",
       "writingCode": "编写 Python 代码中...",

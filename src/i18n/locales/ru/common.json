@@ -536,6 +536,8 @@
     "status": {
       "actionFailed": "попытка не удалась: {{reason}}",
       "chartFailed": "не удалось построить диаграмму: {{reason}}",
+      "connectingSource": "Подключение к {{name}}…",
+      "indexingSource": "Чтение каталога {{name}}…",
       "stillWaiting": "всё ещё ждём ответа модели ({{seconds}} с)...",
       "designingChart": "проектирование диаграммы...",
       "writingCode": "написание кода на Python...",

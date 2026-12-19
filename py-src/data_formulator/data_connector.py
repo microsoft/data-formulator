@@ -32,7 +32,7 @@ from uuid import uuid4
 
 from flask import Blueprint, Flask, g, request
 
-from data_formulator.error_handler import json_ok
+from data_formulator.error_handler import json_ok, stream_step
 from data_formulator.errors import AppError, ErrorCode
 
 from data_formulator.data_loader.external_data_loader import (
@@ -508,6 +508,9 @@ class DataConnector:
         # Admin connectors marked auto_connect connect with their configured (host) credentials when listed.
         self._auto_connect = False
         self._auto_connect_failed: dict[str, float] = {}
+        self._auto_connecting: set[str] = set()
+        # One reconnect at a time per connector: a use that arrives mid-reconnect waits for it.
+        self._reconnect_lock = threading.Lock()
 
     # -- Factory -----------------------------------------------------------
 
@@ -810,6 +813,12 @@ class DataConnector:
         if mode in ("token", "sso_exchange", "delegated", "oauth2"):
             return None
 
+        with self._reconnect_lock, stream_step("connecting", self._display_name):
+            if identity in self._loaders:
+                return self._loaders[identity]
+            return self._ambient_reconnect_attempts(identity)
+
+    def _ambient_reconnect_attempts(self, identity: str) -> ExternalDataLoader | None:
         for attempt in range(_RECONNECT_MAX_ATTEMPTS):
             if attempt:
                 time.sleep(_RECONNECT_BACKOFF_BASE * (2 ** (attempt - 1)))
@@ -1023,11 +1032,21 @@ def resolve_catalog_refresh_target(
 _AUTO_CONNECT_RETRY_SECONDS = 60
 
 
-def _auto_connect_now(connector: DataConnector, identity: str) -> bool:
+def _auto_connect_now(connector: DataConnector, identity: str, *, wait: bool = True) -> bool:
     """Connect an auto_connect admin connector with its configured credentials; after a failure, wait a minute
-    before trying again so listing connectors stays fast."""
+    before trying again so listing connectors stays fast.
+
+    With ``wait=False`` the connect runs in the background and the connector counts as available
+    meanwhile (a slow source must not hold up an agent run); using it waits for that connect.
+    """
     if time.time() - connector._auto_connect_failed.get(identity, 0) < _AUTO_CONNECT_RETRY_SECONDS:
         return False
+    if not wait:
+        if identity not in connector._auto_connecting:
+            connector._auto_connecting.add(identity)
+            threading.Thread(target=_auto_connect_in_background, args=(connector, identity),
+                             name=f"auto-connect-{connector._source_id}", daemon=True).start()
+        return True
     if connector._try_ambient_reconnect(identity) is not None:
         connector._auto_connect_failed.pop(identity, None)
         return True
@@ -1036,14 +1055,24 @@ def _auto_connect_now(connector: DataConnector, identity: str) -> bool:
     return False
 
 
+def _auto_connect_in_background(connector: DataConnector, identity: str) -> None:
+    try:
+        _auto_connect_now(connector, identity)
+    except Exception:
+        logger.debug("Background auto-connect failed for '%s'", connector._source_id, exc_info=True)
+    finally:
+        connector._auto_connecting.discard(identity)
+
+
 def _connector_connection_status(
     connector: DataConnector,
     identity: str | None,
     *,
     sso_token: Any = None,
     token_store: Any = None,
+    wait: bool = True,
 ) -> tuple[bool, bool, bool]:
-    """Return ``(connected, has_stored_credentials, sso_auto_connect)``."""
+    """Return ``(connected, has_stored_credentials, sso_auto_connect)``; ``wait`` as in :func:`_auto_connect_now`."""
     enabled = True
     if identity:
         from data_formulator.datalake.connector_preferences import connector_is_enabled
@@ -1062,7 +1091,7 @@ def _connector_connection_status(
     connected = connector._get_loader(identity) is not None or has_stored
     if connected:
         return True, has_stored, False
-    if getattr(connector, "_auto_connect", False) is True and _auto_connect_now(connector, identity):
+    if getattr(connector, "_auto_connect", False) is True and _auto_connect_now(connector, identity, wait=wait):
         return True, False, False
 
     sso_auto = False
@@ -1104,8 +1133,11 @@ def connector_is_available(source_id: str) -> bool | None:
         return None
 
 
-def list_available_connector_ids() -> list[str]:
-    """Return connector IDs the current identity can load from."""
+def list_available_connector_ids(*, wait: bool = False) -> list[str]:
+    """Return connector IDs the current identity can load from.
+
+    Auto-connect sources still connecting count as available unless ``wait`` (see :func:`_auto_connect_now`).
+    """
     try:
         identity = DataConnector._get_identity()
     except Exception:
@@ -1131,6 +1163,7 @@ def list_available_connector_ids() -> list[str]:
                 identity,
                 sso_token=sso_token,
                 token_store=token_store,
+                wait=wait,
             )
         except Exception:
             logger.debug("availability check failed for %s", public_id, exc_info=True)

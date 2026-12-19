@@ -199,7 +199,7 @@ describe('Model connection form', () => {
         expect(screen.getByText('/ Sign in with your account')).toBeVisible();
         fireEvent.click(screen.getByRole('button', { name: 'Back' }));
         fireEvent.click(screen.getByRole('radio', { name: API_KEY }));
-        expect(await options()).toEqual(['Azure', 'OpenAI', 'Anthropic', 'Google Gemini', 'OrcaRouter', 'Cheaper Inference',
+        expect(await options()).toEqual(['OpenAI', 'Azure', 'Anthropic', 'Google Gemini', 'OrcaRouter', 'Cheaper Inference',
             'DeepSeek', 'Qwen', 'Kimi', 'GLM', 'Ollama (local)']);
         await chooseProvider('Ollama');
         const warning = screen.getByRole('alert');

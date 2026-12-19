@@ -106,7 +106,7 @@ connectors:
 | `name` | 前端显示名称 |
 | `icon` | 可选，前端图标 key |
 | `params` | 非敏感默认参数或 pinned 参数 |
-| `auto_connect` | admin 配置可用；`true` 时，用户列出连接时即用 connector 配置的凭据（如服务器的托管身份）自动连接，无需用户操作；失败后一分钟内不再重试 |
+| `auto_connect` | admin 配置可用；`true` 时，用户列出连接时即用 connector 配置的凭据（如服务器的托管身份）自动连接，无需用户操作；失败后一分钟内不再重试。Agent 启动时不等待：连接在后台进行，期间该数据源视为可用，真正使用时再等待这次连接完成 |
 
 `params` 支持 `${ENV_VAR}` 引用：
 

@@ -520,6 +520,8 @@
     "status": {
       "actionFailed": "Versuch fehlgeschlagen: {{reason}}",
       "chartFailed": "Diagrammversuch fehlgeschlagen: {{reason}}",
+      "connectingSource": "Verbindung zu {{name}} wird hergestellt…",
+      "indexingSource": "Katalog von {{name}} wird gelesen…",
       "stillWaiting": "Warte noch auf das Modell ({{seconds}} s)...",
       "designingChart": "Diagramm wird entworfen...",
       "writingCode": "Python-Code wird geschrieben...",

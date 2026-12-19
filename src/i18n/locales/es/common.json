@@ -520,6 +520,8 @@
     "status": {
       "actionFailed": "intento fallido: {{reason}}",
       "chartFailed": "intento de gráfico fallido: {{reason}}",
+      "connectingSource": "Conectando con {{name}}…",
+      "indexingSource": "Leyendo el catálogo de {{name}}…",
       "stillWaiting": "esperando todavía al modelo ({{seconds}} s)...",
       "designingChart": "diseñando el gráfico...",
       "writingCode": "escribiendo código Python...",

@@ -1610,6 +1610,10 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     else if (liveStatus) liveStatus.waiting = false;
                 } else if (result.phase === 'narrating' && typeof result.text === 'string' && result.text.trim()) {
                     setLiveStatus(result.text.trim(), false, false);
+                } else if (result.phase === 'preparing' && typeof result.name === 'string' && result.name) {
+                    // Slow work the run waits on (a source connecting, a catalog read for the first time).
+                    const key = result.step === 'indexing' ? 'indexingSource' : 'connectingSource';
+                    setLiveStatus(t(`dataThread.status.${key}`, { name: result.name }), false, true);
                 }
                 return;
             }

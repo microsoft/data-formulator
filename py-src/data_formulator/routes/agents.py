@@ -494,7 +494,7 @@ def _cancellable_agent_stream(events, on_cancel=None):
     """Stream ``events`` from a worker thread; a client that goes away (Stop, or a lost connection) cancels it, and
     ``on_cancel`` runs right then, while the worker may still be inside a slow call."""
     from data_formulator.data_loader.query_runtime import QueryCancelled, QueryWorker, query_worker_scope
-    from data_formulator.error_handler import flush_stream_warnings, stream_error_event
+    from data_formulator.error_handler import flush_stream_step, flush_stream_warnings, stream_error_event
 
     signal = Event()
     messages = Queue(maxsize=32)
@@ -536,7 +536,7 @@ def _cancellable_agent_stream(events, on_cancel=None):
                 message = messages.get(timeout=0.5)
             except Empty:
                 # A long wait (e.g. a rate-limit backoff) may have a notice for the user now.
-                pending = flush_stream_warnings()
+                pending = flush_stream_warnings() + flush_stream_step()
                 yield from pending or [json.dumps({"type": "heartbeat"}) + '\n']
                 continue
             if message is finished:

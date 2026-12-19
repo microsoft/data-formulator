@@ -520,6 +520,8 @@
     "status": {
       "actionFailed": "percobaan gagal: {{reason}}",
       "chartFailed": "percobaan bagan gagal: {{reason}}",
+      "connectingSource": "Menghubungkan ke {{name}}…",
+      "indexingSource": "Membaca katalog {{name}}…",
       "stillWaiting": "masih menunggu model ({{seconds}} dtk)...",
       "designingChart": "merancang bagan...",
       "writingCode": "menulis kode Python...",
