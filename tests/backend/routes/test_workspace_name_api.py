@@ -1,4 +1,4 @@
-"""Tests for the workspace display-name API.
+"""Tests for workspace naming and lightweight helper model routing.
 
 The endpoint is used by the frontend auto-naming hook and must preserve the
 selected model payload so both server-managed and user-managed models work.
@@ -83,3 +83,41 @@ class TestWorkspaceNameEndpoint:
         body = resp.get_json()
         assert body["status"] == "error"
         assert body["error"]["code"] == "INVALID_REQUEST"
+
+
+@pytest.mark.parametrize("route,agent_name,payload,result", [
+    (
+        "sort-data", "SortDataAgent",
+        {"field": "month", "items": ["March", "January"]},
+        [{"status": "ok", "content": {"sorted_values": ["January", "March"]}}],
+    ),
+    (
+        "derive-starter-questions", "StarterQuestionsAgent",
+        {"input_tables": [{"name": "Orders", "columns": ["revenue"]}]},
+        ["Compare revenue across orders"],
+    ),
+    (
+        "code-expl", "CodeExplanationAgent",
+        {"input_tables": [], "code": "result_df = source_df.copy()"},
+        [{"status": "ok", "concepts": []}],
+    ),
+])
+def test_helper_routes_use_the_one_model(flask_client, route, agent_name, payload, result):
+    model_config = {"endpoint": "openai", "model": "gpt-4o"}
+    client_obj = object()
+    with (
+        patch("data_formulator.routes.agents.get_client", return_value=client_obj) as get_client,
+        patch("data_formulator.routes.agents.get_workspace"),
+        patch(f"data_formulator.routes.agents.{agent_name}") as agent,
+    ):
+        agent.return_value.run.return_value = result
+        response = flask_client.post(
+            f"/api/agent/{route}", json={"model": model_config, **payload},
+            headers={"X-Identity-Id": "550e8400-e29b-41d4-a716-446655440000"},
+        )
+
+    assert response.status_code == 200
+    assert response.get_json()["status"] == "success"
+    get_client.assert_called_once_with(model_config)
+    assert agent.call_args.kwargs["client"] is client_obj
+    agent.return_value.run.assert_called_once()

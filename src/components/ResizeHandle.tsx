@@ -10,12 +10,13 @@
  *       onResize={(delta) => setWidth(prev => clamp(prev + delta, MIN, MAX))}
  *   />
  *
- * The handle renders a thin, transparent strip that highlights on hover and
- * changes the cursor.  It attaches pointer-level listeners on drag start so
- * the resize continues even when the pointer leaves the strip.
+ * The handle is a transparent strip centred on the panel's edge. Near it, the
+ * whole edge lights up (after a short pause, so passing over it doesn't flash)
+ * and the cursor changes; while dragging the edge stays lit. It captures the
+ * pointer on drag start so the resize continues when the pointer leaves it.
  */
 
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Box } from '@mui/material';
 
 export interface ResizeHandleProps {
@@ -25,7 +26,7 @@ export interface ResizeHandleProps {
     onResize: (delta: number) => void;
     /** Called once when drag ends */
     onResizeEnd?: () => void;
-    /** Total thickness of the hit-target area (default 6) */
+    /** Total thickness of the hit-target area, centred on the edge (default 8) */
     thickness?: number;
     /** Minimum pixels of movement before resize begins (default 4, prevents accidental drags) */
     deadZone?: number;
@@ -35,9 +36,10 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
     direction,
     onResize,
     onResizeEnd,
-    thickness = 6,
+    thickness = 8,
     deadZone = 4,
 }) => {
+    const [dragging, setDragging] = useState(false);
     const lastPos = useRef(0);
     const startPos = useRef(0);
     const activated = useRef(false);
@@ -50,6 +52,7 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
         startPos.current = pos;
         lastPos.current = pos;
         activated.current = false;
+        setDragging(true);
     }, [direction]);
 
     const handlePointerMove = useCallback((e: React.PointerEvent) => {
@@ -72,42 +75,38 @@ export const ResizeHandle: React.FC<ResizeHandleProps> = ({
     const handlePointerUp = useCallback(() => {
         if (activated.current) onResizeEnd?.();
         activated.current = false;
+        setDragging(false);
     }, [onResizeEnd]);
 
     const isHorizontal = direction === 'horizontal';
 
     return (
         <Box
+            data-dragging={dragging || undefined}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
             sx={{
                 position: 'absolute',
                 ...(isHorizontal
-                    ? { top: 0, bottom: 0, right: 0, width: thickness, cursor: 'col-resize' }
-                    : { left: 0, right: 0, bottom: 0, height: thickness, cursor: 'row-resize' }),
+                    ? { top: 0, bottom: 0, right: -thickness / 2, width: thickness, cursor: 'col-resize' }
+                    : { left: 0, right: 0, bottom: -thickness / 2, height: thickness, cursor: 'row-resize' }),
                 zIndex: 2,
-                // Keep the full hit target, but reveal only a short grip. A
-                // full-height active stripe competes visually with the panel
-                // edge and makes a lightweight resize affordance feel heavy.
+                touchAction: 'none',
+                // The whole edge, drawn over the panel's border.
                 '&::after': {
                     content: '""',
                     position: 'absolute',
                     ...(isHorizontal
-                        ? { top: '50%', right: 0, width: 2, height: 32, transform: 'translateY(-50%)' }
-                        : { left: '50%', bottom: 0, width: 32, height: 2, transform: 'translateX(-50%)' }),
-                    borderRadius: 2,
-                    bgcolor: 'transparent',
-                    transition: 'background-color 0.15s, opacity 0.15s',
-                },
-                '&:hover::after': {
+                        ? { top: 0, bottom: 0, left: '50%', width: 2, transform: 'translateX(-50%)' }
+                        : { left: 0, right: 0, top: '50%', height: 2, transform: 'translateY(-50%)' }),
                     bgcolor: 'primary.main',
-                    opacity: 0.45,
+                    opacity: 0,
+                    transition: 'opacity 0.15s',
                 },
-                '&:active::after': {
-                    bgcolor: 'primary.main',
-                    opacity: 0.75,
-                },
+                '&:hover::after': { opacity: 0.6, transitionDelay: '0.2s' },
+                '&[data-dragging]::after': { opacity: 1, transitionDelay: '0s' },
             }}
         />
     );

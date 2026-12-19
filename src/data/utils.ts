@@ -6,37 +6,39 @@ import Column from './column';
 import * as ExcelJS from 'exceljs';
 
 import { DictTable } from '../components/ComponentType';
-import { CoerceType, TestType, Type } from './types';
+import { CoerceType, TestType, Type, isBlank } from './types';
 import { ColumnTable } from './table';
 
 /**
  * Read a File as text, trying UTF-8 first and falling back to GBK.
  * Handles CSV/TSV files saved by Chinese-locale Excel (GBK) and similar cases.
  */
-export const readFileText = async (file: File): Promise<string> => {
-    const buffer = await file.arrayBuffer();
+export const readFileText = async (file: File, maxBytes?: number): Promise<string> => {
+    const partial = maxBytes !== undefined && file.size > maxBytes;
+    const buffer = await (partial ? file.slice(0, maxBytes).arrayBuffer() : file.arrayBuffer());
     try {
-        return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+        return new TextDecoder('utf-8', { fatal: true }).decode(buffer, { stream: partial });
     } catch {
         return new TextDecoder('gbk').decode(buffer);
     }
 };
 
-export const loadTextDataWrapper = (title: string, text: string, fileType: string): DictTable | undefined => {
+export const loadTextDataWrapper = (title: string, text: string, fileType: string, maxRows?: number): DictTable | undefined => {
     
     let tableName = title;
     //let tableName = title.replace(/\.[^/.]+$/ , "");
 
     let table = undefined;
     if (fileType == "text/csv" || fileType == "text/tab-separated-values") {
-        table = createTableFromText(tableName, text);
+        table = createTableFromText(tableName, text, maxRows);
     } else if (fileType == "application/json") {
-        table = createTableFromFromObjectArray(tableName, JSON.parse(text));
+        const values = JSON.parse(text);
+        table = createTableFromFromObjectArray(tableName, maxRows === undefined ? values : values.slice(0, maxRows));
     } 
     return table;
 };
 
-export const createTableFromText = (title: string, text: string): DictTable | undefined => {
+export const createTableFromText = (title: string, text: string, maxRows?: number): DictTable | undefined => {
     // Check for empty strings, bad data, anything else?
     if (!text || text.trim() === '') {
         console.log('Invalid text provided for data. Could not load.');
@@ -80,7 +82,7 @@ export const createTableFromText = (title: string, text: string): DictTable | un
         }
     }
 
-    let values = rows.slice(1);
+    let values = rows.slice(1, maxRows === undefined ? undefined : maxRows + 1);
     let records = values.map(row => {
         let record: any = {};
         for (let i = 0; i < colNames.length; i++) {
@@ -90,6 +92,15 @@ export const createTableFromText = (title: string, text: string): DictTable | un
     });
 
     return createTableFromFromObjectArray(title, records);
+};
+
+/** The keys of every row, in order of first appearance. A row can omit a key it has no value for, so the first row may not have them all. */
+export const rowKeys = (rows: any[]): string[] => {
+    const keys = new Set<string>();
+    for (const row of rows) {
+        for (const key of Object.keys(row)) keys.add(key);
+    }
+    return Array.from(keys);
 };
 
 export const createTableFromFromObjectArray = (title: string, values: any[], derive?: any): DictTable => {
@@ -105,20 +116,22 @@ export const createTableFromFromObjectArray = (title: string, values: any[], der
     const columns = new Map<string, Column>();
 
     if (len) {
-        names = Object.keys(values[0]);
+        names = rowKeys(values);
+        // A cleaned-up name must not match another column's name, or one column would replace the other.
+        const taken = new Set(names);
+        const rename = (name: string): string => {
+            let newName = name;
+            for (let k = 1; taken.has(newName); k++) newName = `${name}_${k}`;
+            taken.add(newName);
+            return newName;
+        };
         cleanNames = names.map((name, i) => {
             if (name == "") {
-                let newName = `c${i}`;
-                let k = 0;
-                while(names.includes(newName)) {
-                    newName = `c${i}_${k}`
-                    k = k + 1;
-                } 
-                return newName;
+                return rename(`c${i}`);
             }
             // clean up messy column names
             if (name && name.includes(".")) {
-                return name.replace(".", "_");
+                return rename(name.replace(".", "_"));
             }
             return name;
         })
@@ -165,7 +178,7 @@ export const inferTypeFromValueArray = (values: any[]): Type => {
 
     for (let i = 0; i < values.length; i++) {
         const v = values[i];
-        if (v == null || v === '') continue;
+        if (isBlank(v)) continue;
 
         for (let t = 0; t < types.length; t++) {
             if (!TestType[types[t]](v)) {
@@ -184,7 +197,7 @@ export const inferTypeFromValueArray = (values: any[]): Type => {
  */
 export const refineTemporalType = (values: any[], inferredType: Type): Type => {
     if (inferredType !== Type.DateTime) return inferredType;
-    const nonNull = values.filter(v => v != null && v !== '');
+    const nonNull = values.filter(v => !isBlank(v));
     if (nonNull.length === 0) return inferredType;
     const allMidnight = nonNull.every(v => {
         if (typeof v !== 'string') return false;
@@ -247,7 +260,8 @@ export const resolveExcelCellValue = (value: any): string | number | boolean | n
         if (value.hyperlink != null) {
             return value.text || value.hyperlink;
         }
-        if (value.formula !== undefined) {
+        // A formula filled down a column is stored once; the other cells have `sharedFormula` instead.
+        if (value.formula !== undefined || value.sharedFormula !== undefined) {
             return resolveExcelCellValue(value.result);
         }
         if (value.error) return null;
@@ -256,7 +270,13 @@ export const resolveExcelCellValue = (value: any): string | number | boolean | n
     return value;
 };
 
-export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuffer): Promise<DictTable[]> => {
+/** The value of a worksheet cell. ExcelJS leaves a formula's result out of `cell.value` when it is 0, false or '', so read it from `result`. */
+const excelCellValue = (cell: ExcelJS.Cell): string | number | boolean | null => {
+    const { value, result } = cell.master;
+    return resolveExcelCellValue(result !== undefined ? result : value);
+};
+
+export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuffer, maxRows?: number): Promise<DictTable[]> => {
     try {
         // Read the Excel file
         const workbook = new ExcelJS.Workbook();
@@ -273,7 +293,7 @@ export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuf
                 const headerRow = worksheet.getRow(1);
                 const headers: string[] = [];
                 headerRow.eachCell((cell, colNumber) => {
-                    headers[colNumber - 1] = resolveExcelCellValue(cell.value)?.toString() || `Column${colNumber}`;
+                    headers[colNumber - 1] = excelCellValue(cell)?.toString() || `Column${colNumber}`;
                 });
 
                 if (headers.length === 0) {
@@ -283,11 +303,12 @@ export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuf
                 // Process data rows (skip header row)
                 worksheet.eachRow((row, rowNumber) => {
                     if (rowNumber === 1) return; // Skip header row
+                    if (maxRows !== undefined && jsonData.length >= maxRows) return;
 
                     const rowData: any = {};
                     row.eachCell((cell, colNumber) => {
                         const header = headers[colNumber - 1] || `Column${colNumber}`;
-                        rowData[header] = resolveExcelCellValue(cell.value);
+                        rowData[header] = excelCellValue(cell);
                     });
 
                     // Only add row if it has data

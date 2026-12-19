@@ -1,0 +1,758 @@
+{
+  "version": 1,
+  "title": "Where students go to study abroad",
+  "subtitle": "Arrows: the chosen country's students going abroad (orange) and coming in (blue). Shading: the share of each country's higher-education students from abroad; switch to numbers for circles sized by students coming in or going abroad. Latest figures, 2019–2026",
+  "source": "UIS, November 2026 release; indicators 26637, OE.5T8.40510, MSEP.5T8, MOR.5T8.40510",
+  "view": {
+    "style": "light"
+  },
+  "data": {
+    "flows": {
+      "table": "student_flows"
+    },
+    "balance": {
+      "table": "student_balance"
+    }
+  },
+  "layers": [
+    {
+      "id": "countries",
+      "type": "regions",
+      "name": "Countries",
+      "data": "balance",
+      "key": "country_id",
+      "keyType": "iso3",
+      "opacity": 0.7,
+      "color": {
+        "field": {
+          "param": "share"
+        },
+        "method": "threshold",
+        "thresholds": [
+          1,
+          2.5,
+          5,
+          10,
+          20
+        ],
+        "scheme": "purples",
+        "suffix": "%"
+      },
+      "when": {
+        "param": "share",
+        "in": [
+          "from_abroad",
+          "studying_abroad"
+        ]
+      },
+      "tooltip": [
+        "country",
+        "coming_in",
+        "going_abroad",
+        "from_abroad",
+        "studying_abroad",
+        "latest_year"
+      ]
+    },
+    {
+      "id": "coming_in",
+      "type": "bubbles",
+      "name": "Countries",
+      "data": "balance",
+      "key": "country_id",
+      "keyType": "iso3",
+      "opacity": 0.45,
+      "color": {
+        "value": "#0069b4"
+      },
+      "size": {
+        "field": "coming_in",
+        "title": "Students coming in"
+      },
+      "when": {
+        "param": "share",
+        "in": [
+          "coming_in"
+        ]
+      },
+      "tooltip": [
+        "country",
+        "coming_in",
+        "going_abroad",
+        "from_abroad",
+        "studying_abroad",
+        "latest_year"
+      ]
+    },
+    {
+      "id": "going_abroad",
+      "type": "bubbles",
+      "name": "Countries",
+      "data": "balance",
+      "key": "country_id",
+      "keyType": "iso3",
+      "opacity": 0.45,
+      "color": {
+        "value": "#eb6608"
+      },
+      "size": {
+        "field": "going_abroad",
+        "title": "Students going abroad"
+      },
+      "when": {
+        "param": "share",
+        "in": [
+          "going_abroad"
+        ]
+      },
+      "tooltip": [
+        "country",
+        "coming_in",
+        "going_abroad",
+        "from_abroad",
+        "studying_abroad",
+        "latest_year"
+      ]
+    },
+    {
+      "id": "students",
+      "type": "flows",
+      "name": "Students",
+      "data": "flows",
+      "from": {
+        "key": "origin_id",
+        "keyType": "iso3"
+      },
+      "to": {
+        "key": "host_id",
+        "keyType": "iso3"
+      },
+      "filter": [
+        {
+          "field": "country",
+          "op": "==",
+          "value": {
+            "param": "country"
+          }
+        }
+      ],
+      "size": {
+        "field": "students"
+      },
+      "color": {
+        "field": "direction"
+      },
+      "direction": "arrow",
+      "tooltip": [
+        "origin",
+        "host",
+        "students",
+        "year"
+      ]
+    }
+  ],
+  "controls": [
+    {
+      "type": "select",
+      "param": "country",
+      "label": "Arrows for",
+      "value": "India",
+      "options": [
+        {
+          "value": "Afghanistan"
+        },
+        {
+          "value": "Albania"
+        },
+        {
+          "value": "Algeria"
+        },
+        {
+          "value": "Andorra"
+        },
+        {
+          "value": "Angola"
+        },
+        {
+          "value": "Argentina"
+        },
+        {
+          "value": "Armenia"
+        },
+        {
+          "value": "Australia"
+        },
+        {
+          "value": "Austria"
+        },
+        {
+          "value": "Azerbaijan"
+        },
+        {
+          "value": "Bahamas"
+        },
+        {
+          "value": "Bahrain"
+        },
+        {
+          "value": "Bangladesh"
+        },
+        {
+          "value": "Belarus"
+        },
+        {
+          "value": "Belgium"
+        },
+        {
+          "value": "Benin"
+        },
+        {
+          "value": "Bhutan"
+        },
+        {
+          "value": "Bolivia"
+        },
+        {
+          "value": "Bosnia and Herzegovina"
+        },
+        {
+          "value": "Botswana"
+        },
+        {
+          "value": "Brazil"
+        },
+        {
+          "value": "Brunei Darussalam"
+        },
+        {
+          "value": "Bulgaria"
+        },
+        {
+          "value": "Burkina Faso"
+        },
+        {
+          "value": "Burundi"
+        },
+        {
+          "value": "Cabo Verde"
+        },
+        {
+          "value": "Cambodia"
+        },
+        {
+          "value": "Cameroon"
+        },
+        {
+          "value": "Canada"
+        },
+        {
+          "value": "Central African Republic"
+        },
+        {
+          "value": "Chad"
+        },
+        {
+          "value": "Chile"
+        },
+        {
+          "value": "China"
+        },
+        {
+          "value": "Colombia"
+        },
+        {
+          "value": "Comoros"
+        },
+        {
+          "value": "Congo"
+        },
+        {
+          "value": "Costa Rica"
+        },
+        {
+          "value": "Croatia"
+        },
+        {
+          "value": "Cuba"
+        },
+        {
+          "value": "Cyprus"
+        },
+        {
+          "value": "Czechia"
+        },
+        {
+          "value": "Côte d'Ivoire"
+        },
+        {
+          "value": "DR Congo"
+        },
+        {
+          "value": "Denmark"
+        },
+        {
+          "value": "Djibouti"
+        },
+        {
+          "value": "Dominican Republic"
+        },
+        {
+          "value": "Ecuador"
+        },
+        {
+          "value": "Egypt"
+        },
+        {
+          "value": "El Salvador"
+        },
+        {
+          "value": "Eritrea"
+        },
+        {
+          "value": "Estonia"
+        },
+        {
+          "value": "Eswatini"
+        },
+        {
+          "value": "Ethiopia"
+        },
+        {
+          "value": "Fiji"
+        },
+        {
+          "value": "Finland"
+        },
+        {
+          "value": "France"
+        },
+        {
+          "value": "Gabon"
+        },
+        {
+          "value": "Gambia"
+        },
+        {
+          "value": "Georgia"
+        },
+        {
+          "value": "Germany"
+        },
+        {
+          "value": "Ghana"
+        },
+        {
+          "value": "Gibraltar"
+        },
+        {
+          "value": "Greece"
+        },
+        {
+          "value": "Guatemala"
+        },
+        {
+          "value": "Guinea"
+        },
+        {
+          "value": "Guinea-Bissau"
+        },
+        {
+          "value": "Haiti"
+        },
+        {
+          "value": "Honduras"
+        },
+        {
+          "value": "Hong Kong"
+        },
+        {
+          "value": "Hungary"
+        },
+        {
+          "value": "Iceland"
+        },
+        {
+          "value": "India"
+        },
+        {
+          "value": "Indonesia"
+        },
+        {
+          "value": "Iran"
+        },
+        {
+          "value": "Iraq"
+        },
+        {
+          "value": "Ireland"
+        },
+        {
+          "value": "Israel"
+        },
+        {
+          "value": "Italy"
+        },
+        {
+          "value": "Jamaica"
+        },
+        {
+          "value": "Japan"
+        },
+        {
+          "value": "Jordan"
+        },
+        {
+          "value": "Kazakhstan"
+        },
+        {
+          "value": "Kenya"
+        },
+        {
+          "value": "Kuwait"
+        },
+        {
+          "value": "Kyrgyzstan"
+        },
+        {
+          "value": "Laos"
+        },
+        {
+          "value": "Latvia"
+        },
+        {
+          "value": "Lebanon"
+        },
+        {
+          "value": "Lesotho"
+        },
+        {
+          "value": "Libya"
+        },
+        {
+          "value": "Liechtenstein"
+        },
+        {
+          "value": "Lithuania"
+        },
+        {
+          "value": "Luxembourg"
+        },
+        {
+          "value": "Macao"
+        },
+        {
+          "value": "Madagascar"
+        },
+        {
+          "value": "Malawi"
+        },
+        {
+          "value": "Malaysia"
+        },
+        {
+          "value": "Maldives"
+        },
+        {
+          "value": "Mali"
+        },
+        {
+          "value": "Malta"
+        },
+        {
+          "value": "Mauritania"
+        },
+        {
+          "value": "Mauritius"
+        },
+        {
+          "value": "Mexico"
+        },
+        {
+          "value": "Moldova"
+        },
+        {
+          "value": "Monaco"
+        },
+        {
+          "value": "Mongolia"
+        },
+        {
+          "value": "Montenegro"
+        },
+        {
+          "value": "Morocco"
+        },
+        {
+          "value": "Mozambique"
+        },
+        {
+          "value": "Myanmar"
+        },
+        {
+          "value": "Namibia"
+        },
+        {
+          "value": "Nepal"
+        },
+        {
+          "value": "Netherlands (Kingdom of the)"
+        },
+        {
+          "value": "New Zealand"
+        },
+        {
+          "value": "Nicaragua"
+        },
+        {
+          "value": "Niger"
+        },
+        {
+          "value": "Nigeria"
+        },
+        {
+          "value": "North Macedonia"
+        },
+        {
+          "value": "Norway"
+        },
+        {
+          "value": "Oman"
+        },
+        {
+          "value": "Pakistan"
+        },
+        {
+          "value": "Palestine"
+        },
+        {
+          "value": "Panama"
+        },
+        {
+          "value": "Papua New Guinea"
+        },
+        {
+          "value": "Paraguay"
+        },
+        {
+          "value": "Peru"
+        },
+        {
+          "value": "Philippines"
+        },
+        {
+          "value": "Poland"
+        },
+        {
+          "value": "Portugal"
+        },
+        {
+          "value": "Qatar"
+        },
+        {
+          "value": "Romania"
+        },
+        {
+          "value": "Russia"
+        },
+        {
+          "value": "Rwanda"
+        },
+        {
+          "value": "San Marino"
+        },
+        {
+          "value": "Sao Tome and Principe"
+        },
+        {
+          "value": "Saudi Arabia"
+        },
+        {
+          "value": "Senegal"
+        },
+        {
+          "value": "Serbia"
+        },
+        {
+          "value": "Singapore"
+        },
+        {
+          "value": "Slovakia"
+        },
+        {
+          "value": "Slovenia"
+        },
+        {
+          "value": "Somalia"
+        },
+        {
+          "value": "South Africa"
+        },
+        {
+          "value": "South Korea"
+        },
+        {
+          "value": "South Sudan"
+        },
+        {
+          "value": "Spain"
+        },
+        {
+          "value": "Sri Lanka"
+        },
+        {
+          "value": "Sudan"
+        },
+        {
+          "value": "Suriname"
+        },
+        {
+          "value": "Sweden"
+        },
+        {
+          "value": "Switzerland"
+        },
+        {
+          "value": "Syria"
+        },
+        {
+          "value": "Tajikistan"
+        },
+        {
+          "value": "Tanzania"
+        },
+        {
+          "value": "Thailand"
+        },
+        {
+          "value": "Timor-Leste"
+        },
+        {
+          "value": "Togo"
+        },
+        {
+          "value": "Trinidad and Tobago"
+        },
+        {
+          "value": "Tunisia"
+        },
+        {
+          "value": "Turkmenistan"
+        },
+        {
+          "value": "Türkiye"
+        },
+        {
+          "value": "UK"
+        },
+        {
+          "value": "US"
+        },
+        {
+          "value": "Uganda"
+        },
+        {
+          "value": "Ukraine"
+        },
+        {
+          "value": "United Arab Emirates"
+        },
+        {
+          "value": "Uruguay"
+        },
+        {
+          "value": "Uzbekistan"
+        },
+        {
+          "value": "Venezuela"
+        },
+        {
+          "value": "Vietnam"
+        },
+        {
+          "value": "Yemen"
+        },
+        {
+          "value": "Zambia"
+        },
+        {
+          "value": "Zimbabwe"
+        }
+      ]
+    },
+    {
+      "type": "select",
+      "param": "share",
+      "label": "Countries by",
+      "value": "from_abroad",
+      "options": [
+        {
+          "label": "Students from abroad (%)",
+          "value": "from_abroad"
+        },
+        {
+          "label": "Students studying abroad (%)",
+          "value": "studying_abroad"
+        },
+        {
+          "label": "Students coming in (number)",
+          "value": "coming_in"
+        },
+        {
+          "label": "Students going abroad (number)",
+          "value": "going_abroad"
+        }
+      ]
+    },
+    {
+      "type": "layers"
+    }
+  ],
+  "fields": {
+    "students": {
+      "semanticType": "Count",
+      "displayName": "Students"
+    },
+    "direction": {
+      "semanticType": "Category",
+      "displayName": "Direction",
+      "colors": {
+        "Coming in": "#0069b4",
+        "Going abroad": "#eb6608"
+      }
+    },
+    "from_abroad": {
+      "semanticType": "Percentage",
+      "unit": "%",
+      "displayName": "Students from abroad"
+    },
+    "studying_abroad": {
+      "semanticType": "Percentage",
+      "unit": "%",
+      "displayName": "Students studying abroad"
+    },
+    "latest_year": {
+      "semanticType": "Year",
+      "displayName": "Latest year with data"
+    },
+    "coming_in": {
+      "semanticType": "Count",
+      "displayName": "Coming in"
+    },
+    "going_abroad": {
+      "semanticType": "Count",
+      "displayName": "Going abroad"
+    },
+    "origin": {
+      "semanticType": "Country",
+      "displayName": "From"
+    },
+    "host": {
+      "semanticType": "Country",
+      "displayName": "Studying in"
+    },
+    "year": {
+      "semanticType": "Year",
+      "displayName": "Year"
+    }
+  }
+}
