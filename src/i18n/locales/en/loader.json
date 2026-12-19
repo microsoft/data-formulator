@@ -51,6 +51,12 @@
       "credentials_path": "/path/to/key.json",
       "location": "US"
     },
+    "world_bank": {
+      "countries": "World Bank economy codes",
+      "countries_hint": "Separate codes with commas. Use WLD for the world.",
+      "start_year": "First year (inclusive)",
+      "end_year": "Last year (inclusive)"
+    },
     "athena": {
       "aws_profile": "default",
       "aws_access_key_id": "Access key ID",
