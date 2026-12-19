@@ -225,9 +225,22 @@ def test_valid_account_formats_connect(account):
     assert connect.call_args.kwargs["account"] == account
 
 
+@pytest.mark.parametrize("pasted, account", [
+    ("xy12345.snowflakecomputing.com", "xy12345"),
+    ("myorg-myaccount.SnowflakeComputing.com", "myorg-myaccount"),
+    ("xy12345.us-east-1.aws.snowflakecomputing.com", "xy12345.us-east-1.aws"),
+])
+def test_a_pasted_host_name_connects_with_its_account_identifier(pasted, account):
+    from unittest.mock import Mock, patch
+    with patch("data_formulator.data_loader.snowflake_data_loader"
+               ".snowflake.connector.connect", return_value=Mock()) as connect:
+        SnowflakeDataLoader(_params(pasted))
+    assert connect.call_args.kwargs["account"] == account
+
+
 @pytest.mark.parametrize("account", [
     "https://xy12345.snowflakecomputing.com",
-    "xy12345.snowflakecomputing.com",
+    ".snowflakecomputing.com",
     "xy12345/path",
     "xy 12345",
     "xy12345..us-east-1",

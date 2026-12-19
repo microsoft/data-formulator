@@ -40,22 +40,25 @@ def _validate_connection_string_endpoints(connection_string: str) -> None:
     DefaultEndpointsProtocol / AccountName / EndpointSuffix when no
     explicit BlobEndpoint is present.
     """
-    parts: dict[str, str] = {}
+    # Every occurrence of a key is checked, not one value per key: the Azure SDK and this parser could
+    # otherwise pick different duplicates (e.g. a padded second ``BlobEndpoint``) and the check would see a
+    # harmless endpoint while the client connects to another.
+    pairs: list[tuple[str, str]] = []
     for segment in connection_string.split(";"):
         key, separator, value = segment.partition("=")
         if separator:
-            parts[key.strip().lower()] = value.strip()
-    for key in _CONNECTION_STRING_ENDPOINT_KEYS:
-        endpoint = parts.get(key)
-        if endpoint:
-            reject_cloud_metadata_host(endpoint)
+            pairs.append((key.strip().lower(), value.strip()))
+    for key, value in pairs:
+        if key in _CONNECTION_STRING_ENDPOINT_KEYS and value:
+            reject_cloud_metadata_host(value)
     # A present-but-empty BlobEndpoint counts as absent: the Azure SDK
     # treats it the same way and falls back to deriving the endpoint.
-    if not parts.get("blobendpoint") and parts.get("accountname"):
-        protocol = parts.get("defaultendpointsprotocol", "https")
-        suffix = parts.get("endpointsuffix", "core.windows.net")
-        reject_cloud_metadata_host(f"{protocol}://{parts['accountname']}.blob.{suffix}")
-
+    if not any(key == "blobendpoint" and value for key, value in pairs):
+        values = lambda name, default: [value for key, value in pairs if key == name] or [default]
+        for account in [value for key, value in pairs if key == "accountname"]:
+            for protocol in values("defaultendpointsprotocol", "https"):
+                for suffix in values("endpointsuffix", "core.windows.net"):
+                    reject_cloud_metadata_host(f"{protocol}://{account}.blob.{suffix}")
 
 class AzureBlobDataLoader(ExternalDataLoader):
     DISPLAY_NAME = "Azure Blob"

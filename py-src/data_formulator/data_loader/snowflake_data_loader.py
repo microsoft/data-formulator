@@ -135,9 +135,10 @@ class SnowflakeDataLoader(ExternalDataLoader):
 
         if not self.account:
             raise ValueError("Snowflake account is required")
-        if not _ACCOUNT_IDENT.match(self.account) or (
-            self.account.lower().endswith(".snowflakecomputing.com")
-        ):
+        # People often paste the host from their Snowflake URL; the connector wants only the identifier.
+        if self.account.lower().endswith(".snowflakecomputing.com"):
+            self.account = self.account[: -len(".snowflakecomputing.com")]
+        if not _ACCOUNT_IDENT.match(self.account):
             raise ValueError(
                 "Snowflake account must be an account identifier "
                 "(e.g. 'myorg-myaccount' or 'xy12345.us-east-1'), "

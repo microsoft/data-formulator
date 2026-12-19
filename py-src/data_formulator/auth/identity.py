@@ -99,7 +99,23 @@ def single_user_requested() -> bool:
     return os.environ.get("DF_SINGLE_USER", "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def session_cookie_secure() -> bool:
+    """Whether the session cookie is HTTPS-only: ``DF_SESSION_COOKIE_SECURE`` if set, else on unless single-user
+    local mode (often plain HTTP on localhost or a LAN, where a Secure cookie would not be kept)."""
+    setting = os.environ.get("DF_SESSION_COOKIE_SECURE", "").strip().lower()
+    if setting:
+        return setting in ("1", "true", "yes", "on")
+    return not is_local_mode()
+
+
 def configure_local_mode(app: Flask) -> None:
+    """Choose single-user localhost mode or anonymous mode when no AUTH_PROVIDER is set, and the session
+    cookie's Secure flag to match (see :func:`session_cookie_secure`)."""
+    _choose_local_mode(app)
+    app.config['SESSION_COOKIE_SECURE'] = session_cookie_secure()
+
+
+def _choose_local_mode(app: Flask) -> None:
     """Choose single-user localhost mode or anonymous mode when no AUTH_PROVIDER is set.
 
     Single-user mode treats every request as the machine's owner, so it applies

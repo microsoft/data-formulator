@@ -544,3 +544,15 @@ def test_connection_string_with_a_metadata_secondary_endpoint_is_rejected():
     with pytest.raises(ValueError, match="cloud instance metadata"):
         AzureBlobDataLoader({"account_name": "fixture", "container_name": "data",
                              "connection_string": connection_string})
+
+
+@pytest.mark.parametrize("connection_string", [
+    # The Azure SDK keeps the first BlobEndpoint; a padded duplicate must not hide it from the check.
+    "BlobEndpoint=http://169.254.169.254/; BlobEndpoint=https://safe.example;AccountName=a;AccountKey=a2V5",
+    "BlobEndpoint=https://safe.example;BlobEndpoint=http://169.254.169.254/;AccountName=a;AccountKey=a2V5",
+    "AccountName=acct;AccountKey=a2V5;EndpointSuffix=evil@169.254.169.254; EndpointSuffix=core.windows.net",
+])
+def test_connection_string_with_duplicate_keys_checks_every_value(connection_string):
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        AzureBlobDataLoader({"account_name": "a", "container_name": "data",
+                             "connection_string": connection_string})

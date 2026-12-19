@@ -53,6 +53,8 @@ def test_client_sends_the_bearer_token_to_the_configured_host(monkeypatch):
     assert calls[0][2]["headers"] == {"Authorization": "Bearer token"}
 
 
-def test_scheme_less_superset_url_defaults_to_https():
+def test_scheme_less_superset_url_defaults_to_http():
+    # Superset's own default (and a local install's) is plain HTTP on 8088; an explicit https:// is kept.
     loader = SupersetLoader({"url": "superset.test:8088", "access_token": "token"})
-    assert loader.url == "https://superset.test:8088"
+    assert loader.url == "http://superset.test:8088"
+    assert SupersetLoader({"url": "https://superset.test", "access_token": "token"}).url == "https://superset.test"
