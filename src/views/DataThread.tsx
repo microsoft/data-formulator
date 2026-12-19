@@ -2745,10 +2745,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     // Where each long thread breaks into sub-threads (the turns that start them), kept once made. Breaks made by the
     // column height (`df_thread_segments`) split nearly every request off, so those are dropped.
     const [threadBreaks, setThreadBreaks] = useState<Record<string, string[]>>({});
-    // Latest breaks, mirrored for the merge effect below: on a workspace
-    // switch the load effect updates this ref in the same effect pass,
-    // before the merge effect runs, so the merge never builds on the
-    // previous workspace's state.
+    // Mirrors threadBreaks for the merge effect, so it never merges into the previous workspace's breaks.
     const threadBreaksRef = useRef<Record<string, string[]>>({});
     // Breaks found during render; the effect below keeps them.
     const pendingBreaksRef = useRef<Record<string, string[]>>({});
@@ -2768,11 +2765,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         const pending = pendingBreaksRef.current;
         if (!workspaceId || !Object.keys(pending).length) return;
         pendingBreaksRef.current = {};
-        // Merging here (instead of inside the updater) keeps the
-        // storage write out of render-phase bookkeeping, where
-        // StrictMode may invoke an updater more than once. The merge
-        // builds on the ref, which the load effect has already updated
-        // in this same effect pass on a workspace switch.
+        // Merged here, not in a state updater: StrictMode may run an updater twice, and this writes storage.
         const next = { ...threadBreaksRef.current, ...pending };
         const own = Object.entries(next).filter(([key]) => key.startsWith(`${workspaceId}:`));
         localStorage.setItem(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
@@ -3259,10 +3252,7 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         const entryHeightUpdates: Record<string, number> = {};
         for (const element of threadScrollRef.current?.querySelectorAll<HTMLElement>('[data-thread-entry]') || []) {
             const key = element.dataset.threadEntry!;
-            // Skip already-measured entries before reading offsetHeight:
-            // the read forces a layout, and during streaming this loop
-            // runs on every render. The skip set is
-            // unchanged; only the order of the checks moved.
+            // Check the cheap skip first: reading offsetHeight forces a layout.
             if ((!relayout && key in measuredEntryHeights) || element.offsetHeight <= 0) continue;
             const style = getComputedStyle(element);
             const height = Math.ceil((element.offsetHeight + parseFloat(style.marginTop || '0') + parseFloat(style.marginBottom || '0')) / 24) * 24;
@@ -3275,9 +3265,6 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
             const key = element.dataset.threadFlowBlock;
             if (!key || !ids.length) continue;
             const known = measuredFlowBlocks[key];
-            // A known block can only update on a relayout, so skip it
-            // before the offsetHeight read forces a layout (same
-            // reordering as the entry loop above).
             if (known && !relayout) continue;
             if (element.offsetHeight <= 0) continue;
             if (!known || (Math.abs(known.height - element.offsetHeight) >= 12 || known.ids.join() !== ids.join())) {

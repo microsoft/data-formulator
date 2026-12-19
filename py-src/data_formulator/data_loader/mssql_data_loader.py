@@ -172,12 +172,8 @@ class MSSQLDataLoader(ExternalDataLoader):
         # When no database specified, connect to master for catalog browsing
         connect_db = self.database or "master"
 
-        # Every value interpolated into the connection string is a
-        # potential key injection: under the usual last-wins parsing, a
-        # database of "master;Encrypt=no" would override the Encrypt
-        # key set below it. Reject connection-string delimiters in all
-        # of them. The password is the exception, handled where it is
-        # interpolated, because real passwords may contain ';' or '}'.
+        # A ';' or brace in any value could inject connection-string keys (e.g. "master;Encrypt=no");
+        # passwords may contain them, so they are brace-quoted below instead.
         for param_name, param_value in (
             ("server", self.server),
             ("database", connect_db),
@@ -215,9 +211,7 @@ class MSSQLDataLoader(ExternalDataLoader):
         elif self.user or self.auth_path == "sql_auth":
             password = self.password
             if any(delimiter in password for delimiter in ";{}"):
-                # Brace-quote the value, the connection-string escape
-                # for values containing special characters, doubling
-                # any embedded closing brace.
+                # Brace-quote it, doubling any '}'.
                 password = "{" + password.replace("}", "}}") + "}"
             conn_str += f"Authentication=SqlPassword;UID={self.user};PWD={password};"
         else:

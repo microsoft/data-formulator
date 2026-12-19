@@ -29,11 +29,7 @@ def _dq(name: str) -> str:
     return _esc_id(name, '"')
 
 
-# Snowflake account identifiers: the org-account form
-# (``orgname-accountname``) or an account locator, optionally followed
-# by region and cloud segments (``xy12345.us-east-1.aws``). The
-# connector builds the host from this value, so anything outside this
-# shape (URL pieces, slashes, whitespace) is rejected up front.
+# An org-account name or account locator, optionally with region and cloud (xy12345.us-east-1.aws).
 _ACCOUNT_IDENT = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)*$")
 

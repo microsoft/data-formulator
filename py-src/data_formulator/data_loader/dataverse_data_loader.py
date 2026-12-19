@@ -453,12 +453,7 @@ class DataverseDataLoader(ExternalDataLoader):
         prefer = _PREFER_ANNOTATIONS + (f",odata.maxpagesize={page_size}" if page_size else "")
         for attempt in range(_MAX_RETRIES + 1):
             check_cancelled()
-            # Redirects are followed manually with a per-hop metadata
-            # check: the pre-check above validates only the first URL,
-            # so a redirect could otherwise send the request to a
-            # cloud-metadata host. The bearer token is a credential
-            # header, re-attached only while the host stays the
-            # environment's own.
+            # Follow redirects hop by hop: the pre-check above covers only the first URL.
             response = request_following_safe_redirects(
                 self._session, "GET", url, params=params,
                 timeout=_REQUEST_TIMEOUT_SECONDS,

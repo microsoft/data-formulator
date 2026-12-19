@@ -144,11 +144,7 @@ class MySQLDataLoader(ExternalDataLoader):
         Uses ST_AsText() for geometry types, CAST(... AS CHAR) for others.
         Returns '*' if no unsupported columns are found."""
         try:
-            # MySQL string literals treat backslash as an escape unless
-            # NO_BACKSLASH_ESCAPES is set, and _esc_str only doubles
-            # quotes: a value ending in a backslash would escape the
-            # closing quote and break out of the literal. Escape
-            # backslashes first.
+            # _esc_str only doubles quotes; a trailing backslash would still escape the closing quote.
             safe_schema = _esc_str(schema.replace("\\", "\\\\"))
             safe_table = _esc_str(table_name.replace("\\", "\\\\"))
             columns_query = f"""
@@ -165,9 +161,6 @@ class MySQLDataLoader(ExternalDataLoader):
             parts = []
             for _, r in cols_df.iterrows():
                 col, dtype = r['COLUMN_NAME'], r['DATA_TYPE'].lower()
-                # Column names come from the server and are data, not
-                # syntax: double any embedded backtick so a crafted
-                # column name cannot break out of the quoted identifier.
                 quoted_col = f"`{col.replace('`', '``')}`"
                 if dtype in self._GEOMETRY_TYPES:
                     parts.append(f"ST_AsText({quoted_col}) AS {quoted_col}")
@@ -205,11 +198,7 @@ class MySQLDataLoader(ExternalDataLoader):
         if not source_table:
             raise ValueError("source_table must be provided")
         
-        # Handle table names and build safe column list. Each dotted
-        # segment is quoted as an identifier (the structured path's
-        # approach in _structured_target); interpolating the raw value
-        # let a caller-supplied source_table inject SQL into the FROM
-        # clause.
+        # Quote each segment of source_table, as _structured_target does.
         if '.' in source_table:
             parts = source_table.split('.', 1)
             db_name = parts[0].strip('`')

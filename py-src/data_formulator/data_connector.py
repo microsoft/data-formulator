@@ -455,11 +455,8 @@ def _resolve_connector_with_key(data: dict[str, Any]) -> tuple[str, "DataConnect
     raise AppError(ErrorCode.CONNECTOR_ERROR, "Connector not found")
 
 
-# Connector parameters that name a network host or URL. Every loader's
-# host-naming parameter belongs here, whatever the loader calls it:
-# "domain" is Socrata, "server_hostname" is Databricks, and
-# "kusto_cluster" is Kusto. A loader that names its host differently and
-# is not listed here bypasses the cloud-metadata check entirely.
+# Connector parameters that name a network host or URL, under every loader's own name for it
+# (Socrata domain, Databricks server_hostname, Kusto kusto_cluster); unlisted names skip the metadata check.
 _HOST_PARAMS = (
     "host", "server", "endpoint", "url", "api_url",
     "domain", "server_hostname", "kusto_cluster",

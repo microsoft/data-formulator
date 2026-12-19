@@ -31,18 +31,9 @@ class SupersetClient:
 
     # -- HTTP -----------------------------------------------------------------
 
-    def _get(self, url: str, access_token: str | None, **kwargs: Any) -> Any:
+    def _request(self, method: str, url: str, access_token: str | None, **kwargs: Any) -> Any:
         return request_following_safe_redirects(
-            requests, "GET", url,
-            timeout=self.timeout,
-            credential_headers=self._headers(access_token) or None,
-            credential_host=urlsplit(self.base_url).hostname,
-            **kwargs,
-        )
-
-    def _post(self, url: str, access_token: str | None, **kwargs: Any) -> Any:
-        return request_following_safe_redirects(
-            requests, "POST", url,
+            requests, method, url,
             timeout=self.timeout,
             credential_headers=self._headers(access_token) or None,
             credential_host=urlsplit(self.base_url).hostname,
@@ -58,8 +49,8 @@ class SupersetClient:
         page_size: int = 100,
     ) -> dict:
         """Return datasets the current user can see (DatasourceFilter)."""
-        resp = self._get(
-            f"{self.base_url}/api/v1/dataset/",
+        resp = self._request(
+            "GET", f"{self.base_url}/api/v1/dataset/",
             access_token,
             params={
                 "q": f"(page:{page},page_size:{page_size})",
@@ -69,8 +60,8 @@ class SupersetClient:
         return resp.json()
 
     def get_dataset_detail(self, access_token: str, dataset_id: int) -> dict:
-        resp = self._get(
-            f"{self.base_url}/api/v1/dataset/{dataset_id}",
+        resp = self._request(
+            "GET", f"{self.base_url}/api/v1/dataset/{dataset_id}",
             access_token,
         )
         resp.raise_for_status()
@@ -87,8 +78,8 @@ class SupersetClient:
         endpoint is not available.
         """
         try:
-            resp = self._get(
-                f"{self.base_url}/api/v1/dataset/{dataset_id}/column",
+            resp = self._request(
+                "GET", f"{self.base_url}/api/v1/dataset/{dataset_id}/column",
                 access_token,
             )
             resp.raise_for_status()
@@ -98,8 +89,8 @@ class SupersetClient:
             return detail.get("columns", [])
 
     def get_dataset_distinct_values(self, access_token: str, column_name: str) -> dict:
-        resp = self._get(
-            f"{self.base_url}/api/v1/dataset/distinct/{quote(column_name, safe='')}",
+        resp = self._request(
+            "GET", f"{self.base_url}/api/v1/dataset/distinct/{quote(column_name, safe='')}",
             access_token,
         )
         resp.raise_for_status()
@@ -111,8 +102,8 @@ class SupersetClient:
         dataset_id: int,
         column_name: str,
     ) -> dict:
-        resp = self._get(
-            f"{self.base_url}/api/v1/datasource/table/{dataset_id}/column/{quote(column_name, safe='')}/values/",
+        resp = self._request(
+            "GET", f"{self.base_url}/api/v1/datasource/table/{dataset_id}/column/{quote(column_name, safe='')}/values/",
             access_token,
         )
         resp.raise_for_status()
@@ -131,24 +122,24 @@ class SupersetClient:
             f"order_direction:desc,"
             f"page:{page},page_size:{page_size})"
         )
-        resp = self._get(
-            f"{self.base_url}/api/v1/dashboard/?q={rison_q}",
+        resp = self._request(
+            "GET", f"{self.base_url}/api/v1/dashboard/?q={rison_q}",
             access_token,
         )
         resp.raise_for_status()
         return resp.json()
 
     def get_dashboard_datasets(self, access_token: str, dashboard_id: int) -> dict:
-        resp = self._get(
-            f"{self.base_url}/api/v1/dashboard/{dashboard_id}/datasets",
+        resp = self._request(
+            "GET", f"{self.base_url}/api/v1/dashboard/{dashboard_id}/datasets",
             access_token,
         )
         resp.raise_for_status()
         return resp.json()
 
     def get_dashboard_detail(self, access_token: str, dashboard_id: int) -> dict:
-        resp = self._get(
-            f"{self.base_url}/api/v1/dashboard/{dashboard_id}",
+        resp = self._request(
+            "GET", f"{self.base_url}/api/v1/dashboard/{dashboard_id}",
             access_token,
         )
         resp.raise_for_status()
@@ -174,8 +165,8 @@ class SupersetClient:
             "queries": queries,
             "result_format": result_format,
         }
-        resp = self._post(
-            f"{self.base_url}/api/v1/chart/data",
+        resp = self._request(
+            "POST", f"{self.base_url}/api/v1/chart/data",
             access_token,
             json=body,
         )

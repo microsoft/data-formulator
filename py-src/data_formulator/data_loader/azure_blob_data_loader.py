@@ -40,9 +40,7 @@ def _validate_connection_string_endpoints(connection_string: str) -> None:
     DefaultEndpointsProtocol / AccountName / EndpointSuffix when no
     explicit BlobEndpoint is present.
     """
-    # Every occurrence of a key is checked, not one value per key: the Azure SDK and this parser could
-    # otherwise pick different duplicates (e.g. a padded second ``BlobEndpoint``) and the check would see a
-    # harmless endpoint while the client connects to another.
+    # Check every occurrence of a key: the Azure SDK may use a different duplicate than the last one.
     pairs: list[tuple[str, str]] = []
     for segment in connection_string.split(";"):
         key, separator, value = segment.partition("=")

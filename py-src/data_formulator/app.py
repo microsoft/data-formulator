@@ -54,11 +54,7 @@ app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024  # 500 MB
 app.config['PERMANENT_SESSION_LIFETIME'] = 60 * 60 * 24 * 365
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-# Secure (HTTPS-only) unless the server runs in single-user local mode, which
-# configure_local_mode() decides once the listening host is known: the session
-# backs SSO and service-token flows, which must not travel over plain HTTP on a
-# deployment, while local and LAN instances are often plain HTTP.
-# DF_SESSION_COOKIE_SECURE=true|false overrides either way.
+# HTTPS-only except in single-user local mode (often plain HTTP); see identity.session_cookie_secure.
 from data_formulator.auth.identity import session_cookie_secure
 app.config['SESSION_COOKIE_SECURE'] = session_cookie_secure()
 

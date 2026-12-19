@@ -164,10 +164,7 @@ class SocrataDataLoader(ExternalDataLoader):
         self.dataset_id = str(params.get("dataset_id") or "").strip().lower()
         self._session = requests.Session()
         self._session.headers.update({"Accept": "application/json"})
-        # The app token is deliberately not a session header: a session
-        # header is re-sent on every redirect, including cross-origin
-        # ones. _request passes it per hop, for this portal's host only
-        # (see safe_http.get_following_safe_redirects).
+        # The app token is sent per request (see _request), never as a session header that redirects would carry.
         self._datasets: dict[str, tuple[list[_Column], dict[str, Any]]] = {}
 
     # -- HTTP -----------------------------------------------------------------
@@ -251,12 +248,7 @@ class SocrataDataLoader(ExternalDataLoader):
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         needle = (table_filter or "").strip()
         if self.dataset_id:
-            # Fetch the pinned dataset directly instead of scanning the
-            # catalog: the scan caps at _CATALOG_MAX_DATASETS, so a valid
-            # pin past that offset silently listed nothing. The entry is
-            # built from the same fields the catalog path uses (dataset
-            # name, description, updated instant), keeping the shape the
-            # catalog consumers already receive.
+            # Fetch a pinned dataset directly: the catalog scan stops at _CATALOG_MAX_DATASETS.
             _columns, info = self._dataset(self.dataset_id)
             metadata: dict[str, Any] = {"dataset_id": self.dataset_id}
             if info["name"] and info["name"] != self.dataset_id:

@@ -473,12 +473,7 @@ def open_workspace():
     from data_formulator.datalake.workspace import get_data_formulator_home
     import subprocess, platform
 
-    # Opening a file manager on the server and disclosing its home
-    # path are local-machine affordances. The backend check below is
-    # not a substitute: 'local' is the default backend and is also
-    # what anonymous hosted deployments run. The
-    # comparable routes (logs, model endpoints, browser) all gate on
-    # is_local_mode().
+    # A file manager on the server and its home path are for the person at that machine only.
     if not is_local_mode():
         raise AppError(ErrorCode.ACCESS_DENIED, "Workspace folder access is only available in local mode")
 

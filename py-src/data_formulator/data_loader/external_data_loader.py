@@ -142,51 +142,16 @@ class ConnectorParamError(ValueError):
         super().__init__(f"Missing required parameter(s): {names}")
 
 
-def reject_credentials_path_in_hosted_mode(params: dict[str, Any]) -> None:
-    """Refuse a user-supplied ``credentials_path`` outside local mode.
-
-    The path names a file on the server's filesystem. In a hosted
-    (multi-user) deployment, accepting it would let any user who can
-    create a connector make the server read arbitrary service-account
-    JSON files it can reach, and probe which paths exist. Hosted
-    deployments should authenticate as the server itself (application
-    default credentials / workload identity) instead. This mirrors the
-    local_folder loader, which is local-mode only for the same reason.
-    """
-    if not params.get("credentials_path"):
+def reject_server_side_param(params: dict[str, Any], name: str, instead: str) -> None:
+    """Refuse *name* outside single-user local mode: it would make the server use its own files or credentials
+    (a key file, an AWS profile) on the requesting user's behalf. *instead* says what to use there."""
+    if not params.get(name):
         return
     from data_formulator.auth.identity import is_local_mode
 
     if not is_local_mode():
-        raise ValueError(
-            "credentials_path is not available in hosted (multi-user) mode: "
-            "it would read a file from the server's filesystem. Use "
-            "application default credentials (the server's own identity) "
-            "for hosted deployments, or run in local mode."
-        )
-
-
-def reject_aws_profile_in_hosted_mode(params: dict[str, Any]) -> None:
-    """Refuse a user-supplied ``aws_profile`` outside local mode.
-
-    The profile name selects credentials from the server process's own
-    ``~/.aws/credentials`` and ``~/.aws/config``, including SSO profiles.
-    In a hosted (multi-user) deployment, accepting it would let any user
-    who can create a connector run queries as any AWS identity configured
-    for the server, and probe which profiles exist. Hosted deployments
-    should authenticate with credentials issued for the individual user.
-    """
-    if not params.get("aws_profile"):
-        return
-    from data_formulator.auth.identity import is_local_mode
-
-    if not is_local_mode():
-        raise ValueError(
-            "aws_profile is not available in hosted (multi-user) mode: "
-            "it would select credentials from the server's own AWS "
-            "configuration. Supply per-user AWS credentials, or run "
-            "in local mode."
-        )
+        raise ValueError(f"{name} is not available in hosted (multi-user) mode: it would use the server's own "
+                         f"files or credentials. {instead}")
 
 
 def _merge_source_metadata(

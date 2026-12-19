@@ -37,7 +37,6 @@ from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, Ca
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.data_loader.safe_http import get_following_safe_redirects
 from data_formulator.security.sanitize import sanitize_error_message
-from data_formulator.security.url_allowlist import reject_cloud_metadata_host
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +48,6 @@ _LOCAL_SCAN_MAX = 500_000      # rows read to compute a query locally when the p
 _MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
 _PREVIEW_BYTES = 1024 * 1024
 _MAX_RETRIES = 3
-_MAX_REDIRECTS = 5
 _USER_AGENT = "DataFormulator (+https://github.com/microsoft/data-formulator)"
 _RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
 _HIDDEN_FIELDS = {"_id", "_full_text"}
@@ -220,9 +218,6 @@ class CkanDataLoader(ExternalDataLoader):
         for attempt in range(_MAX_RETRIES + 1):
             check_cancelled()
             try:
-                # The token goes as a per-hop credential for the portal's
-                # host only, so a redirect cannot carry it elsewhere, and
-                # every redirect target is metadata-checked (as in _open).
                 response = get_following_safe_redirects(
                     self._session, url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS,
                     credential_headers={"Authorization": self.api_token} if self.api_token else None,
@@ -655,13 +650,7 @@ class CkanDataLoader(ExternalDataLoader):
         if pushed:
             params["filters"] = json.dumps(pushed)
         if bounded:
-            # datastore_search parses this mini-language server-side: it
-            # strips one pair of surrounding quotes, validates the field
-            # against the resource's known fields, and re-quotes it
-            # itself (_parse_sort_clause in CKAN's datastore backend).
-            # SQL-style quote doubling here would survive the strip as a
-            # doubled quote and fail validation, so the name goes in
-            # verbatim inside a single pair of quotes.
+            # datastore_search strips one pair of quotes and validates the name itself; doubling quotes would break it.
             sort = [f'"{item["column"]}" {"desc" if _text(item.get("dir")).lower() == "desc" else "asc"}'
                     for item in order]
             if has_id and limit > _PAGE_SIZE:
@@ -722,31 +711,21 @@ class CkanDataLoader(ExternalDataLoader):
         return self._run_duckdb(query, limit, lambda connection: self._register_file(connection, str(path)))
 
     def _open(self, url: str) -> requests.Response:
-        """GET a resource file, following redirects only to hosts that are not cloud metadata endpoints."""
-        portal = urllib.parse.urlparse(self.site_url)
-        for _ in range(_MAX_REDIRECTS + 1):
-            parsed = urllib.parse.urlparse(url)
-            if parsed.scheme not in ("http", "https"):
-                raise ValueError(f"Cannot download {url!r}: only http and https links can be read.")
-            reject_cloud_metadata_host(url)
-            # The token belongs to the portal; never send it to the other sites resources link to.
-            same_site = (parsed.scheme, parsed.netloc) == (portal.scheme, portal.netloc)
-            headers = {"Authorization": self.api_token} if self.api_token and same_site else None
-            try:
-                response = self._session.get(url, headers=headers, stream=True, allow_redirects=False,
-                                             timeout=_REQUEST_TIMEOUT_SECONDS)
-            except requests.RequestException as exc:
-                raise ValueError(f"Could not download {url}: {exc}") from exc
-            if response.is_redirect and response.headers.get("Location"):
-                url = urllib.parse.urljoin(url, response.headers["Location"])
-                response.close()
-                continue
-            if response.status_code >= 400:
-                response.close()
-                raise ValueError(f"Could not download {url} ({response.status_code}); the resource link may be "
-                                 "broken or need a login on its own site.")
-            return response
-        raise ValueError(f"Could not download {url}: too many redirects.")
+        """GET a resource file, following redirects only to hosts that are not cloud metadata endpoints. The token
+        belongs to the portal; it is never sent to the other sites resources link to."""
+        try:
+            response = get_following_safe_redirects(
+                self._session, url, stream=True, timeout=_REQUEST_TIMEOUT_SECONDS,
+                credential_headers={"Authorization": self.api_token} if self.api_token else None,
+                credential_host=urllib.parse.urlparse(self.site_url).hostname,
+            )
+        except requests.RequestException as exc:
+            raise ValueError(f"Could not download {url}: {exc}") from exc
+        if response.status_code >= 400:
+            response.close()
+            raise ValueError(f"Could not download {url} ({response.status_code}); the resource link may be "
+                             "broken or need a login on its own site.")
+        return response
 
     def _download(self, resource: dict[str, Any], *, head: bool = False) -> Path:
         """Download a resource file once per connection; ``head`` reads only its first lines."""
