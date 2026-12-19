@@ -154,23 +154,23 @@ def test_configuration_and_its_workflows_live_in_the_remote_store(blob_state, tm
 def test_two_replicas_saving_at_once_cannot_overwrite_each_other(blob_state, monkeypatch) -> None:
     from data_formulator import configuration
 
-    save = configuration.save_configuration
     real_write = AzureBlobStateStore.write
+    raced = False
 
     def racing_write(self, path, data, *, expected=state_store.ANY):
-        if path == "configuration.json" and not getattr(racing_write, "raced", False):
-            racing_write.raced = True
+        nonlocal raced
+        if path == "configuration.json" and not raced:
+            raced = True
             # Another replica saves between this save's read and its write.
             other = AzureBlobStateStore(blob_state)
-            other.write(path, json.dumps({"version": 1, "revision": 1, "overrides": {}}).encode(),
-                        expected=other.read(path).version if other.read(path) else None)
+            other.write(path, json.dumps({"version": 1, "revision": 1, "overrides": {}}).encode(), expected=None)
         return real_write(self, path, data, expected=expected)
 
     monkeypatch.setattr(AzureBlobStateStore, "write", racing_write)
     workflow = ("version: 1\nname: Team report\noverview: Review data\ndeliverables: [Report]\n"
                 "steps:\n  - id: review\n    instructions: Review data\n")
     with pytest.raises(configuration.ConfigurationConflict):
-        save({"workflows": {"server/team.yaml": {"content": workflow}}}, 0)
+        configuration.save_configuration({"workflows": {"server/team.yaml": {"content": workflow}}}, 0)
     # The losing save leaves nothing behind: the other replica's configuration, and no orphan workflow file.
     assert json.loads(blob_state.blobs["_server/configuration.json"][0])["overrides"] == {}
     assert not any(name.startswith("_server/workflows/") for name in blob_state.blobs)

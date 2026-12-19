@@ -227,35 +227,26 @@ _remote: dict[tuple, StateStore] = {}
 _remote_lock = threading.Lock()
 
 
-def _setting(cfg: dict, name: str, env: str, default: str = "") -> str:
-    return str(cfg.get(name) or os.environ.get(env, default)).strip()
-
-
 def state_backend() -> str:
-    from flask import current_app, has_app_context
-
-    cfg = current_app.config.get("CLI_ARGS", {}) if has_app_context() else {}
-    return _setting(cfg, "state_store", "DF_STATE_STORE", "local").lower() or "local"
+    return os.environ.get("DF_STATE_STORE", "").strip().lower() or "local"
 
 
 def get_state_store() -> StateStore:
-    from flask import current_app, has_app_context
-
     backend = state_backend()
     if backend == "local":
         return _LOCAL
     if backend != "azure_blob":
         raise ValueError(f"Unknown DF_STATE_STORE {backend!r}; use 'local' or 'azure_blob'.")
-    cfg = dict(current_app.config.get("CLI_ARGS", {}) if has_app_context() else {})
-    container = _setting(cfg, "state_blob_container", "DF_STATE_BLOB_CONTAINER")
-    if container:
-        cfg["azure_blob_container"] = container
-    prefix = _setting(cfg, "state_blob_prefix", "DF_STATE_BLOB_PREFIX", "_server/")
-    key = (cfg.get("azure_blob_connection_string") or os.environ.get("AZURE_BLOB_CONNECTION_STRING"),
-           cfg.get("azure_blob_account_url") or os.environ.get("AZURE_BLOB_ACCOUNT_URL"),
-           cfg.get("azure_blob_container") or os.environ.get("AZURE_BLOB_CONTAINER", "data-formulator"), prefix)
+    container = os.environ.get("DF_STATE_BLOB_CONTAINER", "").strip()
+    prefix = os.environ.get("DF_STATE_BLOB_PREFIX", "").strip() or "_server/"
     with _remote_lock:
-        if key not in _remote:
+        if (container, prefix) not in _remote:
+            from flask import current_app, has_app_context
             from data_formulator.workspace_factory import _build_azure_container_client
-            _remote[key] = AzureBlobStateStore(_build_azure_container_client(cfg), prefix)
-        return _remote[key]
+
+            # The account comes from the workspace blob settings (--azure-blob-* flags or their env variables).
+            cfg = dict(current_app.config.get("CLI_ARGS", {}) if has_app_context() else {})
+            if container:
+                cfg["azure_blob_container"] = container
+            _remote[(container, prefix)] = AzureBlobStateStore(_build_azure_container_client(cfg), prefix)
+        return _remote[(container, prefix)]

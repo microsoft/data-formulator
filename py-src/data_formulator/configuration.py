@@ -30,7 +30,10 @@ class ConfigurationConflict(ValueError):
 # Hosted (blob) state is re-read at most this often per process; a local file is read every time,
 # so a hand edit shows at once.
 _CONFIGURATION_MAX_AGE = 5.0
-_EMPTY_CONFIGURATION = {'version': 1, 'revision': 0, 'overrides': {}}
+
+
+def _empty_configuration() -> dict:
+    return {'version': 1, 'revision': 0, 'overrides': {}}
 
 
 def _store():
@@ -43,7 +46,7 @@ def _store():
 def _read_configuration_record(max_age: float = _CONFIGURATION_MAX_AGE) -> tuple[dict, str | None]:
     record = _store().read('configuration.json', max_age=max_age)
     if record is None:
-        return dict(_EMPTY_CONFIGURATION, overrides={}), None
+        return _empty_configuration(), None
     document = json.loads(record.data.decode('utf-8'))
     if (not isinstance(document, dict) or document.get('version') != 1
             or type(document.get('revision')) is not int or document['revision'] < 0):
