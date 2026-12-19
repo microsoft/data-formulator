@@ -142,18 +142,6 @@ class ConnectorParamError(ValueError):
         super().__init__(f"Missing required parameter(s): {names}")
 
 
-def reject_server_side_param(params: dict[str, Any], name: str, instead: str) -> None:
-    """Refuse *name* outside single-user local mode: it would make the server use its own files or credentials
-    (a key file, an AWS profile) on the requesting user's behalf. *instead* says what to use there."""
-    if not params.get(name):
-        return
-    from data_formulator.auth.identity import is_local_mode
-
-    if not is_local_mode():
-        raise ValueError(f"{name} is not available in hosted (multi-user) mode: it would use the server's own "
-                         f"files or credentials. {instead}")
-
-
 def _merge_source_metadata(
     table_metadata: "TableMetadata",
     source_meta: dict[str, Any],

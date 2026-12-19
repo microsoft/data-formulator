@@ -112,3 +112,34 @@ def test_every_host_naming_loader_param_is_checked_or_exempt():
                 if name not in data_connector._HOST_PARAMS and name not in _HOST_PARAM_EXEMPTIONS:
                     unchecked.append(f"{loader_type}.{name}")
     assert unchecked == []
+
+
+@pytest.mark.parametrize("params", [{"credentials_path": "/etc/service-account.json"}, {"aws_profile": "prod"}])
+def test_users_cannot_point_a_hosted_server_at_its_own_credentials(source, monkeypatch, params):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
+    with Flask(__name__).test_request_context():
+        with pytest.raises(AppError) as exc:
+            source._connect(params)
+    assert exc.value.code == ErrorCode.ACCESS_DENIED and "hosted" in exc.value.message
+    source._loader_class.assert_not_called()
+
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: True)
+    with Flask(__name__).test_request_context():
+        source._connect(params)
+    source._loader_class.assert_called_with(params)
+
+
+def test_an_administrators_server_credentials_work_on_a_hosted_server(source, monkeypatch):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
+    source._default_params = {"project_id": "p", "credentials_path": "/keys/sa.json"}
+    with Flask(__name__).test_request_context():
+        source._connect({"dataset": "sales"})
+    source._loader_class.assert_called_with({"project_id": "p", "credentials_path": "/keys/sa.json", "dataset": "sales"})
+
+
+def test_a_stored_server_credential_is_not_reconnected_on_a_hosted_server(source, monkeypatch):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
+    monkeypatch.setattr(source, "_vault_retrieve", lambda identity: {"aws_profile": "prod"})
+    monkeypatch.setattr(source, "_vault_delete", Mock())
+    assert source._try_auto_reconnect("user:test") is None
+    source._loader_class.assert_not_called()

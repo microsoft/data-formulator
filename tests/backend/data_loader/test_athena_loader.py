@@ -25,19 +25,6 @@ def _stub_session(monkeypatch, seen):
         create_session)
 
 
-def test_aws_profile_is_rejected_in_hosted_mode(monkeypatch):
-    calls = []
-    monkeypatch.setattr(
-        "data_formulator.data_loader.athena_data_loader.boto3.Session",
-        lambda **kwargs: calls.append(kwargs))
-    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
-
-    with pytest.raises(ValueError, match="hosted"):
-        AthenaDataLoader({"aws_profile": "server-side-profile",
-                          "output_location": "s3://bucket/out/"})
-    assert calls == []
-
-
 def test_aws_profile_still_works_in_local_mode(monkeypatch):
     seen = {}
     _stub_session(monkeypatch, seen)

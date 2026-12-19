@@ -463,6 +463,27 @@ _HOST_PARAMS = (
 )
 
 
+# Parameters that make the server use its own files or credentials. An administrator's connector settings may
+# set them; outside local mode a user's may not.
+_SERVER_SIDE_PARAMS = {
+    "credentials_path": "Use the server's application default credentials, or run in local mode.",
+    "aws_profile": "Enter AWS access keys, or run in local mode.",
+}
+
+
+def _reject_server_side_params(user_params: dict[str, Any]) -> None:
+    """Refuse user-supplied parameters that would use the server's own files or credentials, outside local mode."""
+    from data_formulator.auth.identity import is_local_mode
+
+    if is_local_mode():
+        return
+    for name, instead in _SERVER_SIDE_PARAMS.items():
+        if user_params.get(name):
+            raise AppError(ErrorCode.ACCESS_DENIED,
+                           f"{name} is not available in hosted (multi-user) mode: it would use the server's own "
+                           f"files or credentials. {instead}")
+
+
 def _reject_metadata_hosts(user_params: dict[str, Any]) -> None:
     """Refuse user-supplied hosts that reach cloud instance metadata (SSRF)."""
     from data_formulator.security.url_allowlist import reject_cloud_metadata_host
@@ -731,6 +752,7 @@ class DataConnector:
         configured_only = self._uses_configured_params()
         if not configured_only:
             _reject_metadata_hosts(user_params)
+            _reject_server_side_params(user_params)
         merged = dict(self._default_params) if configured_only else {**self._default_params, **user_params}
         self._inject_credentials(merged)
 
@@ -766,6 +788,12 @@ class DataConnector:
         if stored_params is None:
             # No vault creds — try SSO token exchange as last resort
             return self._try_sso_auto_connect(identity)
+        if not self._uses_configured_params():
+            try:
+                _reject_server_side_params(stored_params)
+            except AppError as exc:
+                logger.info("Not reconnecting '%s' for %s: %s", self._source_id, identity[:16], exc)
+                return None
 
         for attempt in range(_RECONNECT_MAX_ATTEMPTS):
             if attempt:
@@ -1293,6 +1321,7 @@ def discover_data_loader_options():
         params = dict(source._default_params) if configured_only else {**source._default_params, **stored, **supplied}
     if not configured_only:
         _reject_metadata_hosts(dict(data.get("params") or {}))
+        _reject_server_side_params(dict(data.get("params") or {}))
 
     try:
         options = loader_class.discover_param_options(param_name, params)

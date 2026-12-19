@@ -450,9 +450,6 @@ def test_params_and_auth_paths(monkeypatch):
 @pytest.mark.parametrize("exception", [DefaultCredentialsError("Not found"), OSError("Unreadable"), ValueError("Invalid")])
 @pytest.mark.parametrize("from_file", [True, False])
 def test_credential_errors_do_not_read_files(monkeypatch, exception, from_file):
-    # The credentials-file flow is local-mode only (see the hosted-mode
-    # rejection test below); pin local mode so this test exercises it.
-    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: True)
 
     def fail(*args, **kwargs):
         raise exception
@@ -491,18 +488,6 @@ def test_cancellation_prevents_the_report_request(ga4, monkeypatch):
     with pytest.raises(RuntimeError, match="cancelled"):
         ga4.query_data_as_arrow("123", {"columns": ["Country"]}, 10)
     assert all(method == "GET" for method, _, _ in ga4.requests)
-
-
-def test_credentials_path_is_rejected_in_hosted_mode(monkeypatch):
-    read = []
-    monkeypatch.setattr(
-        "data_formulator.data_loader.google_analytics_data_loader."
-        "service_account.Credentials.from_service_account_file",
-        lambda *args, **kwargs: read.append(args))
-    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
-    with pytest.raises(ValueError, match="hosted"):
-        _make(monkeypatch, credentials_path="/etc/passwd")
-    assert read == []
 
 
 def test_credentials_path_still_works_in_local_mode(monkeypatch):
