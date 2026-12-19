@@ -25,9 +25,7 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2 import service_account
 
 from data_formulator.data_loader import probe_utils
-from data_formulator.data_loader.external_data_loader import (
-    ExternalDataLoader,
-)
+from data_formulator.data_loader.external_data_loader import ExternalDataLoader
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.security.sanitize import sanitize_error_message
 
