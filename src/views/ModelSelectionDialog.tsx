@@ -247,6 +247,7 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
     const globalModels = useSelector((state: DataFormulatorState) => state.globalModels ?? []);
     const models = useSelector((state: DataFormulatorState) => state.models);
     const selectedModelId = useSelector((state: DataFormulatorState) => state.selectedModelId);
+    const identityMigrationPending = useSelector((state: DataFormulatorState) => state.identityMigrationPending);
     const testedModels = useSelector((state: DataFormulatorState) => state.testedModels);
     const config = useSelector((state: DataFormulatorState) => state.config);
 
@@ -474,6 +475,12 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
     };
 
     const startOpenRouterLogin = async () => {
+        // While the identity migration prompt is unresolved, a connect
+        // could be recorded under the pre-sign-in identity; wait for it.
+        if (identityMigrationPending) {
+            setOpenRouterError(t('model.migrationPending'));
+            return;
+        }
         cancelOpenRouterLogin();
         setOpenRouterError('');
         const popup = isDesktopApp ? null : window.open('', '_blank', 'popup,width=650,height=760');
@@ -693,6 +700,10 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
             : m.api_base == newApiBase && (m.api_key || '') == newApiKey && (m.api_version || '') == newApiVersion));
 
     let testModel = (model: ModelConfig) => {
+        if (identityMigrationPending) {
+            updateModelStatus(model, 'error', t('model.migrationPending'));
+            return;
+        }
         updateModelStatus(model, 'testing', "");
         apiRequest(getUrls().TEST_MODEL, {
             method: 'POST',
@@ -742,6 +753,10 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
     };
 
     const handleSaveModel = async () => {
+        if (identityMigrationPending) {
+            setNewModelError(t('model.migrationPending'));
+            return;
+        }
         if (onStageConnection) {
             if (!readyToTest || isAccountProvider) return;
             setIsAddingModel(true);

@@ -1484,6 +1484,7 @@
     "backToForm": "Kembali ke formulir",
     "mcpTitle": "Server MCP",
     "connectionFailed": "Koneksi gagal: {{error}}",
+    "migrationPending": "Selesaikan dulu perintah impor data, lalu hubungkan model.",
     "invalid": "File ini perlu diperbaiki: {{error}}",
     "unreadable": "File penyiapan ini tidak dapat dibaca ({{error}}). Perbaiki di sumbernya, atau minta agen.",
     "localCommand": "Menjalankan perintah di komputer Anda, di luar sandbox mana pun.",

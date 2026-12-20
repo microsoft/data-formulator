@@ -493,6 +493,8 @@ export interface DataFormulatorState {
         parentNodeId?: string } | null;
     /** A new workflow run was requested but the server has not reported its state yet. Transient. */
     workflowStarting: boolean;
+    /** An identity migration prompt (anonymous to signed-in) is unresolved: model connects and agent runs wait for it, so the connect and its first use land under one identity. Transient. */
+    identityMigrationPending: boolean;
     /**
      * Apps the agent wrote in this browser session that are repaired automatically if they fail when
      * they open, by file name, with the repairs already requested. Transient.
@@ -639,6 +641,7 @@ const initialState: DataFormulatorState = {
 
     analystChatPending: null,
     workflowStarting: false,
+    identityMigrationPending: false,
     appAutoFixes: {},
     connectorRefreshRequest: 0,
     agentHandoffRequest: null,
@@ -1480,6 +1483,8 @@ export const dataFormulatorSlice = createSlice({
                 testedModels: state.testedModels || [],
                 dataLoaderConnectParams: state.dataLoaderConnectParams || {},
                 serverConfig: state.serverConfig,
+                // Transient gate; a loaded session never starts gated.
+                identityMigrationPending: false,
 
                 // Restore from saved payload (backfill virtual for old states).
                 // Strip the legacy `attachedMetadata` field on the way in
@@ -2570,6 +2575,9 @@ export const dataFormulatorSlice = createSlice({
         setWorkflowStarting: (state, action: PayloadAction<boolean>) => {
             state.workflowStarting = action.payload;
         },
+        setIdentityMigrationPending: (state, action: PayloadAction<boolean>) => {
+            state.identityMigrationPending = action.payload;
+        },
         setWorkspaceTitle: (state, action: PayloadAction<string | null>) => {
             state.workspaceTitle = action.payload?.trim() || null;
         },
@@ -2795,6 +2803,7 @@ export const dataFormulatorSlice = createSlice({
             incoming.pendingTableLoads = [];
             incoming.tablesMissingData = [];
             incoming.workflowStarting = false;
+            incoming.identityMigrationPending = false;
             incoming.appAutoFixes = {};
             delete incoming.dataLoadingChatMessages;
             delete incoming.dataLoadingChatPending;

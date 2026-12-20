@@ -1484,6 +1484,7 @@
     "backToForm": "Back to form",
     "mcpTitle": "MCP servers",
     "connectionFailed": "Connection failed: {{error}}",
+    "migrationPending": "Finish the data import prompt first, then connect a model.",
     "invalid": "This file needs fixing: {{error}}",
     "unreadable": "This setup file can't be read ({{error}}). View its source to fix it, or ask the agent.",
     "localCommand": "Runs a command on your computer, outside any sandbox.",

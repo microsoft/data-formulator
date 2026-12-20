@@ -1484,6 +1484,7 @@
     "backToForm": "양식으로 돌아가기",
     "mcpTitle": "MCP 서버",
     "connectionFailed": "연결 실패: {{error}}",
+    "migrationPending": "먼저 데이터 가져오기 프롬프트를 완료한 뒤 모델을 연결하세요.",
     "invalid": "이 파일을 수정해야 합니다: {{error}}",
     "unreadable": "이 설정 파일을 읽을 수 없습니다({{error}}). 소스에서 수정하거나 에이전트에게 요청하세요.",
     "localCommand": "샌드박스 밖에서 컴퓨터의 명령을 실행합니다.",

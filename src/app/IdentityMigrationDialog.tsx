@@ -10,8 +10,15 @@
  * to move them into the authenticated user's workspace root.
  *
  * "Import" migrates anonymous workspaces into the authenticated user's
- * root.  "Start Fresh" simply switches identity without touching the
- * anonymous data — it remains on the server for future anonymous sessions.
+ * root.  "Start Fresh" declines the import and deletes the anonymous
+ * workspaces via the cleanup endpoint, so they do not prompt again on
+ * the next sign-in.
+ *
+ * Either way, finishing only resets the session-scoped Redux state.  The
+ * persisted store also holds the user's models and selected model, and a
+ * full purge destroyed them: the account connection itself survives in
+ * the server-side credential vault, but nothing re-added its model to
+ * the list, so the model had to be selected again after every prompt.
  */
 
 import { FC, useEffect, useState, useCallback } from "react";
@@ -29,7 +36,8 @@ import {
 import { useTranslation } from "react-i18next";
 import { getUrls } from "./utils";
 import { apiRequest } from "./apiClient";
-import { persistor } from "./store";
+import store, { persistor } from "./store";
+import { dfActions } from "./dfSlice";
 
 export interface MigrationDialogProps {
     oldBrowserId: string;
@@ -78,7 +86,11 @@ export const IdentityMigrationDialog: FC<MigrationDialogProps> = ({
 
     const finishMigration = useCallback(async () => {
         localStorage.setItem('df_identity_type', 'user');
-        await persistor.purge();
+        // Reset only the session-scoped state (resetState preserves the
+        // models, the selected model, and user settings), flush it to the
+        // persisted store, then reload under the signed-in identity.
+        store.dispatch(dfActions.resetState());
+        await persistor.flush();
         window.location.href = "/";
     }, []);
 
@@ -103,8 +115,12 @@ export const IdentityMigrationDialog: FC<MigrationDialogProps> = ({
     }, [sourceIdentity, t, cleanupAnonymous, finishMigration]);
 
     const handleFresh = useCallback(async () => {
+        // Declining the import deletes the anonymous workspaces so they
+        // do not trigger this prompt again.  Best-effort, like the
+        // post-import cleanup.
+        try { await cleanupAnonymous(); } catch { /* ignore */ }
         await finishMigration();
-    }, [finishMigration]);
+    }, [cleanupAnonymous, finishMigration]);
 
     if (loading || workspaceCount === 0) {
         return null;

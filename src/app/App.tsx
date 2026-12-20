@@ -1304,6 +1304,10 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
                 resolvedIdentity.type === 'user' &&
                 prevBrowserId
             ) {
+                // Until the migration prompt is settled, model connects and
+                // agent runs wait: a connect (or its first use) landing in
+                // this window can be recorded under the wrong identity.
+                dispatch(dfActions.setIdentityMigrationPending(true));
                 setMigrationBrowserId(prevBrowserId);
             }
 
@@ -1435,7 +1439,10 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
                 {migrationBrowserId && (
                     <IdentityMigrationDialog
                         oldBrowserId={migrationBrowserId}
-                        onDone={() => setMigrationBrowserId(null)}
+                        onDone={() => {
+                            dispatch(dfActions.setIdentityMigrationPending(false));
+                            setMigrationBrowserId(null);
+                        }}
                     />
                 )}
             </LayoutProvider>

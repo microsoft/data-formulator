@@ -803,6 +803,10 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         images: string[];
         files: { name: string; scratchPath: string }[];
     }) => {
+        // While the identity migration prompt is unresolved, agent runs
+        // wait: a run started in that window can miss the model connection
+        // recorded under the signed-in identity.
+        if ((currentStore.getState() as DataFormulatorState).identityMigrationPending) return;
         if (attachmentUploads > 0) return;
         const images = explicitAttachments?.images ?? attachedImages.map(image => image.url);
         const files = explicitAttachments?.files ?? attachedFiles;

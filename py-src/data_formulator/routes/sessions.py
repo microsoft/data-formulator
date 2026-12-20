@@ -596,8 +596,8 @@ def migrate_workspaces():
         except Exception as cleanup_err:
             logger.warning("Post-migrate cleanup failed (non-fatal): %s", cleanup_err)
         logger.info(
-            "Migrated %d workspace(s) from %s to %s",
-            len(moved), source_id, target_id,
+            "Migrated %d workspace(s) from %s to %s: %s",
+            len(moved), source_id, target_id, moved,
         )
         return json_ok({"moved": moved})
     except Exception as e:

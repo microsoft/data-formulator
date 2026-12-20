@@ -1484,6 +1484,7 @@
     "backToForm": "Volver al formulario",
     "mcpTitle": "Servidores MCP",
     "connectionFailed": "Error de conexión: {{error}}",
+    "migrationPending": "Primero complete el aviso de importación de datos y luego conecte un modelo.",
     "invalid": "Hay que corregir este archivo: {{error}}",
     "unreadable": "No se puede leer este archivo de configuración ({{error}}). Corrígelo en su código fuente o pídeselo al agente.",
     "localCommand": "Ejecuta un comando en tu equipo, fuera de cualquier sandbox.",

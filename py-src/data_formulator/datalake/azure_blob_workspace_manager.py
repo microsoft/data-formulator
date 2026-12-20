@@ -19,6 +19,7 @@ Layout (blob prefixes):
 import json
 import logging
 import shutil
+import time
 from datetime import datetime, timezone
 from typing import Optional, TYPE_CHECKING
 
@@ -102,6 +103,35 @@ class AzureBlobWorkspaceManager(WorkspaceManager):
             self._container.delete_blob(blob.name)
             count += 1
         return count
+
+    def _copy_blob(self, src_name: str, dest_name: str) -> None:
+        """Copy one blob within the container, server-side when possible.
+
+        Uses ``start_copy_from_url`` and waits for the copy to complete.
+        Clients without server-side copy (in-memory test doubles) fall
+        back to a download/upload round trip.
+        """
+        dest_client = self._container.get_blob_client(dest_name)
+        start_copy = getattr(dest_client, "start_copy_from_url", None)
+        if start_copy is None:
+            self._upload_blob(dest_name, self._download_blob(src_name))
+            return
+        source_client = self._container.get_blob_client(src_name)
+        start_copy(source_client.url)
+        for _ in range(120):
+            props = dest_client.get_blob_properties()
+            status = getattr(getattr(props, "copy", None), "status", None)
+            if status is None:
+                return
+            status = str(status).lower()
+            if status == "success":
+                return
+            if status in ("failed", "aborted"):
+                raise RuntimeError(
+                    f"Server-side copy of blob '{src_name}' {status}"
+                )
+            time.sleep(0.25)
+        raise RuntimeError(f"Server-side copy of blob '{src_name}' timed out")
 
     def _list_workspace_prefixes(self) -> list[str]:
         """List unique workspace ID prefixes under the user's workspaces root."""
@@ -316,6 +346,118 @@ class AzureBlobWorkspaceManager(WorkspaceManager):
             logger.info(f"Deleted Azure workspace '{workspace_id}' ({count} blobs)")
             return True
         return False
+
+    def move_workspaces_from(self, source_root) -> list[str]:
+        """Copy all workspaces from another manager's root into this one.
+
+        *source_root* is the source manager's root: for a blob source, its
+        blob prefix string (see :attr:`root`). Mirrors the local manager's
+        copy-then-delete semantics and merge rule:
+
+        - New workspaces are copied blob by blob (server-side copy).
+        - Existing workspaces are merged (see :meth:`_merge_workspace_blobs`).
+        - Source removal is best-effort; a failed delete is logged and the
+          leftover blobs can be removed later by ``delete_all_workspaces``
+          on the source manager.
+
+        Returns the list of workspace IDs that were copied/merged.
+        """
+        source_prefix = str(source_root).rstrip("/") + "/"
+        moved: list[str] = []
+        if source_prefix == self._blob_prefix:
+            return moved
+
+        source_ids: list[str] = []
+        seen: set[str] = set()
+        for blob in self._container.list_blobs(name_starts_with=source_prefix):
+            rel = blob.name[len(source_prefix):]
+            ws_id = rel.split("/")[0]
+            if ws_id and ws_id not in seen:
+                seen.add(ws_id)
+                source_ids.append(ws_id)
+
+        for ws_id in source_ids:
+            src_prefix = f"{source_prefix}{ws_id}/"
+            dest_prefix = self._ws_prefix(ws_id)
+            if self.workspace_exists(ws_id):
+                self._merge_workspace_blobs(src_prefix, dest_prefix)
+                logger.info("Merged workspace '%s' from %s", ws_id, source_prefix)
+            else:
+                for blob in list(self._container.list_blobs(name_starts_with=src_prefix)):
+                    rel = blob.name[len(src_prefix):]
+                    self._copy_blob(blob.name, f"{dest_prefix}{rel}")
+                logger.info("Copied workspace '%s' from %s", ws_id, source_prefix)
+
+            # Ensure the destination has workspace_meta.json (source may be legacy)
+            self._ensure_meta(ws_id)
+            moved.append(ws_id)
+
+            # Best-effort source removal, mirroring the local manager.
+            try:
+                self._delete_blobs_with_prefix(src_prefix)
+            except Exception as exc:
+                logger.warning(
+                    "Could not remove source workspace '%s' (will retry later): %s",
+                    ws_id, exc,
+                )
+
+        return moved
+
+    def _merge_workspace_blobs(self, src_prefix: str, dest_prefix: str) -> None:
+        """Merge blobs from the *src_prefix* workspace into *dest_prefix*.
+
+        Mirrors ``WorkspaceManager._merge_workspace``: data files are copied
+        only when missing at the destination, ``workspace.yaml`` tables are
+        merged by name, ``workspace_meta.json`` is copied only when missing,
+        and every other file (notably ``session_state.json``) stays as the
+        destination's version.
+        """
+        for blob in list(self._container.list_blobs(name_starts_with=src_prefix)):
+            rel = blob.name[len(src_prefix):]
+            dest_name = f"{dest_prefix}{rel}"
+            if rel.startswith("data/"):
+                if not self._blob_exists(dest_name):
+                    self._copy_blob(blob.name, dest_name)
+            elif rel == "workspace.yaml":
+                if self._blob_exists(dest_name):
+                    try:
+                        import yaml
+                        src_meta = yaml.safe_load(self._download_blob(blob.name)) or {}
+                        dest_meta = yaml.safe_load(self._download_blob(dest_name)) or {}
+                        src_tables = src_meta.get("tables", {})
+                        dest_tables = dest_meta.get("tables", {})
+                        for name, entry in src_tables.items():
+                            if name not in dest_tables:
+                                dest_tables[name] = entry
+                        dest_meta["tables"] = dest_tables
+                        self._upload_blob(
+                            dest_name,
+                            yaml.dump(dest_meta, allow_unicode=True, default_flow_style=False),
+                        )
+                    except Exception as exc:
+                        logger.warning("Failed to merge workspace.yaml: %s", exc)
+                else:
+                    self._copy_blob(blob.name, dest_name)
+            elif rel == WORKSPACE_META_FILENAME:
+                if not self._blob_exists(dest_name):
+                    self._copy_blob(blob.name, dest_name)
+
+    def delete_all_workspaces(self) -> int:
+        """Delete every workspace under this manager's blob prefix.
+
+        Returns the number of workspace entries deleted, matching the
+        local manager's count semantics.
+        """
+        seen: set[str] = set()
+        for blob in list(self._container.list_blobs(name_starts_with=self._blob_prefix)):
+            rel = blob.name[len(self._blob_prefix):]
+            top = rel.split("/")[0]
+            if top:
+                seen.add(top)
+            self._container.delete_blob(blob.name)
+        for ws_id in sorted(seen):
+            logger.info("Deleted workspace entry '%s' during cleanup", ws_id)
+        return len(seen)
 
     def rename_workspace(self, old_id: str, new_id: str):
         """Rename not supported for Azure Blob (no atomic rename for prefixes)."""

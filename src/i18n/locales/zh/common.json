@@ -1484,6 +1484,7 @@
     "backToForm": "返回表单",
     "mcpTitle": "MCP 服务器",
     "connectionFailed": "连接失败：{{error}}",
+    "migrationPending": "请先完成数据导入提示，然后再连接模型。",
     "invalid": "此文件需要修正：{{error}}",
     "unreadable": "无法读取此设置文件（{{error}}）。请在源文件中修正，或让代理处理。",
     "localCommand": "在你的电脑上运行命令，不在任何沙盒中。",

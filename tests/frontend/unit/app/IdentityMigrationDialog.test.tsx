@@ -5,9 +5,13 @@
  * migration prompt, and chooses either "Start Fresh" or "Import Data".
  *
  * Key behavioral requirements:
- * - "Start Fresh" must NOT delete anonymous workspace data
+ * - "Start Fresh" deletes the anonymous workspaces via cleanup-anonymous
+ *   (declining the import must not leave them to prompt again)
  * - "Start Fresh" must NOT show "Importing workspaces…"
  * - "Import Data" calls the migrate endpoint and shows progress
+ * - Finishing (either choice) resets only session-scoped state via
+ *   dfActions.resetState; it must NOT purge the persisted store, which
+ *   also holds the user's models and selected model
  */
 import React from "react";
 import "@testing-library/jest-dom/vitest";
@@ -19,7 +23,8 @@ import { render, screen, waitFor, act, fireEvent } from "@testing-library/react"
 // ---------------------------------------------------------------------------
 
 const mockFetchWithIdentity = vi.fn();
-const mockPurge = vi.fn(async () => {});
+const mockDispatch = vi.fn();
+const mockFlush = vi.fn(async () => {});
 
 vi.mock("../../../../src/app/utils", () => ({
     fetchWithIdentity: (...args: any[]) => mockFetchWithIdentity(...args),
@@ -27,7 +32,12 @@ vi.mock("../../../../src/app/utils", () => ({
 }));
 
 vi.mock("../../../../src/app/store", () => ({
-    persistor: { purge: () => mockPurge() },
+    default: { dispatch: (...args: any[]) => mockDispatch(...args), getState: () => ({}) },
+    persistor: { flush: () => mockFlush() },
+}));
+
+vi.mock("../../../../src/app/dfSlice", () => ({
+    dfActions: { resetState: () => ({ type: "dataFormulatorSlice/resetState" }) },
 }));
 
 vi.mock("react-i18next", () => ({
@@ -116,7 +126,7 @@ describe("Anonymous user logs in and sees migration dialog", () => {
 
 describe("User clicks 'Start Fresh'", () => {
 
-    it("does NOT call cleanup-anonymous (anonymous data preserved)", async () => {
+    it("calls cleanup-anonymous (declined data does not prompt again)", async () => {
         setupAnonymousWorkspaces(2);
 
         render(<IdentityMigrationDialog oldBrowserId="abc-123" onDone={vi.fn()} />);
@@ -130,9 +140,31 @@ describe("User clicks 'Start Fresh'", () => {
         });
 
         const calls = mockFetchWithIdentity.mock.calls.map((c: any[]) => c[0]);
-        expect(calls).not.toContainEqual(
+        expect(calls).toContainEqual(
             expect.stringContaining("cleanup-anonymous"),
         );
+    });
+
+    it("resets session state instead of purging the persisted store", async () => {
+        setupAnonymousWorkspaces(2);
+
+        render(<IdentityMigrationDialog oldBrowserId="abc-123" onDone={vi.fn()} />);
+
+        await waitFor(() => {
+            expect(screen.getByText("Start Fresh")).toBeInTheDocument();
+        });
+
+        await act(async () => {
+            fireEvent.click(screen.getByText("Start Fresh"));
+        });
+
+        await waitFor(() => {
+            expect(window.location.href).toBe("/");
+        });
+        expect(mockDispatch).toHaveBeenCalledWith(
+            { type: "dataFormulatorSlice/resetState" },
+        );
+        expect(mockFlush).toHaveBeenCalled();
     });
 
     it("does NOT call migrate endpoint", async () => {
