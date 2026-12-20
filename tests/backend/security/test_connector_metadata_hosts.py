@@ -1,6 +1,7 @@
 """User-supplied connector hosts must not reach cloud instance metadata (SSRF)."""
 from __future__ import annotations
 
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -143,3 +144,39 @@ def test_a_stored_server_credential_is_not_reconnected_on_a_hosted_server(source
     monkeypatch.setattr(source, "_vault_delete", Mock())
     assert source._try_auto_reconnect("user:test") is None
     source._loader_class.assert_not_called()
+
+
+@pytest.mark.parametrize("local, admin, shown", [(True, False, True), (False, True, True), (False, False, False)])
+def test_server_credential_fields_are_offered_only_to_those_who_may_set_them(monkeypatch, local, admin, shown):
+    from data_formulator.analyst.skills.configure import setup_files
+    from data_formulator.data_loader import DATA_LOADERS
+    from data_formulator.error_handler import register_error_handlers
+
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: local)
+    monkeypatch.setattr("data_formulator.routes.configurations.can_configure", lambda: admin)
+    app = Flask(__name__)
+    app.register_blueprint(data_connector.connectors_bp)
+    register_error_handlers(app)
+    loaders = {entry["type"]: entry for entry in app.test_client().get("/api/data-loaders").get_json()["data"]["loaders"]}
+    assert ("credentials_path" in {p["name"] for p in loaders["bigquery"]["params"]}) is shown
+    assert ("aws_profile" in {p["name"] for p in loaders["athena"]["params"]}) is shown
+
+    connector = data_connector.DataConnector(DATA_LOADERS["bigquery"], "bq", default_params={})
+    with app.test_request_context():
+        assert ("credentials_path" in {p["name"] for p in connector.get_frontend_config()["params_form"]}) is shown
+
+    # The agent's connection files follow the same rule, and say why.
+    content = json.dumps({"type": "bigquery", "params": {"project_id": "p", "credentials_path": "/keys/sa.json"}})
+    if shown:
+        setup_files.check("bq.connection.json", content)
+    else:
+        with pytest.raises(ValueError, match="administrator"):
+            setup_files.check("bq.connection.json", content)
+
+
+def test_an_administrator_may_connect_with_server_credentials_on_a_hosted_server(source, monkeypatch):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: False)
+    monkeypatch.setattr("data_formulator.routes.configurations.can_configure", lambda: True)
+    with Flask(__name__).test_request_context():
+        source._connect({"credentials_path": "/keys/sa.json"})
+    source._loader_class.assert_called_with({"credentials_path": "/keys/sa.json"})
