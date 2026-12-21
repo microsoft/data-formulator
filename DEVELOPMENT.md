@@ -1399,6 +1399,10 @@ EasyAuth platform feature as App Service, injecting the same
 `X-MS-CLIENT-PRINCIPAL-*` headers, so `AUTH_PROVIDER=azure_easyauth` applies
 unchanged).
 
+Signing in starts a separate identity: sessions made anonymously stay with that
+browser and are not moved into the account. To keep one, export it while
+anonymous and import it after signing in.
+
 ```env
 DF_MANAGED=true
 AUTH_PROVIDER=azure_easyauth

@@ -846,15 +846,7 @@
     "ssoErrorGeneric": "SSO-Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut oder kontaktieren Sie Ihren Administrator.",
     "sessionExpired": "Sitzung abgelaufen. Bitte melden Sie sich erneut an.",
     "silentRenewFailed": "Hintergrundaktualisierung des Tokens fehlgeschlagen. Weiterleitung zur Anmeldung…",
-    "migration": {
-      "title": "Vorherige Daten importieren?",
-      "description": "Sie haben zuvor anonym gearbeitet und haben {{count}} Arbeitsbereich(e) mit Daten. Möchten Sie diese in Ihr Konto importieren?",
-      "importButton": "Daten importieren",
-      "freshButton": "Neu starten",
-      "importing": "Arbeitsbereiche werden importiert…",
-      "success": "{{count}} Arbeitsbereich(e) erfolgreich importiert.",
-      "failed": "Import fehlgeschlagen: {{message}}"
-    }
+    "anonymousSessionsKept": "Sie sind angemeldet. Sitzungen von vor der Anmeldung bleiben bei diesem Browser, nicht in Ihrem Konto; um eine zu behalten, melden Sie sich ab, exportieren Sie sie und importieren Sie sie nach der Anmeldung."
   },
   "supersetPanel": {
     "datasets": "Datensätze",

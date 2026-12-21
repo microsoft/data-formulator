@@ -846,15 +846,7 @@
     "ssoErrorGeneric": "Error al iniciar sesión mediante SSO. Inténtalo de nuevo o contacta con el administrador.",
     "sessionExpired": "La sesión ha caducado. Vuelve a iniciar sesión.",
     "silentRenewFailed": "No se pudo actualizar el token en segundo plano. Redirigiendo al inicio de sesión…",
-    "migration": {
-      "title": "¿Importar datos anteriores?",
-      "description": "Antes trabajabas de forma anónima y tienes {{count}} espacio(s) de trabajo con datos. ¿Quieres importarlos a tu cuenta?",
-      "importButton": "Importar datos",
-      "freshButton": "Empezar de nuevo",
-      "importing": "Importando espacios de trabajo…",
-      "success": "Se importaron correctamente {{count}} espacio(s) de trabajo.",
-      "failed": "Error al importar: {{message}}"
-    }
+    "anonymousSessionsKept": "Has iniciado sesión. Las sesiones creadas antes de iniciar sesión se quedan en este navegador, no en tu cuenta; para conservar una, cierra sesión, expórtala e impórtala después de iniciar sesión."
   },
   "supersetPanel": {
     "datasets": "Conjuntos de datos",

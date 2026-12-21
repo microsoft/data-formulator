@@ -846,15 +846,7 @@
     "ssoErrorGeneric": "Falha ao iniciar sessão por SSO. Tente novamente ou contacte o administrador.",
     "sessionExpired": "A sessão expirou. Inicie sessão novamente.",
     "silentRenewFailed": "Falha ao atualizar o token em segundo plano. A redirecionar para o início de sessão…",
-    "migration": {
-      "title": "Importar dados anteriores?",
-      "description": "Anteriormente, trabalhou de forma anónima e tem {{count}} espaço(s) de trabalho com dados. Pretende importá-los para a sua conta?",
-      "importButton": "Importar dados",
-      "freshButton": "Começar de novo",
-      "importing": "A importar espaços de trabalho…",
-      "success": "{{count}} espaço(s) de trabalho importado(s) com sucesso.",
-      "failed": "Falha na importação: {{message}}"
-    }
+    "anonymousSessionsKept": "Você entrou. As sessões criadas antes de entrar ficam neste navegador, não na sua conta; para manter uma, saia, exporte-a e importe-a depois de entrar."
   },
   "supersetPanel": {
     "datasets": "Conjuntos de dados",

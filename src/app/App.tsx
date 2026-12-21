@@ -22,7 +22,6 @@ import { getBrowserId, generateUUID } from './identity';
 import type { AuthInfo } from './oidcConfig';
 import { OidcCallback } from './OidcCallback';
 import { AuthButton } from './AuthButton';
-import { IdentityMigrationDialog } from './IdentityMigrationDialog';
 
 import { red, purple, blue, brown, yellow, orange, } from '@mui/material/colors';
 import { palettes, defaultPaletteKey, paletteKeys, ink, paper, weight } from './tokens';
@@ -1209,7 +1208,6 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
 
     // Unified auth initialisation — driven by /api/auth/info and server IDENTITY
     const [authChecked, setAuthChecked] = useState(false);
-    const [migrationBrowserId, setMigrationBrowserId] = useState<string | null>(null);
     const serverConfig = useSelector((state: DataFormulatorState) => state.serverConfig);
 
     useEffect(() => {
@@ -1217,7 +1215,6 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
 
         (async () => {
             const prevType = localStorage.getItem('df_identity_type');
-            const prevBrowserId = localStorage.getItem('df_browser_id');
 
             let resolvedIdentity: { type: 'user' | 'browser' | 'local'; id: string; displayName?: string } | null = null;
 
@@ -1298,13 +1295,16 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
                 localStorage.setItem('df_browser_id', resolvedIdentity.id);
             }
 
-            // Detect anonymous → authenticated transition
-            if (
-                prevType === 'browser' &&
-                resolvedIdentity.type === 'user' &&
-                prevBrowserId
-            ) {
-                setMigrationBrowserId(prevBrowserId);
+            // Anonymous → signed in: the open session belongs to the browser identity, not the account, so start
+            // clean (models and settings are kept). Earlier sessions stay with the browser identity on the server.
+            if (prevType === 'browser' && resolvedIdentity.type === 'user') {
+                dispatch(dfActions.resetState());
+                dispatch(dfActions.addMessages({
+                    type: 'info',
+                    component: 'auth',
+                    timestamp: Date.now(),
+                    value: t('auth.anonymousSessionsKept'),
+                }));
             }
 
             setAuthChecked(true);
@@ -1431,12 +1431,6 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
                             />
                         )}
                     </>
-                )}
-                {migrationBrowserId && (
-                    <IdentityMigrationDialog
-                        oldBrowserId={migrationBrowserId}
-                        onDone={() => setMigrationBrowserId(null)}
-                    />
                 )}
             </LayoutProvider>
         </ThemeProvider>

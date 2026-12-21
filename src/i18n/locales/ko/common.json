@@ -846,15 +846,7 @@
     "ssoErrorGeneric": "SSO 로그인에 실패했습니다. 다시 시도하거나 관리자에게 문의해 주세요.",
     "sessionExpired": "세션이 만료되었습니다. 다시 로그인해 주세요.",
     "silentRenewFailed": "백그라운드 토큰 새로고침에 실패했습니다. 로그인 페이지로 리디렉션 중...",
-    "migration": {
-      "title": "이전 데이터를 가져오시겠습니까?",
-      "description": "이전에 익명으로 작업했으며 데이터가 있는 {{count}}개의 워크스페이스이 있습니다. 계정으로 가져오시겠습니까?",
-      "importButton": "데이터 가져오기",
-      "freshButton": "새로 시작",
-      "importing": "워크스페이스 가져오는 중...",
-      "success": "{{count}}개의 워크스페이스을 성공적으로 가져왔습니다.",
-      "failed": "가져오기 실패: {{message}}"
-    }
+    "anonymousSessionsKept": "로그인했습니다. 로그인 전에 만든 세션은 계정이 아니라 이 브라우저에 남습니다. 보관하려면 로그아웃한 뒤 내보내고, 로그인한 후 가져오세요."
   },
   "supersetPanel": {
     "datasets": "데이터 세트",

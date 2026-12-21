@@ -846,15 +846,7 @@
     "ssoErrorGeneric": "Échec de la connexion SSO. Veuillez réessayer ou contacter votre administrateur.",
     "sessionExpired": "Session expirée. Veuillez vous reconnecter.",
     "silentRenewFailed": "Échec du renouvellement du jeton en arrière-plan. Redirection vers la connexion…",
-    "migration": {
-      "title": "Importer les données précédentes ?",
-      "description": "Vous travailliez auparavant de manière anonyme et disposez de {{count}} espace(s) de travail contenant des données. Souhaitez-vous les importer dans votre compte ?",
-      "importButton": "Importer les données",
-      "freshButton": "Commencer depuis zéro",
-      "importing": "Importation des espaces de travail…",
-      "success": "{{count}} espace(s) de travail importé(s) avec succès.",
-      "failed": "Échec de l'importation : {{message}}"
-    }
+    "anonymousSessionsKept": "Vous êtes connecté. Les sessions créées avant la connexion restent dans ce navigateur, pas dans votre compte ; pour en garder une, déconnectez-vous, exportez-la, puis importez-la après vous être connecté."
   },
   "supersetPanel": {
     "datasets": "Jeux de données",
