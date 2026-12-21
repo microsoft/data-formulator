@@ -82,6 +82,13 @@ class ThemeStore:
     """The user's saved themes."""
 
     def __init__(self, user_home: Any):
+        self._user_home = user_home
+        # Hosted deployments keep the durable copy in the workspace
+        # backend; hydrate before the first read or write (no-op for
+        # local storage).
+        from data_formulator.datalake.user_home_sync import ensure_user_home_hydrated
+
+        ensure_user_home_hydrated(user_home)
         self._dir = ConfinedDir(user_home)
 
     def list(self) -> list[dict[str, Any]]:
@@ -110,10 +117,23 @@ class ThemeStore:
         if new and len(existing) >= MAX_THEMES:
             raise ValueError(f"Theme not saved: the library holds at most {MAX_THEMES} themes; remove one first.")
         self._dir.write_text(f"{THEME_DIR}/{theme['id']}.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
+        self._sync(theme["id"])
         return theme, new
 
     def delete(self, theme_id: str) -> bool:
         if not isinstance(theme_id, str) or not THEME_ID.match(theme_id) or not self._dir.exists(f"{THEME_DIR}/{theme_id}.json"):
             return False
         self._dir.unlink(f"{THEME_DIR}/{theme_id}.json")
+        self._sync(theme_id)
         return True
+
+    def _sync(self, theme_id: str) -> None:
+        """Sync a saved or deleted theme to the persistent store.
+
+        An upload failure raises OSError: the caller is told the change
+        is local-only rather than believing it persisted (hosted
+        deployments; a no-op for local storage).
+        """
+        from data_formulator.datalake.user_home_sync import sync_user_home_file
+
+        sync_user_home_file(self._user_home, f"{THEME_DIR}/{theme_id}.json")

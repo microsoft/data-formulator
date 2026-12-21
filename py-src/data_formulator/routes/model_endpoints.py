@@ -1022,7 +1022,13 @@ def list_provider_models():
 
 
 def _history_path(identity_id: str) -> Path:
-    return get_user_home(identity_id) / _FILENAME
+    path = get_user_home(identity_id) / _FILENAME
+    # Hosted deployments keep the durable copy in the workspace backend;
+    # hydrate before the first read or write (no-op for local storage).
+    from data_formulator.datalake.user_home_sync import ensure_user_home_hydrated
+
+    ensure_user_home_hydrated(path.parent)
+    return path
 
 
 def _sanitize_entry(value: object) -> dict[str, str]:
@@ -1063,12 +1069,20 @@ def _write_history(path: Path, entries: list[dict[str, str]]) -> None:
     finally:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
+    # An upload failure raises OSError: the caller is told the save is
+    # local-only rather than believing it persisted (hosted deployments).
+    from data_formulator.datalake.user_home_sync import sync_user_home_file
+
+    sync_user_home_file(path.parent, _FILENAME)
 
 
 @model_endpoints_bp.route("", methods=["GET"])
 def list_model_endpoints():
-    with _lock:
-        entries = _read_history(_history_path(get_identity_id()))
+    try:
+        with _lock:
+            entries = _read_history(_history_path(get_identity_id()))
+    except OSError as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     return json_ok(entries)
 
 
@@ -1077,11 +1091,14 @@ def remember_model_endpoint():
     if not request.is_json:
         raise AppError(ErrorCode.INVALID_REQUEST, "Invalid request format")
     entry = _sanitize_entry(request.get_json())
-    path = _history_path(get_identity_id())
-    with _lock:
-        entries = _read_history(path)
-        entries = [existing for existing in entries if existing != entry]
-        entries.insert(0, entry)
-        entries = entries[:_MAX_ENTRIES]
-        _write_history(path, entries)
+    try:
+        path = _history_path(get_identity_id())
+        with _lock:
+            entries = _read_history(path)
+            entries = [existing for existing in entries if existing != entry]
+            entries.insert(0, entry)
+            entries = entries[:_MAX_ENTRIES]
+            _write_history(path, entries)
+    except OSError as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     return json_ok(entry)

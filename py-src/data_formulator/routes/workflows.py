@@ -49,7 +49,11 @@ def context(require_workspace: bool = True):
     if require_workspace and not get_active_workspace_id():
         raise AppError(ErrorCode.INVALID_REQUEST, "Start a session before executing a workflow.")
     workspace = get_workspace(identity) if get_active_workspace_id() else None
-    return identity, WorkflowStore(get_user_home(identity)), workspace
+    try:
+        store = WorkflowStore(get_user_home(identity))
+    except OSError as exc:
+        raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
+    return identity, store, workspace
 
 
 def run_path(workspace, identifier: str) -> Path:
@@ -245,7 +249,7 @@ def save_instance():
             if scheduling:
                 scheduler.schedule_store().sync(identity, current_space(), path, schedule)
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         raise AppError(ErrorCode.INVALID_REQUEST, str(exc)) from exc
     return json_ok({"path": body["path"], "content_hash": content_hash, "content": content})
 

@@ -18,6 +18,11 @@ _PREFERENCES_LOCK = Lock()
 
 
 def disabled_connector_ids(user_home: Path | str) -> set[str]:
+    # Hosted deployments keep the durable copy in the workspace backend;
+    # hydrate before the read (no-op for local storage).
+    from data_formulator.datalake.user_home_sync import ensure_user_home_hydrated
+
+    ensure_user_home_hydrated(user_home)
     jail = ConfinedDir(user_home, mkdir=False)
     if not jail.exists(_PREFERENCES_FILE):
         return set()
@@ -58,3 +63,9 @@ def set_connector_enabled(
         finally:
             if temporary.exists():
                 temporary.unlink()
+        # An upload failure raises OSError: the caller is told the change
+        # is local-only rather than believing it persisted (hosted
+        # deployments; a no-op for local storage).
+        from data_formulator.datalake.user_home_sync import sync_user_home_file
+
+        sync_user_home_file(user_home, _PREFERENCES_FILE)
