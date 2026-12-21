@@ -246,6 +246,26 @@ def _enable_per_monitor_dpi() -> None:
         pass
 
 
+_DEFAULT_WINDOW_SIZE = (1440, 900)
+_MIN_WINDOW_SIZE = (960, 640)
+
+
+def _initial_window_size(webview_module) -> tuple[int, int]:
+    """VS Code's approach: a fixed default size (1440×900), shrunk to fit small screens.
+
+    Text size is not derived from this; the frontend picks it from the screen.
+    """
+    width, height = _DEFAULT_WINDOW_SIZE
+    try:
+        screen = webview_module.screens[0]
+        # Leave room for the menu bar, dock or taskbar, which the screen size includes.
+        width = min(width, screen.width - 48)
+        height = min(height, screen.height - 80)
+    except Exception:  # screen info is best-effort; fall back to the default
+        pass
+    return max(width, _MIN_WINDOW_SIZE[0]), max(height, _MIN_WINDOW_SIZE[1])
+
+
 def _run_self_test() -> int:
     """Exercise sandbox execution inside a packaged build.
 
@@ -407,12 +427,13 @@ def run_desktop() -> None:
 
         # Show a lightweight loading page first so the user gets feedback while
         # the heavy backend imports and the Flask server start up.
+        width, height = _initial_window_size(webview)
         window = webview.create_window(
             "Data Formulator",
             html=_LOADING_HTML,
-            width=1440,
-            height=900,
-            min_size=(960, 640),
+            width=width,
+            height=height,
+            min_size=_MIN_WINDOW_SIZE,
         )
         threading.Thread(
             target=_activate_window,

@@ -13,10 +13,11 @@
     "llmAuthFailed": "Autentikasi gagal — silakan periksa kunci API Anda",
     "llmRateLimit": "Batas laju terlampaui — silakan tunggu dan coba lagi",
     "llmContextTooLong": "Masukan terlalu panjang — silakan kurangi ukuran data atau panjang perintah",
+    "llmOutputLimit": "Balasan model terlalu panjang dan terpotong — coba lagi atau minta lebih sedikit sekaligus.",
     "llmModelNotFound": "Model tidak ditemukan — silakan periksa nama model",
     "llmTimeout": "Permintaan kedaluwarsa — silakan periksa konektivitas dan coba lagi",
     "llmServiceError": "Layanan model mengembalikan kesalahan — silakan coba lagi nanti",
-    "llmContentFiltered": "Permintaan diblokir oleh filter keamanan konten",
+    "llmContentFiltered": "Filter konten model memblokir permintaan ini. Filter ini terkadang menandai permintaan yang tidak berbahaya — coba lagi atau ubah susunan kata.",
     "llmUnknownError": "Permintaan model gagal",
 
     "connectorAuthFailed": "Autentikasi sumber data gagal",

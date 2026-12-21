@@ -634,7 +634,8 @@ export const DataFormulatorFC = ({ }) => {
 
     // The user's chosen column *count*, not a pixel width — so a window resize
     // preserves their intent instead of carrying a stale pixel value around.
-    // Cleared when the width class changes, handing control back to the default.
+    // A choice: the column cap may hold it back while space is short, but a
+    // resize never erases it, so the drag returns when the room does.
     const [userColumns, setUserColumns] = useState<number | null>(null);
     // Read by the drag handler, which runs before `columnCap` is in scope.
     const columnCapRef = useRef(MAX_THREAD_COLUMNS);
@@ -706,14 +707,6 @@ export const DataFormulatorFC = ({ }) => {
         userColumns ?? defaultThreadColumns(widthClass, threadColumnDemand, splitWidth, tokens),
         columnCap,
     );
-
-    // A new width class re-asserts the default; within a class the drag sticks.
-    const prevWidthClassRef = useRef(widthClass);
-    useEffect(() => {
-        if (prevWidthClassRef.current === widthClass) return;
-        prevWidthClassRef.current = widthClass;
-        setUserColumns(null);
-    }, [widthClass]);
 
     // Hold the thread pane at exactly `threadPaneWidth(preferredColumns)`.
     //
@@ -1452,7 +1445,7 @@ export const DataFormulatorFC = ({ }) => {
                             <Typography variant="h4" sx={{mt: 3, fontSize: 28, letterSpacing: '0.02em'}}>
                                 {t('landing.firstSelectModelPrefix')} <ModelSelectionButton appearance="inline" />
                             </Typography>
-                            <Typography color="text.secondary" variant="body1" sx={{mt: 2, width: 600, maxWidth: '100%'}}>{t('landing.modelTip')}</Typography>
+                            <Typography color="text.secondary" variant="body2" sx={{mt: 2, width: 600, maxWidth: '100%'}}>{t('landing.modelTip')}</Typography>
                         </Box>
                         {footer}
                     </Box>

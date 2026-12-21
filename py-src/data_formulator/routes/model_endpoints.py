@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import os
 import secrets
 import subprocess
@@ -43,9 +44,9 @@ def enforce_user_model_creation_policy():
         'model_endpoints.start_copilot_connection',
         'model_endpoints.poll_copilot_connection',
         'model_endpoints.start_chatgpt_connection',
-        'model_endpoints.poll_chatgpt_connection',
         'model_endpoints.start_openrouter_connection',
         'model_endpoints.openrouter_connection_callback',
+        'model_endpoints.list_provider_models',
     } and user_models_disabled():
         raise AppError(ErrorCode.ACCESS_DENIED, 'Custom models are disabled. Select a server-configured model.')
 
@@ -53,7 +54,7 @@ def enforce_user_model_creation_policy():
 _FILENAME = "model_endpoints.json"
 _MAX_ENTRIES = 20
 _MAX_FIELD_LENGTH = 2048
-_FIELDS = ("endpoint", "model", "small_model", "api_base", "api_version", "auth_mode")
+_FIELDS = ("endpoint", "model", "api_base", "api_version", "auth_mode")
 _lock = threading.Lock()
 _OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 _CONNECTION_KEY = "model-connection:openrouter"
@@ -421,151 +422,257 @@ def resolve_model_connection(model_config: dict) -> dict:
     return {**model_config, "api_key": stored["api_key"], "api_base": _OPENROUTER_BASE}
 
 
-def _chatgpt_post(url: str, payload: dict, *, form: bool = False, pending: bool = False) -> dict:
+# ── ChatGPT: Sign in with ChatGPT (open-source plan usage) ──────────────
+# https://developers.openai.com/siwc/token-sharing-open-source/sign-in
+# First sign-in registers this installation as its own client with
+# `dynamic_agent_client`; OpenAI returns an issued client ID that every later
+# sign-in for that account reuses. The browser returns to a loopback callback
+# on this server, so this works only when Data Formulator runs locally.
+# Inference goes to the public Responses API with store=false and stream=true.
+
+_SIWC_ISSUER = "https://auth.openai.com"
+_SIWC_AUTHORIZE_URL = _SIWC_ISSUER + "/api/accounts/authorize"
+_SIWC_TOKEN_URL = _SIWC_ISSUER + "/api/accounts/oauth/token"
+_SIWC_JWKS_URL = _SIWC_ISSUER + "/.well-known/jwks.json"
+SIWC_API_BASE = "https://api.openai.com/v1"
+_SIWC_SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+_SIWC_PLAN_SCOPE = "chatgpt.tokens.use.direct"
+# OpenAI fixes the loopback path; only the port may vary. In the local app nothing
+# else serves /auth/callback (DF's own OIDC callback exists only in backend-OIDC mode).
+_SIWC_CALLBACK_PATH = "/auth/callback"
+_SIWC_AGENT_NAME = "Data Formulator"
+_SIWC_REGISTRATION_KEY = "model-connection-registration:chatgpt"
+_SIWC_REGISTRATION_VERSION = 2
+_siwc_jwks_client = None
+_siwc_logger = logging.getLogger("data_formulator.chatgpt_sign_in")
+
+
+def _siwc_redirect_uri(origin: str) -> str:
+    """Loopback callback on this server: OpenAI accepts only http://127.0.0.1 with a varying port."""
+    parsed = urlsplit(_callback_origin(origin))
+    if not is_local_mode() or parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise AppError(ErrorCode.ACCESS_DENIED, "Sign in with ChatGPT works only in the local Data Formulator app.")
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    return f"http://127.0.0.1:{port}{_SIWC_CALLBACK_PATH}"
+
+
+def _siwc_token_request(payload: dict) -> dict:
     try:
-        response = http.post(url, **({"data": payload} if form else {"json": payload}),
+        response = http.post(_SIWC_TOKEN_URL, data={**payload, "resource": SIWC_API_BASE},
                              timeout=20, allow_redirects=False)
-        if pending and response.status_code in (403, 404):
-            return {}
         if response.status_code in (400, 401, 403):
-            raise AppError(ErrorCode.AUTH_REQUIRED, "ChatGPT authorization was rejected. Enable device-code login in ChatGPT settings and reconnect.")
+            # The error body names the rejected field; the fingerprint shows what was sent, without secrets.
+            sent = {key: (value if key in ("grant_type", "client_id", "redirect_uri") else f"<{len(value)} chars>")
+                    for key, value in payload.items()}
+            _siwc_logger.warning("ChatGPT token request rejected: HTTP %s %s; sent %s",
+                                 response.status_code, response.text[:500], sent)
+            raise AppError(ErrorCode.AUTH_REQUIRED, "ChatGPT sign-in expired. Sign in with ChatGPT again.")
         if response.status_code != 200:
-            raise ValueError("Authorization unavailable")
+            raise ValueError(f"Token endpoint HTTP {response.status_code}")
         result = response.json()
-        if not isinstance(result, dict):
-            raise ValueError("Invalid response")
+        if not isinstance(result, dict) or not isinstance(result.get("access_token"), str):
+            raise ValueError("Token response has no access token")
         return result
     except (http.RequestException, ValueError):
         raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Could not contact ChatGPT. Try again.") from None
 
 
-def _chatgpt_tokens(result: dict, previous: dict | None = None) -> dict:
-    from litellm.llms.chatgpt.authenticator import Authenticator
+def _siwc_claims(id_token: str, client_id: str, nonce: str | None = None) -> dict:
+    """Verify an ID token's signature, issuer, audience, expiry and (on sign-in) nonce."""
+    import jwt
 
-    if not isinstance(result.get("access_token"), str) or not result["access_token"]:
+    global _siwc_jwks_client
+    try:
+        if _siwc_jwks_client is None:
+            _siwc_jwks_client = jwt.PyJWKClient(_SIWC_JWKS_URL, cache_keys=True)
+        key = _siwc_jwks_client.get_signing_key_from_jwt(id_token).key
+        claims = jwt.decode(id_token, key, algorithms=["RS256"], audience=client_id, issuer=_SIWC_ISSUER)
+    except jwt.PyJWTError as error:
+        _siwc_logger.warning("ChatGPT ID token rejected: %s: %s", type(error).__name__, error)
+        raise AppError(ErrorCode.AUTH_REQUIRED, "ChatGPT sign-in could not be verified. Try again.") from None
+    if (nonce is not None and claims.get("nonce") != nonce) or not isinstance(claims.get("sub"), str):
+        _siwc_logger.warning("ChatGPT ID token rejected: nonce %s, subject %s",
+                             "matches" if claims.get("nonce") == nonce else "missing or different",
+                             "present" if isinstance(claims.get("sub"), str) else "missing")
+        raise AppError(ErrorCode.AUTH_REQUIRED, "ChatGPT sign-in could not be verified. Try again.")
+    return claims
+
+
+def _siwc_credentials(tokens: dict, previous: dict | None = None) -> dict:
+    scopes = (tokens.get("scope") or " ".join((previous or {}).get("scopes", []))).split()
+    expires_in = tokens.get("expires_in")
+    if not isinstance(expires_in, (int, float)) or expires_in <= 60:
         raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Invalid ChatGPT credentials")
-    parser = object.__new__(Authenticator)
-    record = parser._build_auth_record({**(previous or {}), **result})
-    if (not record.get("refresh_token") or not record.get("account_id")
-            or not isinstance(record.get("expires_at"), (int, float))
-            or record["expires_at"] <= time.time() + 60):
+    refresh = tokens.get("refresh_token") or (previous or {}).get("refresh_token")
+    if not isinstance(refresh, str) or not refresh:
         raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Invalid ChatGPT credentials")
-    return record
+    return {"access_token": tokens["access_token"], "refresh_token": refresh,
+            "expires_at": time.time() + expires_in, "scopes": scopes}
 
 
 def _chatgpt_connection_details(stored: dict) -> dict:
-    from litellm.llms.chatgpt.authenticator import Authenticator
+    label = next((value for value in (stored.get("email"), stored.get("name"))
+                  if isinstance(value, str) and value.strip()), None)
+    return {"settings_url": "https://chatgpt.com/#settings", "account_label": label}
 
-    claims = object.__new__(Authenticator)._decode_jwt_claims(stored.get("id_token") or "")
-    claims = claims if isinstance(claims, dict) else {}
-    account_label = next((value.strip() for value in (
-        claims.get("email"), claims.get("name"), stored.get("account_id"),
-    ) if isinstance(value, str) and value.strip()), None)
-    return {"settings_url": "https://chatgpt.com/#settings", "account_label": account_label}
+
+def _siwc_connection(stored: dict | None) -> dict | None:
+    """A connection from this sign-in flow; credentials from the retired device-code flow don't count."""
+    return stored if stored and stored.get("client_id") and stored.get("subject") else None
 
 
 def _resolve_chatgpt_connection(model_config: dict) -> dict:
-    from litellm.llms.chatgpt.common_utils import CHATGPT_CLIENT_ID, CHATGPT_OAUTH_TOKEN_URL
-
     if (model_config.get("endpoint") != "chatgpt" or model_config.get("connection_id") != "chatgpt"
             or any(model_config.get(field) for field in ("api_base", "api_key", "api_version"))):
         raise AppError(ErrorCode.ACCESS_DENIED, "Invalid model connection configuration")
     with _connection_lock():
         vault = _connection_vault()
         identity = get_identity_id()
-        stored = vault.retrieve(identity, _CHATGPT_CONNECTION_KEY)
+        stored = _siwc_connection(vault.retrieve(identity, _CHATGPT_CONNECTION_KEY))
         if not stored:
-            raise AppError(ErrorCode.AUTH_REQUIRED, "Connect ChatGPT in Select Model")
-        if stored.get("expires_at", 0) <= time.time() + 60:
-            tokens = _chatgpt_post(CHATGPT_OAUTH_TOKEN_URL, {
-                "client_id": CHATGPT_CLIENT_ID, "grant_type": "refresh_token",
-                "refresh_token": stored["refresh_token"],
-            }, form=True)
-            stored.update(_chatgpt_tokens(tokens, stored))
+            raise AppError(ErrorCode.AUTH_REQUIRED, "Sign in with ChatGPT in Select Model")
+        if stored["expires_at"] <= time.time() + 60:
+            tokens = _siwc_token_request({"grant_type": "refresh_token", "client_id": stored["client_id"],
+                                          "refresh_token": stored["refresh_token"]})
+            stored.update(_siwc_credentials(tokens, stored))
             vault.store(identity, _CHATGPT_CONNECTION_KEY, stored)
-    return {**model_config, "api_key": stored["access_token"],
-            "chatgpt_account_id": stored["account_id"], "api_type": "responses"}
+        if _SIWC_PLAN_SCOPE not in stored["scopes"]:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "Allow ChatGPT plan usage for Data Formulator, then sign in again.")
+    # The public Responses API, authorized by the user's OAuth token; every request streams.
+    return {**model_config, "endpoint": "openai", "api_key": stored["access_token"],
+            "api_base": SIWC_API_BASE, "api_type": "responses", "stream_only": True}
 
 
 @model_endpoints_bp.route("/connections/chatgpt/start", methods=["POST"])
 def start_chatgpt_connection():
-    from litellm.llms.chatgpt.common_utils import CHATGPT_CLIENT_ID, CHATGPT_DEVICE_CODE_URL, CHATGPT_DEVICE_VERIFY_URL
-
-    _connection_body()
-    vault, identity = _connection_vault(), get_identity_id()
-    flow_id = secrets.token_urlsafe(32)
-    with _connection_lock():
-        vault.store(identity, _CHATGPT_FLOW_KEY, {"id": flow_id, "status": "starting", "expires_at": time.time() + 900})
-    result = _chatgpt_post(CHATGPT_DEVICE_CODE_URL, {"client_id": CHATGPT_CLIENT_ID})
-    user_code = result.get("user_code") or result.get("usercode")
-    try:
-        interval = max(5, min(60, int(result.get("interval") or 5)))
-    except (ValueError, TypeError):
-        raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Invalid ChatGPT authorization response") from None
-    if not all(isinstance(value, str) and value for value in (user_code, result.get("device_auth_id"))):
-        raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Invalid ChatGPT authorization response")
-    with _connection_lock():
-        current = vault.retrieve(identity, _CHATGPT_FLOW_KEY)
-        if not current or current["id"] != flow_id:
-            raise AppError(ErrorCode.INVALID_REQUEST, "Authorization was cancelled")
-        vault.store(identity, _CHATGPT_FLOW_KEY, {
-            "id": flow_id, "status": "pending", "device_auth_id": result["device_auth_id"],
-            "user_code": user_code, "expires_at": time.time() + 900,
-            "interval": interval, "next_poll_at": time.time() + interval,
-        })
-    return json_ok({"flow_id": flow_id, "user_code": user_code, "authorization_url": CHATGPT_DEVICE_VERIFY_URL,
-                    "expires_in": 900, "interval": interval})
-
-
-@model_endpoints_bp.route("/connections/chatgpt/poll", methods=["POST"])
-def poll_chatgpt_connection():
-    from litellm.llms.chatgpt.common_utils import CHATGPT_AUTH_BASE, CHATGPT_CLIENT_ID, CHATGPT_DEVICE_TOKEN_URL, CHATGPT_OAUTH_TOKEN_URL
-
     body = _connection_body()
-    vault, identity = _connection_vault(), get_identity_id()
+    redirect_uri = _siwc_redirect_uri(str(body.get("origin", "")))
+    identity, vault = get_identity_id(), _connection_vault()
+    state, nonce, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
     with _connection_lock():
+        registration = vault.retrieve(identity, _SIWC_REGISTRATION_KEY) or {}
+        if registration.get("version") != _SIWC_REGISTRATION_VERSION:
+            # Clients registered before DF stopped sending ext_agent_host_id can't complete an exchange.
+            registration = {}
         flow = vault.retrieve(identity, _CHATGPT_FLOW_KEY)
-        if not flow or flow["id"] != body.get("flow_id") or flow["expires_at"] <= time.time():
-            raise AppError(ErrorCode.INVALID_REQUEST, "Authorization expired or was cancelled. Start again.")
-        if flow["status"] != "pending" or flow["next_poll_at"] > time.time():
-            return json_ok({"flow": {"id": flow["id"], "status": flow["status"]}})
-        flow["next_poll_at"] = time.time() + 90
-        flow["poll_id"] = secrets.token_urlsafe(16)
+        if flow:
+            vault.delete(_FLOW_INDEX, flow["id"])
+        vault.store(identity, _CHATGPT_FLOW_KEY, {
+            "id": state, "nonce": nonce, "verifier": verifier, "redirect_uri": redirect_uri,
+            "client_id": registration.get("client_id"), "expires_at": time.time() + _FLOW_TTL, "status": "pending",
+        })
+        vault.store(_FLOW_INDEX, state, {"identity": identity, "provider": "chatgpt"})
+    params = {
+        "response_type": "code", "redirect_uri": redirect_uri, "scope": _SIWC_SCOPES, "resource": SIWC_API_BASE,
+        "state": state, "nonce": nonce, "code_challenge_method": "S256", "code_challenge": challenge,
+    }
+    # No ext_agent_host_id: OpenAI's reference client sends it only for "a compatible authorization
+    # deployment", and with it the public authorization server rejected the code exchange (invalid_grant).
+    if registration.get("client_id"):
+        params["client_id"] = registration["client_id"]
+        if registration.get("email"):
+            params["login_hint"] = registration["email"]
+    else:
+        params.update(client_id="dynamic_agent_client", agent_name_hint=_SIWC_AGENT_NAME)
+    return json_ok({"flow_id": state, "authorization_url": _SIWC_AUTHORIZE_URL + "?" + urlencode(params),
+                    "expires_in": _FLOW_TTL})
+
+
+def _auth_callback_page(title: str, message: str, flow_id: str, success: bool) -> Response:
+    nonce = secrets.token_urlsafe(16)
+    channel_name = json.dumps(f"df-model-auth:{flow_id}").replace("<", "\\u003c")
+    script = f"""
+history.replaceState(null, '', location.pathname);
+try {{
+    const channel = new BroadcastChannel({channel_name});
+    channel.postMessage({{type: 'complete'}});
+    channel.close();
+}} catch {{}}
+if ({json.dumps(success)}) window.close();
+"""
+    return Response(
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+        f'<title>{title}</title></head><body><p>' + message + '</p>'
+        '<a href="/">Return to Data Formulator</a>'
+        f'<script nonce="{nonce}">{script}</script></body></html>',
+        content_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                 "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'"},
+    )
+
+
+chatgpt_callback_bp = Blueprint("chatgpt_callback", __name__)
+
+
+@chatgpt_callback_bp.route(_SIWC_CALLBACK_PATH, methods=["GET"])
+def chatgpt_connection_callback():
+    from data_formulator.configuration import user_models_disabled
+    if user_models_disabled():
+        raise AppError(ErrorCode.ACCESS_DENIED, 'Custom models are disabled. Select a server-configured model.')
+    vault = _connection_vault()
+    state = request.args.get("state", "")
+    with _connection_lock():
+        index = vault.retrieve(_FLOW_INDEX, state) if state else None
+        identity = index.get("identity") if index and index.get("provider") == "chatgpt" else None
+        flow = vault.retrieve(identity, _CHATGPT_FLOW_KEY) if identity else None
+        if not flow or flow["id"] != state or flow["expires_at"] < time.time() or flow["status"] != "pending":
+            raise AppError(ErrorCode.INVALID_REQUEST, "Authorization expired or was cancelled. Start again in Select Model.")
+        flow["status"] = "exchanging"
         vault.store(identity, _CHATGPT_FLOW_KEY, flow)
-    connection = None
-    error = None
+        vault.delete(_FLOW_INDEX, state)
+        registration = vault.retrieve(identity, _SIWC_REGISTRATION_KEY) or {}
+    connection, message = None, "ChatGPT sign-in failed. Return to Select Model and try again."
     try:
-        code = _chatgpt_post(CHATGPT_DEVICE_TOKEN_URL, {
-            "device_auth_id": flow["device_auth_id"], "user_code": flow["user_code"],
-        }, pending=True)
-        if code:
-            if not all(isinstance(code.get(field), str) and code[field] for field in ("authorization_code", "code_verifier")):
-                raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Invalid ChatGPT authorization response")
-            tokens = _chatgpt_post(CHATGPT_OAUTH_TOKEN_URL, {
-                "grant_type": "authorization_code", "code": code["authorization_code"],
-                "redirect_uri": CHATGPT_AUTH_BASE + "/deviceauth/callback",
-                "client_id": CHATGPT_CLIENT_ID, "code_verifier": code["code_verifier"],
-            }, form=True)
-            connection = {"id": flow["id"], **_chatgpt_tokens(tokens)}
-            flow["status"] = "connected"
-    except AppError as caught:
-        flow["status"] = "error"
-        error = caught
-    flow["next_poll_at"] = time.time() + flow["interval"]
-    if flow["status"] != "pending":
-        flow.pop("device_auth_id", None)
-        flow.pop("user_code", None)
+        if request.args.get("error"):
+            if request.args.get("error") == "access_denied":
+                message = ("ChatGPT sign-in was cancelled. Using your plan in Data Formulator needs a ChatGPT "
+                           "Plus or Pro plan; other plans and workspaces can't allow it yet.")
+            raise ValueError("Authorization denied")
+        code = request.args.get("code", "")
+        returned_client = request.args.get("client_id", "")
+        client_id = flow.get("client_id") or returned_client
+        if flow.get("client_id") and returned_client and returned_client != flow["client_id"]:
+            raise ValueError("Client mismatch")
+        if not code or len(code) > 4096 or not client_id or client_id == "dynamic_agent_client":
+            raise ValueError("Incomplete authorization")
+        if not flow.get("client_id"):
+            # Keep the new registration even if the exchange fails, so a retry reuses it.
+            with _connection_lock():
+                vault.store(identity, _SIWC_REGISTRATION_KEY, {"version": _SIWC_REGISTRATION_VERSION, "client_id": client_id})
+            registration = {"client_id": client_id}
+        tokens = _siwc_token_request({"grant_type": "authorization_code", "client_id": client_id, "code": code,
+                                      "code_verifier": flow["verifier"], "redirect_uri": flow["redirect_uri"]})
+        if not isinstance(tokens.get("id_token"), str):
+            raise ValueError("Missing ID token")
+        claims = _siwc_claims(tokens["id_token"], client_id, flow["nonce"])
+        if registration.get("subject") and registration.get("client_id") == client_id and registration["subject"] != claims["sub"]:
+            raise ValueError("A different ChatGPT account")
+        credentials = _siwc_credentials(tokens)
+        if _SIWC_PLAN_SCOPE not in credentials["scopes"]:
+            message = "ChatGPT plan usage wasn't allowed. Return to Select Model and allow it to use your plan."
+            raise ValueError("Plan usage not granted")
+        connection = {"client_id": client_id, "subject": claims["sub"], "email": claims.get("email"),
+                      "name": claims.get("name"), "id_token": tokens["id_token"], **credentials}
+    except (AppError, ValueError, KeyError, TypeError) as error:
+        _siwc_logger.warning("ChatGPT sign-in failed: %s: %s", type(error).__name__, error)
+        connection = None
     with _connection_lock():
         current = vault.retrieve(identity, _CHATGPT_FLOW_KEY)
-        if (not current or current["id"] != flow["id"] or current["expires_at"] <= time.time()
-                or current.get("poll_id") != flow["poll_id"]):
-            raise AppError(ErrorCode.INVALID_REQUEST, "Authorization was cancelled or expired")
+        if not current or current["id"] != state:
+            raise AppError(ErrorCode.INVALID_REQUEST, "Authorization was cancelled")
         if connection:
             vault.store(identity, _CHATGPT_CONNECTION_KEY, connection)
-        vault.store(identity, _CHATGPT_FLOW_KEY, flow)
-    if error:
-        raise error
-    return json_ok({"flow": {"id": flow["id"], "status": flow["status"]}})
+            vault.store(identity, _SIWC_REGISTRATION_KEY, {
+                "version": _SIWC_REGISTRATION_VERSION, "client_id": connection["client_id"],
+                "subject": connection["subject"], "email": connection["email"]})
+        current["status"] = "connected" if connection else "error"
+        for secret in ("verifier", "nonce"):
+            current.pop(secret, None)
+        vault.store(identity, _CHATGPT_FLOW_KEY, current)
+    if connection:
+        message = "ChatGPT connected. Returning to Data Formulator..."
+    return _auth_callback_page("ChatGPT", message, state, bool(connection))
 
 
 @model_endpoints_bp.route("/connections/chatgpt", methods=["GET"])
@@ -574,9 +681,10 @@ def chatgpt_connection_status():
     with _connection_lock():
         flow = vault.retrieve(identity, _CHATGPT_FLOW_KEY)
         if flow and flow["expires_at"] <= time.time():
+            vault.delete(_FLOW_INDEX, flow["id"])
             vault.delete(identity, _CHATGPT_FLOW_KEY)
             flow = None
-        stored = vault.retrieve(identity, _CHATGPT_CONNECTION_KEY)
+        stored = _siwc_connection(vault.retrieve(identity, _CHATGPT_CONNECTION_KEY))
     return json_ok({"id": "chatgpt", "connected": bool(stored),
                     "connection": _chatgpt_connection_details(stored) if stored else None,
                     "flow": {"id": flow["id"], "status": flow["status"]} if flow else None})
@@ -589,36 +697,31 @@ def cancel_chatgpt_connection():
     with _connection_lock():
         flow = vault.retrieve(identity, _CHATGPT_FLOW_KEY)
         if flow and flow["id"] == body.get("flow_id"):
+            vault.delete(_FLOW_INDEX, flow["id"])
             vault.delete(identity, _CHATGPT_FLOW_KEY)
     return json_ok({})
 
 
 @model_endpoints_bp.route("/connections/chatgpt/models", methods=["GET"])
 def list_chatgpt_models():
-    from data_formulator.agents.chatgpt_transport import (
-        CHATGPT_API_BASE, CHATGPT_CLIENT_VERSION, get_account_chatgpt_headers,
-    )
-
     config = _resolve_chatgpt_connection({"endpoint": "chatgpt", "connection_id": "chatgpt"})
     try:
-        response = http.get(CHATGPT_API_BASE + "/models", params={"client_version": CHATGPT_CLIENT_VERSION},
-                            headers={**get_account_chatgpt_headers(config["api_key"], config["chatgpt_account_id"]),
-                                     "accept": "application/json"},
+        response = http.get(SIWC_API_BASE + "/models", headers={"Authorization": "Bearer " + config["api_key"]},
                             timeout=20, allow_redirects=False)
         if response.status_code in (401, 403):
-            raise AppError(ErrorCode.AUTH_REQUIRED, "ChatGPT model access was rejected. Check subscription access and reconnect.")
+            raise AppError(ErrorCode.AUTH_REQUIRED, "ChatGPT model access was rejected. Sign in with ChatGPT again.")
         if response.status_code != 200:
             raise ValueError("Catalog unavailable")
         result = response.json()
         if not isinstance(result, dict) or not isinstance(result.get("models"), list):
             raise ValueError("Invalid catalog")
-        valid_models = [model for model in result["models"] if isinstance(model, dict)
-                and isinstance(model.get("slug"), str) and model["slug"]]
-        picker_models = [model for model in valid_models if model.get("visibility", "list") == "list"]
+        # The account's catalog, in the server's order; only models meant for a picker.
         models = [{"id": model["slug"], "name": model.get("display_name") or model["slug"]}
-              for model in picker_models]
+                  for model in result["models"]
+                  if isinstance(model, dict) and isinstance(model.get("slug"), str) and model["slug"]
+                  and model.get("visibility", "list") == "list"]
         if not models:
-            raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Could not load ChatGPT models. Try again.")
+            raise ValueError("Empty catalog")
     except (http.RequestException, ValueError):
         raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Could not load ChatGPT models. Try again.") from None
     with _connection_lock():
@@ -631,7 +734,11 @@ def disconnect_chatgpt_connection():
     _connection_body()
     with _connection_lock():
         vault, identity = _connection_vault(), get_identity_id()
+        flow = vault.retrieve(identity, _CHATGPT_FLOW_KEY)
+        if flow:
+            vault.delete(_FLOW_INDEX, flow["id"])
         vault.delete(identity, _CHATGPT_FLOW_KEY)
+        # The registration stays, so signing in again reuses this installation's client.
         vault.delete(identity, _CHATGPT_CONNECTION_KEY)
     return json_ok({})
 
@@ -832,6 +939,88 @@ def list_openrouter_models():
     return json_ok({"models": sorted(models, key=lambda model: model["name"].casefold()), "connection": connection})
 
 
+# Providers whose models can be listed with the key the user just typed. Azure has no
+# key-based deployment listing; sign-in providers list through their own routes above.
+_LISTING_DEFAULT_BASES = {
+    "openai": "https://api.openai.com/v1",
+    "orcarouter": "https://api.orcarouter.ai/v1",
+    "cheaperinference": "https://api.cheaperinference.com/v1",
+    "deepseek": "https://api.deepseek.com",
+    "qwen": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "moonshot": "https://api.moonshot.ai/v1",
+    "zhipu": "https://api.z.ai/api/paas/v4",
+    "anthropic": "https://api.anthropic.com/v1",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta",
+    "ollama": "http://localhost:11434",
+}
+
+
+def _listing_base(endpoint: str, api_base: str) -> str:
+    base = (api_base or _LISTING_DEFAULT_BASES[endpoint]).rstrip("/")
+    # Anthropic's SDK takes the host alone; its REST paths live under /v1.
+    if endpoint == "anthropic" and not base.endswith("/v1"):
+        base += "/v1"
+    return base
+
+
+def _fetch_provider_models(endpoint: str, api_key: str, base: str) -> list[dict]:
+    def get(url: str, **kwargs):
+        response = http.get(url, timeout=15, allow_redirects=False, **kwargs)
+        if response.status_code in (401, 403):
+            raise AppError(ErrorCode.LLM_AUTH_FAILED, "The provider did not accept this API key.")
+        if response.status_code != 200:
+            raise ValueError("Model listing failed")
+        return response.json()
+
+    if endpoint == "ollama":
+        return [{"id": model["name"], "name": model["name"]} for model in get(base + "/api/tags")["models"]]
+    if endpoint == "anthropic":
+        data = get(base + "/models", params={"limit": 1000},
+                   headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"})["data"]
+        return [{"id": model["id"], "name": model.get("display_name") or model["id"],
+                 "created": model.get("created_at")} for model in data]
+    if endpoint == "gemini":
+        models, token = [], None
+        for _ in range(10):
+            page = get(base + "/models", headers={"x-goog-api-key": api_key},
+                       params={"pageSize": 1000, **({"pageToken": token} if token else {})})
+            models += [{"id": model["name"].removeprefix("models/"), "name": model.get("displayName") or model["name"]}
+                       for model in page.get("models", [])]
+            token = page.get("nextPageToken")
+            if not token:
+                break
+        return models
+    data = get(base + "/models", headers={"Authorization": "Bearer " + api_key})["data"]
+    return [{"id": model["id"], "name": model["id"], "created": model.get("created")} for model in data]
+
+
+@model_endpoints_bp.route("/list-models", methods=["POST"])
+def list_provider_models():
+    """List a provider's models with a typed key, so the form can offer them. Not filtered yet."""
+    body = request.get_json(silent=True) or {}
+    endpoint = body.get("endpoint")
+    api_key = body.get("api_key") or ""
+    api_base = (body.get("api_base") or "").strip()
+    if endpoint not in _LISTING_DEFAULT_BASES or not isinstance(api_key, str) or not isinstance(api_base, str):
+        raise AppError(ErrorCode.INVALID_REQUEST, "This provider cannot list its models.")
+    if endpoint != "ollama" and not api_key.strip():
+        raise AppError(ErrorCode.INVALID_REQUEST, "Enter an API key to load models.")
+    from data_formulator.security.url_allowlist import validate_api_base
+    try:
+        validate_api_base(api_base or None)
+    except ValueError as e:
+        raise AppError(ErrorCode.ACCESS_DENIED, str(e)) from e
+    try:
+        models = _fetch_provider_models(endpoint, api_key.strip(), _listing_base(endpoint, api_base))
+    except (http.RequestException, ValueError, KeyError, TypeError, AttributeError):
+        raise AppError(ErrorCode.SERVICE_UNAVAILABLE, "Could not load models from this provider.") from None
+    unique = {model["id"]: model for model in models if isinstance(model.get("id"), str) and model["id"]}
+    # Newest first where the provider says; otherwise by name.
+    ordered = sorted(unique.values(), key=lambda model: model["name"].casefold())
+    ordered.sort(key=lambda model: str(model.get("created") or ""), reverse=True)
+    return json_ok({"models": [{"id": model["id"], "name": model["name"]} for model in ordered]})
+
+
 def _history_path(identity_id: str) -> Path:
     return get_user_home(identity_id) / _FILENAME
 
@@ -840,8 +1029,6 @@ def _sanitize_entry(value: object) -> dict[str, str]:
     if not isinstance(value, dict):
         raise AppError(ErrorCode.INVALID_REQUEST, "Invalid model endpoint configuration")
     entry = {field: str(value.get(field) or "").strip() for field in _FIELDS}
-    if not entry['small_model']:
-        del entry['small_model']
     if not entry["endpoint"] or not entry["model"]:
         raise AppError(ErrorCode.INVALID_REQUEST, "Provider and model are required")
     if any(len(field_value) > _MAX_FIELD_LENGTH for field_value in entry.values()):

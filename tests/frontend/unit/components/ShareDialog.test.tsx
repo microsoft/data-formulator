@@ -60,6 +60,18 @@ describe('ShareDialog', () => {
         expect(mocks.apiRequest).not.toHaveBeenCalled();
         expect(document.querySelector('[data-share-qr]')).toBeNull();
     });
+
+    it('leaves the footer caption empty for maps so the map title is not repeated at the bottom', async () => {
+        mocks.serverConfig.SHARE_LINKS = false;
+        const mapTarget = { path: 'files/africa.map.json', kind: 'map' as const, name: 'africa.map.json' };
+        render(<ShareDialog open onClose={vi.fn()} target={mapTarget} title="Lower secondary completion in Africa" />);
+        await waitFor(() => expect(mocks.compose).toHaveBeenCalled());
+        expect(mocks.compose).toHaveBeenCalledWith(expect.objectContaining({ title: '', crop: false }));
+        const input = screen.getByLabelText('Words on the card') as HTMLInputElement;
+        expect(input.value).toBe('');
+        const img = document.querySelector('[data-share-card]') as HTMLImageElement;
+        expect(img.getAttribute('alt')).toBe('Lower secondary completion in Africa');
+    });
 });
 
 describe('share card layout', () => {

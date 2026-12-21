@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "Coba tanyakan",
     "agentChatSendTooltip": "Mulai mengobrol dengan agen",
     "dataSourcesLabel": "Terhubung ke:",
+    "mentionSources": "Sumber data",
+    "mentionNoMatch": "Tidak ada sumber yang cocok",
+    "mentionNotConnected": "belum terhubung",
     "addSourceLabel": "Tambah data:",
     "agentChatQuickAction": {
       "connect": "Bantu saya menghubungkan database atau sumber data",

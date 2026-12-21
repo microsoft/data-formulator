@@ -206,8 +206,8 @@ export const ChartRenderService: FC = () => {
             // focused canvas — for virtual tables `table.rows` is only a
             // small preview slice, so rendering from it produces a
             // thumbnail that doesn't match the main chart. The canvas
-            // populates `displayRowsCache` with up to 1000 server-sampled
-            // rows; reuse that when present.
+            // populates `displayRowsCache` with the chart's server-sampled
+            // display rows (see `displayRowBudget`); reuse them when present.
             const dispKey = computeDisplayRowsCacheKey(table, chart, items);
             const cachedDisplay = displayRowsCache.get(dispKey);
             const visTableRows: any[] = cachedDisplay
@@ -391,10 +391,10 @@ export const ChartRenderService: FC = () => {
 
             const processJobs = async () => {
                 for (const job of jobs) {
+                    // Yield first, so the change that queued the job (and the focused chart) paints before thumbnails redraw
+                    await new Promise(resolve => setTimeout(resolve, 16));
                     if (cancelled) break;
                     await processChart(job);
-                    // Small yield to let React process updates
-                    await new Promise(resolve => setTimeout(resolve, 16));
                 }
             };
 

@@ -120,12 +120,15 @@
     "colorTheme": "Tema Warna",
     "defaultChartTheme": "Tema grafik bawaan",
     "defaultChartThemeHint": "Tema yang diterapkan pada grafik baru. Ubah per grafik dari bilah alat grafik.",
+    "sectionCharts": "Grafik",
+    "sectionData": "Data & agen",
+    "defaultChartSize": "Ukuran grafik bawaan",
     "displaySize": "Ukuran tampilan",
     "displaySizeAuto": "Otomatis",
     "displaySizeSmall": "Kecil",
     "displaySizeMedium": "Sedang",
     "displaySizeLarge": "Besar",
-    "displaySizeHint": "Otomatis mengikuti lebar jendela. Pilih ukuran untuk menetapkannya.",
+    "displaySizeHint": "Otomatis memilih ukuran sesuai layar Anda. Tekan Ctrl/⌘ + atau − untuk memperbesar atau memperkecil.",
     "contrast": "Tampilan",
     "contrastSoft": "Lembut",
     "contrastSharp": "Tajam",
@@ -154,7 +157,7 @@
     "demoBannerCta": "panduan instalasi",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "Pertama, mari",
-    "modelTip": "Model dengan kemampuan pengodean dan multimodal yang kuat memberikan pengalaman terbaik dengan Data Formulator."
+    "modelTip": "Model seperti GPT Sol atau Claude Sonnet adalah titik awal yang baik yang menyeimbangkan kualitas dan kecepatan."
   },
   "footer": {
     "privacyCookies": "Privasi & Kuki",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "percobaan gagal: {{reason}}",
       "chartFailed": "percobaan bagan gagal: {{reason}}",
+      "connectingSource": "Menghubungkan ke {{name}}…",
+      "indexingSource": "Membaca katalog {{name}}…",
       "stillWaiting": "masih menunggu model ({{seconds}} dtk)...",
       "designingChart": "merancang bagan...",
       "writingCode": "menulis kode Python...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} baris · {{columns}} kolom",
     "addMoreData": "Tambah data lagi ke ruang kerja",
     "mentionTable": "Tambahkan tabel ke konteks (@)",
+    "mentionInContext": "dalam konteks",
+    "mentionNoMatch": "Tidak ada tabel yang cocok",
+    "mentionNoTables": "Belum ada tabel",
+    "mentionGroup": {
+      "view": "sedang dilihat",
+      "lineage": "sumbernya",
+      "thread": "utas ini",
+      "source": "sumber",
+      "derived": "turunan"
+    },
     "searchTables": "Cari tabel...",
     "noMoreTables": "Tidak ada tabel lain tersedia",
     "getIdeaSuggestions": "Dapatkan saran ide",

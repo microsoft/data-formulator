@@ -97,10 +97,12 @@ class Sources:
             from data_formulator.datalake.catalog_refresh import ensure_catalog_freshness
             from data_formulator.datalake.connector_preferences import connector_is_enabled
             from data_formulator.data_operations.discovery import _source_is_discoverable
+            from data_formulator.error_handler import stream_step
             cached = set(list_cached_sources(self.user_home))
             for source_id in sorted((visible_admin_connector_ids() | set(list_available_connector_ids())) - cached):
                 if connector_is_enabled(self.user_home, source_id) and _source_is_discoverable(source_id):
-                    ensure_catalog_freshness(Path(self.user_home), source_id)
+                    with stream_step("indexing", self.display_name(source_id) or source_id):
+                        ensure_catalog_freshness(Path(self.user_home), source_id)
         except Exception:
             logger.debug("catalog bootstrap failed", exc_info=True)
         self._ids = None

@@ -733,29 +733,38 @@ the account connection when the catalog is refreshed; models advertising both
 keep Chat Completions. Responses-only models use the Responses transport. Models
 advertising only native protocols such as `/v1/messages` remain excluded.
 
-### ChatGPT Account Connection (Experimental)
+### Sign in with ChatGPT
 
-In Select Model, choose **Add Model > Sign in > ChatGPT > Sign in with ChatGPT**.
-Enable device-code login in ChatGPT security settings, then enter the displayed
-code on OpenAI's authorization page. Select an account model and choose **Test
-and save**. Testing and agent requests use the account's subscription allowance;
-model availability, usage limits, and applicable OpenAI terms still apply. This
-is separate from OpenAI API-key access and does not provide API credits.
+DF uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
+for open-source apps, so eligible ChatGPT Plus and Pro users can run DF on their plan.
+In Select Model, choose **Add Model > Sign in with your account > ChatGPT** and
+**Sign in with ChatGPT**. This is separate from OpenAI API-key access.
 
-OAuth access and refresh tokens stay in Data Formulator's identity-scoped encrypted
-vault. The browser and saved models hold only a connection reference. Tokens are
-refreshed when resolving a new inference client or loading the model catalog.
-**Edit > Disconnect** deletes the local connection while retaining saved models;
-manage authorization separately in ChatGPT settings.
+- **Registration.** The first sign-in for an account uses `client_id=dynamic_agent_client`
+  with `agent_name_hint=Data Formulator`. OpenAI returns an issued client ID; it is
+  saved per DF identity and reused for later sign-ins, including after **Disconnect**.
+  DF does not send `ext_agent_host_id`: OpenAI's reference client sends it only for a
+  compatible authorization deployment, and with it the code exchange failed.
+- **Sign-in.** Browser PKCE with a loopback callback,
+  `http://127.0.0.1:<port>/auth/callback`. OpenAI fixes that path and accepts only
+  `127.0.0.1` with a varying port, so the option is offered only in the local app.
+  `/auth/callback` is also DF's backend-OIDC callback, which is registered only in
+  backend-OIDC mode, never in the local app; the ChatGPT callback is registered
+  otherwise. Vite's dev proxy already forwards `/auth/callback` to the backend.
+  The issued client ID is saved before the one-time code exchange, so a failed
+  exchange doesn't register another app on retry. The callback verifies the ID token (signature from OpenAI's JWKS,
+  issuer, audience = issued client ID, nonce) and requires the granted
+  `chatgpt.tokens.use.direct` scope.
+- **Inference.** A saved model holds only `connection_id: chatgpt`. Resolving it
+  refreshes the token when needed and calls the public Responses API
+  (`https://api.openai.com/v1/responses`) with `store: false`. Every request must
+  stream: the client's `stream_only` flag streams one-shot calls too and
+  reassembles them. ChatGPT's `backend-api` endpoints are not used.
+- **Models.** `GET https://api.openai.com/v1/models` with the user's token, keeping
+  entries with `visibility: list`, in the server's order.
 
-The pinned LiteLLM version's native ChatGPT adapter uses a shared token file by
-default. The small `agents/chatgpt_transport.py` compatibility override replaces
-its config factories with request-authenticated subclasses, without global tokens,
-environment changes, or token files. Native ChatGPT request transformation,
-Responses streaming, and response parsing remain in LiteLLM. Revalidate this
-override when upgrading LiteLLM. The integration uses ChatGPT's Codex backend and
-model catalog, which can change independently of the public OpenAI API; it is not
-a claim of official support for third-party subscription clients.
+Tokens stay in the identity-scoped encrypted vault. Credentials from the earlier
+device-code connection are ignored; those users sign in again.
 
 ### Model Client Transports
 
@@ -1321,16 +1330,9 @@ OPENAI_API_KEY=sk-...
 OPENAI_MODELS=gpt-4.1
 ```
 
-Each model connection can optionally specify **Small Model** on the same endpoint,
-using the same credentials. An empty Small Model uses **Model** instead. Test and
-save succeeds only when both distinct model names pass; identical names are tested
-once. For environment-managed connections, set `{PROVIDER}_SMALL_MODEL`, for example
-`OPENAI_SMALL_MODEL=gpt-4.1-mini`. It applies to every Model configured for that
-provider. Backend callers explicitly opt in with `get_client(config,
-use_small_model=True)`. Workspace naming, starter questions, Smart Sort, and code
-explanation use Small Model (or Model when Small Model is not configured). Other
-agent tasks continue using Model, including the analyst and workflow agents,
-semantic annotation, chart restyling, and knowledge distillation.
+Each model connection is a single model: every agent task, including quick
+helpers like workspace naming and Smart Sort, uses it. A `small_model` left over
+in older saved connections, or a `{PROVIDER}_SMALL_MODEL` variable, is ignored.
 
 | Setting | Value | Why |
 |---------|-------|-----|

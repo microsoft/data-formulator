@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "试试这样问",
     "agentChatSendTooltip": "开始与助手对话",
     "dataSourcesLabel": "已连接：",
+    "mentionSources": "数据源",
+    "mentionNoMatch": "没有匹配的数据源",
+    "mentionNotConnected": "未连接",
     "addSourceLabel": "添加数据：",
     "agentChatQuickAction": {
       "connect": "帮我连接数据库或数据源",

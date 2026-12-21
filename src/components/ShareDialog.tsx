@@ -67,10 +67,12 @@ export const ShareDialog: FC<{ open: boolean; onClose: () => void; target: ViewT
     const sharesOnline = useSelector((state: DataFormulatorState) => !!state.serverConfig.SHARE_LINKS);
     const [picture, setPicture] = useState<Picture | null>(null);
     const [failure, setFailure] = useState<string | null>(null);
-    // The card's shape (the one the picture fills best until one is picked) and words (its title to start with).
+    // The card's shape (the one the picture fills best until one is picked) and words: its title to start with, none for
+    // a map, whose picture shows its title already (its file name and share metadata still take the title).
+    const initialWords = target.kind === 'map' ? '' : title;
     const [shape, setShape] = useState<CardShape | undefined>(undefined);
-    const [words, setWords] = useState(title);
-    const [settledWords, setSettledWords] = useState(title);
+    const [words, setWords] = useState(initialWords);
+    const [settledWords, setSettledWords] = useState(initialWords);
     const [card, setCard] = useState<ShareCard | null>(null);
     const [online, setOnline] = useState<Online>({ step: 'idle' });
     const [copied, setCopied] = useState(false);
@@ -78,7 +80,7 @@ export const ShareDialog: FC<{ open: boolean; onClose: () => void; target: ViewT
     const [round, setRound] = useState(0);
     useEffect(() => {
         if (!open) return;
-        setPicture(null); setFailure(null); setCard(null); setShape(undefined); setWords(title); setSettledWords(title);
+        setPicture(null); setFailure(null); setCard(null); setShape(undefined); setWords(initialWords); setSettledWords(initialWords);
         setOnline({ step: 'idle' }); setCopied(false); setRound(value => value + 1);
     }, [open]);
     // A map can take any shape: it is drawn for the card's, shortened to the map (a card that fits it then fits the

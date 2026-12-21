@@ -305,6 +305,23 @@ class TestAutoConnect:
             assert self._status(connector)[0] is False
             assert test_connection.call_count == attempts
 
+    def test_background_auto_connect_does_not_block_and_use_waits_for_it(self):
+        import threading
+        from data_formulator.data_connector import _connector_connection_status
+        connector = DataConnector.from_loader(_StubLoader, "stub", default_params={"host": "h"})
+        connector._auto_connect = True
+        release, calls = threading.Event(), []
+        with patch.object(_StubLoader, "test_connection", side_effect=lambda: calls.append(1) or release.wait(5)), \
+                patch("data_formulator.datalake.connector_preferences.connector_is_enabled", return_value=True), \
+                patch("data_formulator.datalake.workspace.get_user_home", return_value=Path("/nonexistent")), \
+                patch.object(connector, "has_stored_credentials", return_value=False):
+            assert _connector_connection_status(connector, "user:alice", wait=False) == (True, False, False)
+            assert "user:alice" not in connector._loaders
+            threading.Timer(0.2, release.set).start()
+            loader = connector._try_ambient_reconnect("user:alice")
+        assert loader is connector._loaders["user:alice"]
+        assert len(calls) == 1  # the use joined the background connect instead of starting another
+
 # ==================================================================
 # Tests: _load_admin_specs (YAML + env priority)
 # ==================================================================

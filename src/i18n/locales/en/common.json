@@ -120,12 +120,15 @@
     "colorTheme": "Color Theme",
     "defaultChartTheme": "Default chart theme",
     "defaultChartThemeHint": "Theme applied to newly created charts. Change it per chart from the chart toolbar.",
+    "sectionCharts": "Charts",
+    "sectionData": "Data & agent",
+    "defaultChartSize": "Default chart size",
     "displaySize": "Display size",
     "displaySizeAuto": "Auto",
     "displaySizeSmall": "Small",
     "displaySizeMedium": "Medium",
     "displaySizeLarge": "Large",
-    "displaySizeHint": "Auto follows the window width. Choose a size to keep it fixed.",
+    "displaySizeHint": "Auto picks a size for your screen. Press Ctrl/⌘ + or − to zoom further.",
     "contrast": "Appearance",
     "contrastSoft": "Soft",
     "contrastSharp": "Sharp",
@@ -154,7 +157,7 @@
     "demoBannerCta": "installation guide",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "First, let's",
-    "modelTip": "Models with strong coding and multimodal capabilities provide best experience with Data Formulator."
+    "modelTip": "Models like GPT Sol or Claude Sonnet are a good starting point that balances quality and speed."
   },
   "footer": {
     "privacyCookies": "Privacy & Cookies",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "attempt failed: {{reason}}",
       "chartFailed": "chart attempt failed: {{reason}}",
+      "connectingSource": "Connecting to {{name}}…",
+      "indexingSource": "Reading {{name}}'s catalog…",
       "stillWaiting": "still waiting for the model ({{seconds}}s)...",
       "designingChart": "designing the chart...",
       "writingCode": "writing Python code...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} rows · {{columns}} columns",
     "addMoreData": "Add more data to the workspace",
     "mentionTable": "Add a table to the context (@)",
+    "mentionInContext": "in context",
+    "mentionNoMatch": "No tables match",
+    "mentionNoTables": "No tables yet",
+    "mentionGroup": {
+      "view": "in view",
+      "lineage": "used here",
+      "thread": "this thread",
+      "source": "source",
+      "derived": "derived"
+    },
     "searchTables": "Search tables...",
     "noMoreTables": "No more tables available",
     "getIdeaSuggestions": "Get idea suggestions",

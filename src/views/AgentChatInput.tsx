@@ -13,6 +13,10 @@ import {
     Box,
     IconButton,
     InputBase,
+    MenuItem,
+    MenuList,
+    Paper,
+    Popper,
     Tooltip,
     Typography,
     alpha,
@@ -29,6 +33,26 @@ import { inputFocusShadow } from '../app/look';
 import { iconVar, textVar } from '../app/layout';
 import { pastedTextFile } from '../app/pastedText';
 import { FileDropOverlay, useFileDrop } from '../components/FileDrop';
+
+/** Something the user can point the agent at by typing @ (e.g. a connected data source). */
+export interface MentionOption {
+    id: string;
+    label: string;
+    /** Short note shown at the right, e.g. "not connected". */
+    detail?: string;
+    icon?: React.ReactNode;
+}
+
+/** The @ being typed at the end of the text, if any: where it starts and what follows it. */
+export const activeMention = (value: string, options: MentionOption[]): { start: number; query: string } | null => {
+    const start = value.lastIndexOf('@');
+    if (start < 0 || (start > 0 && !/\s/.test(value[start - 1]))) return null;
+    const query = value.slice(start + 1);
+    if (query.includes('\n')) return null;
+    // Names can contain spaces ("Seattle Open Data"), so a space ends the mention only once nothing matches.
+    if (/\s/.test(query) && !options.some(option => option.label.toLowerCase().startsWith(query.toLowerCase()))) return null;
+    return { start, query };
+};
 
 export interface AgentChatInputProps {
     value: string;
@@ -120,6 +144,15 @@ export interface AgentChatInputProps {
      *    the bottom of its container and downward overlays would clip.
      */
     focusSuggestionsPlacement?: 'top' | 'bottom';
+    /**
+     * Things the user can mention with @, already in the order to offer them. Typing filters them
+     * (names starting with the text first); picking one inserts `@label `.
+     */
+    mentionOptions?: MentionOption[];
+    /** Accessible name of the @ menu. */
+    mentionLabel?: string;
+    /** Shown when nothing matches what was typed after @. */
+    mentionEmptyText?: string;
     sx?: any;
 }
 
@@ -153,6 +186,9 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     focusSuggestions,
     focusSuggestionsLabel,
     focusSuggestionsPlacement = 'bottom',
+    mentionOptions,
+    mentionLabel,
+    mentionEmptyText,
     sx,
 }) => {
     const theme = useTheme();
@@ -161,6 +197,26 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     const localInputRef = useRef<HTMLTextAreaElement>(null);
     const actualInputRef = (inputRef as React.RefObject<HTMLTextAreaElement>) || localInputRef;
     const [focused, setFocused] = useState(false);
+    const cardRef = useRef<HTMLDivElement>(null);
+    const [mentionIndex, setMentionIndex] = useState(0);
+    const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
+    const mention = mentionOptions?.length ? activeMention(value, mentionOptions) : null;
+    const mentionMatches = React.useMemo(() => {
+        if (!mention || !mentionOptions) return [];
+        const query = mention.query.trim().toLowerCase();
+        const starts = mentionOptions.filter(option => option.label.toLowerCase().startsWith(query));
+        const contains = mentionOptions.filter(option => !starts.includes(option) && option.label.toLowerCase().includes(query));
+        return [...starts, ...contains];
+    }, [mention?.query, mentionOptions]);
+    // Escape hides the menu until the text before the cursor changes.
+    const mentionOpen = Boolean(mention) && focused && mentionDismissed !== value && !inProgress && !disabled;
+    React.useEffect(() => { setMentionIndex(0); }, [mention?.query]);
+    const confirmMention = (option: MentionOption) => {
+        if (!mention) return;
+        onChange(value.slice(0, mention.start) + `@${option.label} `);
+        setMentionIndex(0);
+        actualInputRef.current?.focus();
+    };
     const showFocusSuggestions = focused
         && value.length === 0
         && !!focusSuggestions
@@ -231,6 +287,24 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
         // While an IME composes (Korean, Japanese, Chinese), Enter and Tab belong to the IME.
         // Safari reports the Enter that confirms a composition as keyCode 229.
         if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (mentionOpen) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const step = e.key === 'ArrowDown' ? 1 : -1;
+                setMentionIndex(index => Math.max(0, Math.min(mentionMatches.length - 1, index + step)));
+                return;
+            }
+            if ((e.key === 'Enter' || e.key === 'Tab') && mentionMatches.length > 0) {
+                e.preventDefault();
+                confirmMention(mentionMatches[Math.min(mentionIndex, mentionMatches.length - 1)]);
+                return;
+            }
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                setMentionDismissed(value);
+                return;
+            }
+        }
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             if (canSend) onSend();
@@ -328,6 +402,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     return (
         <Box sx={{ position: 'relative', width: '100%' }}>
             <Box
+                ref={cardRef}
                 {...dropHandlers}
                 sx={{
                     position: 'relative',
@@ -350,6 +425,25 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                 }}
             >
                 <FileDropOverlay active={isDragActive} />
+                <Popper open={mentionOpen} anchorEl={cardRef.current} placement={focusSuggestionsPlacement === 'top' ? 'top-start' : 'bottom-start'}
+                    style={{ zIndex: 1300 }}>
+                    <Paper elevation={4} sx={{ my: 0.5, maxHeight: 280, overflow: 'auto', minWidth: 240, maxWidth: 400 }}>
+                        <MenuList dense aria-label={mentionLabel} sx={{ py: 0.5 }}>
+                            {mentionMatches.map((option, index) => (
+                                <MenuItem key={option.id} selected={index === mentionIndex}
+                                    // Keep the textarea focused so the menu doesn't close before the click lands.
+                                    onMouseDown={event => event.preventDefault()}
+                                    onClick={() => confirmMention(option)}
+                                    sx={{ fontSize: textVar.sm, py: 0.5, gap: 1 }}>
+                                    {option.icon}
+                                    <Box component="span" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>@{option.label}</Box>
+                                    {option.detail && <Box component="span" sx={{ color: 'text.secondary', fontSize: textVar.xs, flexShrink: 0 }}>{option.detail}</Box>}
+                                </MenuItem>
+                            ))}
+                            {mentionMatches.length === 0 && <MenuItem disabled sx={{ fontSize: textVar.sm, py: 0.5 }}>{mentionEmptyText}</MenuItem>}
+                        </MenuList>
+                    </Paper>
+                </Popper>
                 {/* Top slot (e.g. data-source chip bar) sits flush with the
                     input area below — no divider, same background. */}
                 {topSlot && (

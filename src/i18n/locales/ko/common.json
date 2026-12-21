@@ -120,12 +120,15 @@
     "colorTheme": "색상 테마",
     "defaultChartTheme": "기본 차트 테마",
     "defaultChartThemeHint": "새로 만든 차트에 적용되는 테마입니다. 차트 도구 모음에서 차트별로 변경할 수 있습니다.",
+    "sectionCharts": "차트",
+    "sectionData": "데이터 및 에이전트",
+    "defaultChartSize": "기본 차트 크기",
     "displaySize": "표시 크기",
     "displaySizeAuto": "자동",
     "displaySizeSmall": "작게",
     "displaySizeMedium": "보통",
     "displaySizeLarge": "크게",
-    "displaySizeHint": "자동은 창 너비에 맞춰 조정됩니다. 크기를 선택하면 고정됩니다.",
+    "displaySizeHint": "자동은 화면에 맞는 크기를 선택합니다. Ctrl/⌘ + 또는 −로 더 확대하거나 축소할 수 있습니다.",
     "contrast": "모양",
     "contrastSoft": "부드럽게",
     "contrastSharp": "선명하게",
@@ -154,7 +157,7 @@
     "demoBannerCta": "설치 가이드",
     "demoBannerSuffix": "를 참고하세요.",
     "firstSelectModelPrefix": "먼저",
-    "modelTip": "코딩 및 멀티모달 기능이 강력한 모델이 Data Formulator 사용 시 최상의 경험을 제공합니다."
+    "modelTip": "GPT Sol이나 Claude Sonnet 같은 모델은 품질과 속도의 균형이 좋은 출발점입니다."
   },
   "footer": {
     "privacyCookies": "개인정보 보호 및 쿠키",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "시도 실패: {{reason}}",
       "chartFailed": "차트 시도 실패: {{reason}}",
+      "connectingSource": "{{name}}에 연결하는 중…",
+      "indexingSource": "{{name}} 카탈로그를 읽는 중…",
       "stillWaiting": "모델 응답 대기 중 ({{seconds}}초)...",
       "designingChart": "차트 설계 중...",
       "writingCode": "Python 코드 작성 중...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}}행 · {{columns}}열",
     "addMoreData": "워크스페이스에 더 많은 데이터 추가",
     "mentionTable": "테이블을 컨텍스트에 추가 (@)",
+    "mentionInContext": "컨텍스트에 있음",
+    "mentionNoMatch": "일치하는 테이블이 없습니다",
+    "mentionNoTables": "아직 테이블이 없습니다",
+    "mentionGroup": {
+      "view": "보는 중",
+      "lineage": "원본",
+      "thread": "이 스레드",
+      "source": "원본 테이블",
+      "derived": "파생"
+    },
     "searchTables": "테이블 검색...",
     "noMoreTables": "더 이상 사용 가능한 테이블이 없습니다.",
     "getIdeaSuggestions": "아이디어 제안 받기",

@@ -131,6 +131,22 @@ def test_context_overflow_with_nothing_left_to_shorten_is_reported():
     assert actions[-1]["reason"] == "llm_error" and "Input too long" in actions[-1]["error_message"]
 
 
+_FILTERED = RuntimeError('litellm.APIConnectionError: AzureException APIConnectionError - Error parsing chunk: '
+                         'Model response incomplete: {"reason": "content_filter"},\nReceived chunk: max_output_tokens=None')
+
+
+def test_a_reply_the_content_filter_stopped_is_asked_once_more():
+    client, actions, _ = _run([_failing(_FILTERED), [_chunk("Done."), _chunk(finish_reason="stop")]])
+    assert client.calls == 2 and actions[-1]["final_text"] == "Done."
+
+
+def test_a_reply_stopped_twice_is_reported_with_its_error_code():
+    client, actions, _ = _run([_failing(_FILTERED), _failing(_FILTERED)])
+    assert client.calls == 2
+    assert actions[-1]["reason"] == "llm_error" and actions[-1]["error_code"] == "LLM_CONTENT_FILTERED"
+    assert "content filter blocked" in actions[-1]["error_message"]
+
+
 @pytest.mark.parametrize("retries", [0, 1])
 def test_empty_stream_at_retry_limit_surfaces_error_without_unused_backoff(monkeypatch, retries):
     delays = []

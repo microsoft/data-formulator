@@ -10,7 +10,7 @@ import { Message } from '../views/MessageSnackbar';
 import { getChartTemplate, getChartChannels } from "../components/ChartTemplates"
 import { vlAdaptChart, vlRecommendEncodings } from 'flint-chart';
 import { DF_STATE_VERSION, migrateState } from './stateMigrations';
-import { applyAuthoredSemantics, mergeInferredSemantics, normalizeFieldAnnotation } from './fieldSemantics';
+import { applyAuthoredSemantics, inheritSourceScales, mergeInferredSemantics, normalizeFieldAnnotation } from './fieldSemantics';
 import { sameAssignment, savedAssignment, sessionPins, type CategoryAssignment, type SessionCategoryColors } from './categoryColors';
 import { getDataTable } from '../views/ChartUtils';
 import { getUrls, computeContentHash } from './utils';
@@ -151,7 +151,6 @@ export interface ModelConfig {
     display_name?: string;
     endpoint: string;
     model: string;
-    small_model?: string;
     /** Thinking level for analysis and workflow agents; unset uses each agent's default. */
     reasoning_effort?: 'low' | 'medium' | 'high';
     api_key?: string;
@@ -1511,7 +1510,7 @@ export const dataFormulatorSlice = createSlice({
                 workspaceItemOrder: Array.isArray(saved.workspaceItemOrder)
                     ? saved.workspaceItemOrder.filter((key: unknown) => typeof key === 'string') : [],
                 workspaceTitle: typeof saved.workspaceTitle === 'string' && saved.workspaceTitle.trim() ? saved.workspaceTitle : null,
-                tableSemantics: saved.tableSemantics || [],
+                tableSemantics: inheritSourceScales(saved.tableSemantics || [], saved.derivedTables || []),
                 categoryColors: savedAssignment(saved.categoryColors),
                 draftNodes: (saved.draftNodes || []).map((node: DraftNode) => {
                     // Mark any running/clarifying drafts as interrupted (SSE connection lost)
@@ -1854,6 +1853,7 @@ export const dataFormulatorSlice = createSlice({
             const fields = applyAuthoredSemantics(index >= 0 ? state.tableSemantics[index].fields : {}, action.payload.fields);
             if (index >= 0) state.tableSemantics[index] = { tableId: action.payload.tableId, fields };
             else state.tableSemantics.push({ tableId: action.payload.tableId, fields });
+            state.tableSemantics = inheritSourceScales(state.tableSemantics, state.derivedTables);
         },
         extendTableWithNewFields: (state, action: PayloadAction<{tableId: string, columnName: string, values: any[], previousName: string | undefined, parentIDs: string[]}>) => {
             // extend the existing extTable with new columns from the new table
@@ -2843,6 +2843,7 @@ export const dataFormulatorSlice = createSlice({
                 const info = { tableId, fields: mergeInferredSemantics(table.names, inferredFields, existingFields) };
                 if (existingIndex >= 0) state.tableSemantics[existingIndex] = info;
                 else state.tableSemantics.push(info);
+                state.tableSemantics = inheritSourceScales(state.tableSemantics, state.derivedTables);
             }
         })
         .addCase(fetchColumnStats.fulfilled, (state, action) => {

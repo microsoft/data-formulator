@@ -757,7 +757,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         const zoomBox: PanelBox = zoom && zoom.width > 0
             ? [zoom.left - origin.left, zoom.top - origin.top, zoom.right - origin.left, zoom.bottom - origin.top].map(Math.round) as PanelBox
             : [size.width - EDGE - 34, size.height - bottomRight - reserveBottomRight - 170, size.width - EDGE, size.height - bottomRight - reserveBottomRight];
-        const scene: Scene = { view: spec.view, geography: basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion };
+        const scene: Scene = { view: spec.view, geography: basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion,
+            title: header ? [EDGE, 12, EDGE + header.width, 12 + header.height] : undefined };
         const next = chooseLayout({
             width: size.width, height: size.height, header, items, legend, stats, fixed: interactive ? [zoomBox] : [], creditLine: creditLines, reserveTopRight, bottomRight, pin,
             timelineOnly: rowOrder.length === 1 && rowOrder[0] === 'timeline',
@@ -871,9 +872,11 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         <svg ref={svgRef} role="img" aria-label={spec.title ?? t('map.map')} style={{ position: 'absolute', inset: 0, touchAction: 'none' }} />
         <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
 
-        {/* Only the title's line shares the top with the host's buttons; the subtitle below them runs the full width. */}
+        {/* Only the title's line shares the top with the host's buttons; the subtitle below them runs the full width. A soft
+            wash of the map's background keeps the words readable over whatever the fit could not move off them. */}
         {panels && (spec.title || spec.subtitle) && <Box ref={headerRef} data-map-header data-map-obstacle sx={{ position: 'absolute', top: 12, left: 16, width: 'fit-content',
-            maxWidth: 'calc(100% - 32px)', pointerEvents: 'none' }}>
+            maxWidth: 'calc(100% - 32px)', pointerEvents: 'none', borderRadius: '6px',
+            bgcolor: alpha(style.background, 0.72), boxShadow: `0 0 10px 6px ${alpha(style.background, 0.72)}` }}>
             {spec.title && <Typography component="h2" sx={{ fontSize: '1.05rem', fontWeight: 650, color: titleInk?.primary ?? 'text.primary', lineHeight: 1.3,
                 maxWidth: reserveTopRight && size.width ? size.width - 16 - reserveTopRight : undefined,
                 fontFamily: titleInk?.font, letterSpacing: '-0.005em', textShadow: titleHalo }}>{spec.title}</Typography>}

@@ -120,12 +120,15 @@
     "colorTheme": "Farbthema",
     "defaultChartTheme": "Standard-Diagrammthema",
     "defaultChartThemeHint": "Thema für neu erstellte Diagramme. Pro Diagramm über die Diagramm-Symbolleiste änderbar.",
+    "sectionCharts": "Diagramme",
+    "sectionData": "Daten & Agent",
+    "defaultChartSize": "Standard-Diagrammgröße",
     "displaySize": "Anzeigegröße",
     "displaySizeAuto": "Automatisch",
     "displaySizeSmall": "Klein",
     "displaySizeMedium": "Mittel",
     "displaySizeLarge": "Groß",
-    "displaySizeHint": "Automatisch folgt der Fensterbreite. Wählen Sie eine Größe, um sie festzulegen.",
+    "displaySizeHint": "Automatisch wählt eine Größe passend zum Bildschirm. Mit Strg/⌘ + oder − weiter zoomen.",
     "contrast": "Darstellung",
     "contrastSoft": "Weich",
     "contrastSharp": "Scharf",
@@ -154,7 +157,7 @@
     "demoBannerCta": "Installationsanleitung",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "Zuerst",
-    "modelTip": "Modelle mit starken Programmier- und multimodalen Fähigkeiten bieten die beste Erfahrung mit Data Formulator."
+    "modelTip": "Modelle wie GPT Sol oder Claude Sonnet sind ein guter Ausgangspunkt mit ausgewogener Qualität und Geschwindigkeit."
   },
   "footer": {
     "privacyCookies": "Datenschutz & Cookies",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "Versuch fehlgeschlagen: {{reason}}",
       "chartFailed": "Diagrammversuch fehlgeschlagen: {{reason}}",
+      "connectingSource": "Verbindung zu {{name}} wird hergestellt…",
+      "indexingSource": "Katalog von {{name}} wird gelesen…",
       "stillWaiting": "Warte noch auf das Modell ({{seconds}} s)...",
       "designingChart": "Diagramm wird entworfen...",
       "writingCode": "Python-Code wird geschrieben...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} Zeilen · {{columns}} Spalten",
     "addMoreData": "Weitere Daten zum Arbeitsbereich hinzufügen",
     "mentionTable": "Eine Tabelle zum Kontext hinzufügen (@)",
+    "mentionInContext": "im Kontext",
+    "mentionNoMatch": "Keine passenden Tabellen",
+    "mentionNoTables": "Noch keine Tabellen",
+    "mentionGroup": {
+      "view": "angezeigt",
+      "lineage": "Quelle hiervon",
+      "thread": "dieser Thread",
+      "source": "Quelle",
+      "derived": "abgeleitet"
+    },
     "searchTables": "Tabellen suchen...",
     "noMoreTables": "Keine weiteren Tabellen verfügbar",
     "getIdeaSuggestions": "Ideenvorschläge abrufen",

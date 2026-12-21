@@ -875,6 +875,26 @@ it('slides or shrinks the map off data a panel would hide, rather than drawing u
     }
 });
 
+it('makes room for the title over data a panel would only partly hide', () => {
+    const grid = Array.from({ length: 100 }, (_, index) => ({ lon: -120 + (index % 10) * 6, lat: 10 + Math.floor(index / 10) * 5.5 }));
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator' }, data: { d: { values: grid } },
+        layers: [{ id: 'p', type: 'points', data: 'd', lon: 'lon', lat: 'lat' }] })).spec!;
+    const title: [number, number, number, number] = [16, 12, 316, 60];
+    const scene = (titled: boolean): Scene => ({ view: spec.view, geography: null, models: spec.layers.map(layer => buildLayer(spec, layer, { d: grid }, {}, {})),
+        selection: null, hidden: {}, highlight: null, interactive: true, title: titled ? title : undefined });
+    const renderer = new MapRenderer(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), document.createElement('canvas'),
+        { onHover: () => {}, onClick: () => {} });
+    try {
+        // As a panel the title box may cover a corner of the data; as the title it is kept clear.
+        const [panel] = renderer.measureLayouts(scene(false), 900, 600, [[title]]);
+        const [titled] = renderer.measureLayouts(scene(true), 900, 600, [[title]]);
+        expect(panel!.covered).toBeGreaterThan(0);
+        expect(titled!.covered).toBe(0);
+    } finally {
+        renderer.destroy();
+    }
+});
+
 it('shares one colour ramp between layers that split a field by a filter, but not between different ramps', async () => {
     const rows = pipelineRows.map((row, index) => ({ ...row, high: 20 + index * 10 }));
     const layers = (dryDomain: [number, number]) => parseMapSpec(JSON.stringify({ data: { d: { values: rows } }, layers: [

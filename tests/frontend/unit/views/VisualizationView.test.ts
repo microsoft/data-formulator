@@ -84,6 +84,44 @@ it.each([false, true])('preserves locally prepared chart aggregates after refres
     }
 });
 
+it.each([['Boxplot', 5], ['Scatter Plot', 1]])('asks for a %s\'s display rows by its row budget', async (chartType, factor) => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    const rows = [{ area: 'a', rating: 1 }, { area: 'b', rating: 2 }];
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+        status: 'success', data: { rows, total_row_count: 40777 },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetch);
+    const table = { kind: 'table', id: 'reviews', displayId: 'Reviews', names: ['area', 'rating'], rows,
+        metadata: { area: { type: 'string', levels: ['a', 'b'] }, rating: { type: 'number', levels: [] } },
+        virtual: { tableId: 'reviews', rowCount: 40777 } } as any;
+    const fields = table.names.map((name: string) => ({ id: name, name, source: 'custom', tableRef: 'custom' })) as any;
+    const chart = generateFreshChart(table.id, chartType);
+    chart.encodingMap.x = { fieldID: 'rating', dtype: 'quantitative' };
+    chart.encodingMap.y = { fieldID: chartType === 'Boxplot' ? 'area' : 'rating', dtype: chartType === 'Boxplot' ? 'nominal' : 'quantitative' };
+    const store = configureStore({ reducer: dataFormulatorReducer });
+    store.dispatch(dfActions.addTableToStore(table));
+    store.dispatch(dfActions.addConceptItems(fields));
+    store.dispatch(dfActions.addChart(chart));
+    store.dispatch(dfActions.setFocused({ type: 'chart', chartId: chart.id }));
+    const cacheKey = computeDisplayRowsCacheKey(dfSelectors.getAllTables(store.getState()).find(item => item.id === table.id)!, chart, fields);
+    try {
+        render(React.createElement(Provider, { store,
+            children: React.createElement(ThemeProvider, {
+                theme: createTheme({ palette: { custom: { main: '#a34d16', bgcolor: '#fff' } } } as any),
+                children: React.createElement(DndProvider, { backend: HTML5Backend, children: React.createElement(ChartEditorFC) }),
+            }),
+        }));
+        await waitFor(() => expect(displayRowsCache.get(cacheKey)?.totalCount).toBe(40777));
+        const sizes = fetch.mock.calls.map(([url, init]: any) => String(url).includes('sample-table') ? JSON.parse(init.body).size : undefined)
+            .filter((size: unknown) => size !== undefined);
+        expect(sizes.length).toBeGreaterThan(0);
+        expect(new Set(sizes)).toEqual(new Set([store.getState().serverConfig.MAX_DISPLAY_ROWS * factor]));
+    } finally {
+        displayRowsCache.delete(cacheKey);
+        vi.unstubAllGlobals();
+    }
+});
+
 it('keeps an unmapped sortBy column and contains assembly failures to the chart', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const rows = [{ model: 'a', requests: 2, total_tokens: 9 }, { model: 'b', requests: 5, total_tokens: 3 }];

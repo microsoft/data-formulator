@@ -1500,7 +1500,16 @@ describe('Analyst landing attachment handoff', () => {
             expect(store.getState().textTurns.find(turn => turn.parentNodeId === report.id)).toMatchObject({ content: 'Report ready.' });
         }
         expect(report.content).toBe('# Findings\n\nVerified observations.');
-        expect(store.getState().draftNodes).toHaveLength(0);
+        // A run that failed after its report stops there, with the error and its retry.
+        const failed = store.getState().draftNodes;
+        if (['error', 'disconnect'].includes(outcome)) {
+            expect(failed).toHaveLength(1);
+            expect(failed[0].derive.status).toBe('error');
+            expect(store.getState().textTurns.find(turn => turn.id === failed[0].parentNodeId)?.parentNodeId).toBe(report.id);
+            expect(store.getState().focusedId).toEqual({ type: 'draft', draftId: failed[0].id });
+        } else {
+            expect(failed).toHaveLength(0);
+        }
     });
 
     it.each([false, true])('keeps report ownership on the selected branch with answered=%s', async answered => {
@@ -1525,7 +1534,9 @@ describe('Analyst landing attachment handoff', () => {
         expect(request.parentNodeId).toBe('textTurn-origin');
         expect(request.prompt).toBe('Report on the earlier analysis');
         expect(store.getState().textTurns.find(turn => turn.id === 'textTurn-origin')?.answered).toBe(true);
-        expect(store.getState().draftNodes).toHaveLength(0);
+        const failed = store.getState().draftNodes;
+        expect(failed).toHaveLength(1);
+        expect(store.getState().textTurns.find(turn => turn.id === failed[0].parentNodeId)?.parentNodeId).toBe(report.id);
     });
 
     it('keeps a form message focused when clicking outside the composer', async () => {

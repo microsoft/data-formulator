@@ -143,6 +143,17 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
         setImages([]);
         setAttachments([]);
     };
+    // @ points the agent at a source: connected ones first, each keeping the status dot it has below.
+    const sourceMentions = React.useMemo(() => {
+        const ready = (connector: ConnectorInstance) => connector.connected || Boolean(connector.sso_auto_connect);
+        return [...connectors.filter(ready), ...connectors.filter(connector => !ready(connector))].map(connector => ({
+            id: connector.id,
+            label: connector.display_name,
+            detail: ready(connector) ? undefined : t('upload.mentionNotConnected', { defaultValue: 'not connected' }),
+            icon: <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
+                bgcolor: ready(connector) ? 'success.main' : 'error.main' }} />,
+        }));
+    }, [connectors, t]);
     const suggestionArgs = {
         t, setInput, setImages, setAttachments, ensureActiveWorkspace,
         requestAutoSend: (payload: { text: string; images: string[]; attachments: string[] }) =>
@@ -178,6 +189,9 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
             tabSuggestion={space ? space.suggestions[0] : t('upload.agentChatTabSuggestion', { defaultValue: 'What dataset do we have here?' })}
             focusSuggestionsLabel={t('upload.agentChatSuggestionsLabel', { defaultValue: 'Try asking' })}
             focusSuggestions={space ? undefined : buildDataLoadingSuggestions(suggestionArgs)}
+            mentionOptions={space ? undefined : sourceMentions}
+            mentionLabel={t('upload.mentionSources', { defaultValue: 'Data sources' })}
+            mentionEmptyText={t('upload.mentionNoMatch', { defaultValue: 'No sources match' })}
             placeholder={space ? space.placeholder || t('upload.demoChatPlaceholder', { defaultValue: 'Ask a question about the data…' })
                 : t('upload.agentChatPlaceholder', { defaultValue: 'Load or connect data, then ask for charts, maps, dashboards or reports…' })}
             sendTooltip={t('upload.agentChatSendTooltip', { defaultValue: 'Start chatting with the agent' })}

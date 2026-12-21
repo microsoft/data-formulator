@@ -347,29 +347,18 @@ describe('chart size stops', () => {
         expect(CHART_SIZE_STOPS[chartSizeStopIndex(0.1)]).toBe(0.6);
     });
 
-    it('grows the suggested size with the screen', () => {
-        // The stops are the only thing that actually scales a chart with the
-        // window — the stretch ceiling is inert for sparse data.
-        const order = ['floor', 'compact', 'standard', 'wide', 'ultra'] as const;
+    it('starts charts at the UI size, so chart type keeps pace with UI type', () => {
         let previous = 0;
-        for (const widthClass of order) {
-            const stop = defaultChartSizeStop(widthClass);
-            expect(stop, widthClass).toBeGreaterThanOrEqual(previous);
+        for (const density of DENSITIES) {
+            const stop = defaultChartSizeStop(density);
+            expect(CHART_SIZE_STOPS as readonly number[], density).toContain(stop);
+            expect(stop, density).toBeGreaterThanOrEqual(previous);
             previous = stop;
         }
-        expect(defaultChartSizeStop('ultra')).toBeGreaterThan(defaultChartSizeStop('standard'));
+        expect(defaultChartSizeStop('reference')).toBe(1);
+        expect(defaultChartSizeStop('comfortable')).toBe(1.25);
     });
 
-    it('suggests the authored size on a standard screen', () => {
-        expect(defaultChartSizeStop('standard')).toBe(1);
-    });
-
-    it('only ever suggests a real stop, so the slider can show it', () => {
-        for (const widthClass of ['floor', 'compact', 'standard', 'wide', 'ultra'] as const) {
-            expect(CHART_SIZE_STOPS as readonly number[], widthClass)
-                .toContain(defaultChartSizeStop(widthClass));
-        }
-    });
 });
 
 describe('minimum screen budget', () => {

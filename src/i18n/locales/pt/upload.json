@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "Experimente perguntar",
     "agentChatSendTooltip": "Começar a conversar com o agente",
     "dataSourcesLabel": "Ligado a:",
+    "mentionSources": "Fontes de dados",
+    "mentionNoMatch": "Nenhuma fonte corresponde",
+    "mentionNotConnected": "não ligada",
     "addSourceLabel": "Adicionar dados:",
     "agentChatQuickAction": {
       "connect": "Ajuda-me a ligar uma base de dados ou origem de dados",

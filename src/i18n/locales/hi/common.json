@@ -120,12 +120,15 @@
     "colorTheme": "रंग थीम",
     "defaultChartTheme": "डिफ़ॉल्ट चार्ट थीम",
     "defaultChartThemeHint": "नए बनाए गए चार्ट पर लागू थीम। चार्ट टूलबार से प्रत्येक चार्ट के लिए बदलें।",
+    "sectionCharts": "चार्ट",
+    "sectionData": "डेटा और एजेंट",
+    "defaultChartSize": "डिफ़ॉल्ट चार्ट आकार",
     "displaySize": "डिस्प्ले आकार",
     "displaySizeAuto": "स्वचालित",
     "displaySizeSmall": "छोटा",
     "displaySizeMedium": "मध्यम",
     "displaySizeLarge": "बड़ा",
-    "displaySizeHint": "स्वचालित विंडो की चौड़ाई के अनुसार बदलता है। स्थिर रखने के लिए आकार चुनें।",
+    "displaySizeHint": "स्वचालित आपकी स्क्रीन के अनुसार आकार चुनता है। और ज़ूम करने के लिए Ctrl/⌘ + या − दबाएँ।",
     "contrast": "रूप",
     "contrastSoft": "नरम",
     "contrastSharp": "तीखा",
@@ -154,7 +157,7 @@
     "demoBannerCta": "इंस्टॉलेशन गाइड",
     "demoBannerSuffix": "।",
     "firstSelectModelPrefix": "पहले, चलिए",
-    "modelTip": "मजबूत कोडिंग और मल्टीमॉडल क्षमताओं वाले मॉडल Data Formulator के साथ सर्वश्रेष्ठ अनुभव प्रदान करते हैं।"
+    "modelTip": "GPT Sol या Claude Sonnet जैसे मॉडल अच्छी शुरुआत हैं, जो गुणवत्ता और गति में संतुलन रखते हैं।"
   },
   "footer": {
     "privacyCookies": "गोपनीयता और कुकीज़",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "प्रयास विफल: {{reason}}",
       "chartFailed": "चार्ट का प्रयास विफल: {{reason}}",
+      "connectingSource": "{{name}} से कनेक्ट हो रहा है…",
+      "indexingSource": "{{name}} का कैटलॉग पढ़ा जा रहा है…",
       "stillWaiting": "अभी भी मॉडल की प्रतीक्षा है ({{seconds}} सेकंड)...",
       "designingChart": "चार्ट की रूपरेखा बन रही है...",
       "writingCode": "Python कोड लिख रहा है...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} पंक्तियाँ · {{columns}} कॉलम",
     "addMoreData": "वर्कस्पेस में और डेटा जोड़ें",
     "mentionTable": "संदर्भ में एक तालिका जोड़ें (@)",
+    "mentionInContext": "संदर्भ में",
+    "mentionNoMatch": "कोई तालिका मेल नहीं खाती",
+    "mentionNoTables": "अभी कोई तालिका नहीं",
+    "mentionGroup": {
+      "view": "देख रहे हैं",
+      "lineage": "इसका स्रोत",
+      "thread": "यह थ्रेड",
+      "source": "स्रोत",
+      "derived": "व्युत्पन्न"
+    },
     "searchTables": "तालिकाएं खोजें...",
     "noMoreTables": "अब कोई और तालिका उपलब्ध नहीं है",
     "getIdeaSuggestions": "विचार सुझाव प्राप्त करें",

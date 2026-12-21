@@ -75,6 +75,11 @@ describe('resolveExcelCellValue', () => {
     expect(resolveExcelCellValue(formula)).toBeNull();
   });
 
+  it('should resolve the result of a shared formula', () => {
+    expect(resolveExcelCellValue({ sharedFormula: 'C2', result: 20 })).toBe(20);
+    expect(resolveExcelCellValue({ sharedFormula: 'C2', result: undefined })).toBeNull();
+  });
+
   // --- ExcelJS error ---
   it('should return null for error cell value', () => {
     const errorCell = { error: '#REF!' };

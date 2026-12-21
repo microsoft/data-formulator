@@ -82,6 +82,9 @@
     "agentChatSuggestionsLabel": "試しに質問",
     "agentChatSendTooltip": "エージェントとのチャットを開始",
     "dataSourcesLabel": "接続先:",
+    "mentionSources": "データソース",
+    "mentionNoMatch": "一致するデータソースがありません",
+    "mentionNotConnected": "未接続",
     "addSourceLabel": "またはデータを直接追加:",
     "agentChatQuickAction": {
       "connect": "データベースやデータソースへの接続を手伝って",

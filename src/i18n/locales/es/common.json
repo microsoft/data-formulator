@@ -120,12 +120,15 @@
     "colorTheme": "Tema de color",
     "defaultChartTheme": "Tema predeterminado de gráficos",
     "defaultChartThemeHint": "Tema que se aplica a los gráficos nuevos. Cámbialo para cada gráfico desde su barra de herramientas.",
+    "sectionCharts": "Gráficos",
+    "sectionData": "Datos y agente",
+    "defaultChartSize": "Tamaño de gráfico predeterminado",
     "displaySize": "Tamaño de visualización",
     "displaySizeAuto": "Automático",
     "displaySizeSmall": "Pequeño",
     "displaySizeMedium": "Mediano",
     "displaySizeLarge": "Grande",
-    "displaySizeHint": "Automático se ajusta al ancho de la ventana. Elige un tamaño para mantenerlo fijo.",
+    "displaySizeHint": "Automático elige un tamaño según tu pantalla. Pulsa Ctrl/⌘ + o − para ampliar o reducir más.",
     "contrast": "Apariencia",
     "contrastSoft": "Suave",
     "contrastSharp": "Nítido",
@@ -154,7 +157,7 @@
     "demoBannerCta": "guía de instalación",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "Primero, vamos a",
-    "modelTip": "Los modelos con sólidas capacidades de programación y multimodales ofrecen la mejor experiencia con Data Formulator."
+    "modelTip": "Modelos como GPT Sol o Claude Sonnet son un buen punto de partida que equilibra calidad y velocidad."
   },
   "footer": {
     "privacyCookies": "Privacidad y cookies",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "intento fallido: {{reason}}",
       "chartFailed": "intento de gráfico fallido: {{reason}}",
+      "connectingSource": "Conectando con {{name}}…",
+      "indexingSource": "Leyendo el catálogo de {{name}}…",
       "stillWaiting": "esperando todavía al modelo ({{seconds}} s)...",
       "designingChart": "diseñando el gráfico...",
       "writingCode": "escribiendo código Python...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} filas · {{columns}} columnas",
     "addMoreData": "Añadir más datos al espacio de trabajo",
     "mentionTable": "Añadir una tabla al contexto (@)",
+    "mentionInContext": "en contexto",
+    "mentionNoMatch": "Ninguna tabla coincide",
+    "mentionNoTables": "Aún no hay tablas",
+    "mentionGroup": {
+      "view": "en vista",
+      "lineage": "origen de esta",
+      "thread": "este hilo",
+      "source": "origen",
+      "derived": "derivada"
+    },
     "searchTables": "Buscar tablas...",
     "noMoreTables": "No hay más tablas disponibles",
     "getIdeaSuggestions": "Obtener sugerencias de ideas",

@@ -41,7 +41,7 @@ import {
 import _ from 'lodash';
 
 import { cardRadius, floatingPillSx, paper, weight } from '../app/tokens';
-import { CHART_SIZE_STOPS, chartSizeStopIndex, chartStretchCeiling, defaultChartSizeStop, gridSizeCaps, iconVar, textVar } from '../app/layout';
+import { CHART_SIZE_STOPS, chartReserveHeight, chartSizeStopIndex, chartStretchCeiling, defaultChartSizeStop, gridSizeCaps, iconVar, textVar } from '../app/layout';
 import { useContainerSize, useLayout, useSettledValue } from '../app/LayoutProvider';
 
 import ButtonGroup from '@mui/material/ButtonGroup';
@@ -52,7 +52,7 @@ import '../scss/DataView.scss';
 import { useDispatch, useSelector } from 'react-redux';
 import { DataFormulatorState, dfActions, dfSelectors, explanationContent } from '../app/dfSlice';
 import { FLINT_INPUT, Size, assembleVegaChart, chartCanvasBox, containScale, extractFieldsFromEncodingMap, getUrls, prepVisTable, fetchWithIdentity } from '../app/utils';
-import { displayRowsCache } from '../app/displayRowsCache';
+import { displayRowsCache, computeDisplayRowsCacheKey, displayRowsBaseKey, displayRowBudget } from '../app/displayRowsCache';
 import { apiRequest } from '../app/apiClient';
 import { buildDictTableFromWorkspace } from '../app/tableThunks';
 import embed from 'vega-embed';
@@ -449,7 +449,7 @@ export let SampleSizeEditor: FC<{
         setLocalSampleSize(initialSize);
     }, [initialSize])
 
-    let maxSliderSize = Math.min(totalSize, 30000);
+    let maxSliderSize = Math.min(totalSize, Math.max(30000, initialSize));
 
     const handleClick = (event: React.MouseEvent<HTMLElement>) => {
         setAnchorEl(event.currentTarget);
@@ -894,13 +894,10 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
     let focusedChart = charts.find(c => c.id == focusedChartId) as Chart;
     let trigger = focusedChart.source == "trigger" ? tables.find(t => t.derive?.trigger?.chart?.id == focusedChartId)?.derive?.trigger : undefined;
 
-    // On a short viewport `min(75vh, 800px)` reserves more than the canvas has,
-    // pushing the data table off-screen entirely. Fall back to the minimum
-    // legible chart height there. design-docs/45 §7.2.
-    const { widthClass, heightClass, height: viewportHeight, tokens } = useLayout();
-    const chartMinHeight = heightClass === 'short'
-        ? `${tokens.canvas.minChartHeight}px`
-        : 'min(75vh, 800px)';
+    // Never reserve so much that the data table leaves the screen; shrinks
+    // continuously with the viewport. design-docs/45 §0, §7.2.
+    const { density, height: viewportHeight, tokens } = useLayout();
+    const chartMinHeight = chartReserveHeight(tokens);
 
     // The canvas pane grows with the screen; its contents were capped at fixed
     // sizes, so a 2560px canvas showed the same ~950px of content as 1366px.
@@ -945,8 +942,8 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
     const handleThemePreviewEnd = useCallback(() => {
         setThemePreview(undefined);
     }, []);
-    // Chart size is the user's choice, not a consequence of screen size — the
-    // screen already has its say through the stretch ceiling. Magnifying needs
+    // Chart size is Size (UI size, then the user's zoom), never Space — the
+    // window has its say only through the stretch ceiling. Magnifying needs
     // a real re-render; shrinking is a pure canvas resize, so every sub-1 stop
     // reuses the same render.
     const chartRenderScale = Math.max(1, localScaleFactor);
@@ -971,19 +968,19 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
         // Restore the persisted zoom for the newly focused chart (stored on
         // the Chart object so it survives switching charts and session
         // save/load). Falls back to 1 for charts that have never been zoomed.
-        setLocalScaleFactor(focusedChart?.scaleFactor ?? defaultChartSizeStop(widthClass));
+        setLocalScaleFactor(focusedChart?.scaleFactor ?? defaultChartSizeStop(density));
         setThemePreview(undefined);
         setChatDialogOpen(false);
         setEncodingOpen(false);
     }, [focusedChartId]);
 
-    // Until the chart carries a size of its own, it follows the screen. A user
-    // choice is persisted onto the chart, so this stops applying the moment
-    // they touch the resizer.
+    // Until the chart carries a size of its own, it follows the UI size (never
+    // the window). A user choice is persisted onto the chart, so this stops
+    // applying the moment they touch the resizer.
     useEffect(() => {
         if (focusedChart?.scaleFactor !== undefined) return;
-        setLocalScaleFactor(defaultChartSizeStop(widthClass));
-    }, [widthClass, focusedChart?.scaleFactor]);
+        setLocalScaleFactor(defaultChartSizeStop(density));
+    }, [density, focusedChart?.scaleFactor]);
 
 
 
@@ -995,16 +992,10 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
     const visDataFieldNames = [...new Set([...visFields.map(f => f.name),
         ...extractFieldsFromEncodingMap(focusedChart.encodingMap, conceptShelfItems).groupByFields])].filter(name => table.names.includes(name));
 
-    // Create a stable identifier for data requirements (fields + aggregations)
-    const dataRequirements = useMemo(() => {
-        let { aggregateFields, groupByFields } = extractFieldsFromEncodingMap(focusedChart.encodingMap, conceptShelfItems);
-        let sortedFields = [...aggregateFields.map(f => `${f[0]}_${f[1]}`), ...groupByFields].sort();
-
-        return JSON.stringify({
-            tableId: table.id,
-            sortedFields
-        });
-    }, [focusedChart.encodingMap, conceptShelfItems, table.id]);
+    // Create a stable identifier for data requirements (fields + aggregations + row budget)
+    const dataRequirements = useMemo(() => displayRowsBaseKey(table, focusedChart, conceptShelfItems),
+        [focusedChart.encodingMap, focusedChart.chartType, conceptShelfItems, table.id]);
+    const rowBudget = displayRowBudget(focusedChart.chartType, serverConfig.MAX_DISPLAY_ROWS);
 
     let setSystemMessage = (content: string, severity: "error" | "warning" | "info" | "success") => {
         dispatch(dfActions.addMessages({
@@ -1023,8 +1014,8 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
         let filteredRows = rows.map(row => Object.fromEntries(visDataFieldNames.map(name => [name, row[name]])));
         let visTable = prepVisTable(filteredRows, conceptShelfItems, focusedChart.encodingMap);
 
-        if (visTable.length > serverConfig.MAX_DISPLAY_ROWS) {
-            let rowSample = _.sampleSize(visTable, serverConfig.MAX_DISPLAY_ROWS);
+        if (visTable.length > rowBudget) {
+            let rowSample = _.sampleSize(visTable, rowBudget);
             visTable = rowSample;
         }
 
@@ -1038,29 +1029,21 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
     const [visTableTotalRowCount, setVisTableTotalRowCount] = useState<number>(table.virtual?.rowCount || table.rows.length);
 
     let { aggregateFields, groupByFields } = extractFieldsFromEncodingMap(focusedChart.encodingMap, conceptShelfItems);
-    let sortedVisDataFields = [...aggregateFields.map(f => `${f[0]}_${f[1]}`), ...groupByFields].sort();
 
     // Track which chart+table+requiredFields the current data belongs to (prevents showing stale data during transitions)
-    const computeVersionId = () => {
-        const contentSuffix = table.contentHash ? `-${table.contentHash.slice(0, 8)}` : `-${table.rows.length}`;
-        return `${table.id}-${sortedVisDataFields.join("_")}${contentSuffix}`;
-    };
+    const computeVersionId = () => computeDisplayRowsCacheKey(table, focusedChart, conceptShelfItems);
     const [dataVersion, setDataVersion] = useState<string>(computeVersionId());
     const currentRequestRef = useRef<string>('');
     
     // Check if current data is stale (belongs to different table/fields — ignoring contentHash for stale check 
     // since we want to show the previous render while new data is loading)
-    const baseVersionId = `${table.id}-${sortedVisDataFields.join("_")}`;
-    const isDataStale = !dataVersion.startsWith(baseVersionId);
+    const isDataStale = dataVersion.slice(0, dataVersion.lastIndexOf('-')) !== dataRequirements;
 
     // Use empty data if stale to avoid showing incorrect data during transitions
     const activeVisTableRows = isDataStale ? [] : visTableRows;
     const activeVisTableTotalRowCount = isDataStale ? 0 : visTableTotalRowCount;
 
-    async function fetchDisplayRows(sampleSize?: number) {
-        if (sampleSize == undefined) {
-            sampleSize = 1000;
-        }
+    async function fetchDisplayRows(sampleSize: number = rowBudget) {
         // If all rows are already in browser memory, sample locally (no server call needed).
         // This covers non-virtual tables and virtual tables whose rows have been fully loaded.
         const allRowsInMemory = !table.virtual || table.rows.length >= (table.virtual.rowCount || 0);
@@ -1128,8 +1111,7 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
 
     useEffect(() => {
         // Include contentHash in versionId so the cache invalidates when streaming/refreshed data changes
-        const contentSuffix = table.contentHash ? `-${table.contentHash.slice(0, 8)}` : `-${table.rows.length}`;
-        const versionId = `${table.id}-${sortedVisDataFields.join("_")}${contentSuffix}`;
+        const versionId = computeVersionId();
 
         if (visFields.length > 0 && dataFieldsAllAvailable) {
             // Check cache first — avoid server round-trip on chart revisit
@@ -1223,7 +1205,7 @@ export const ChartEditorFC: FC<{}> = function ChartEditorFC({}) {
     }
     let chartActionItems = isDataStale ? [] : (
         <Box sx={{display: "flex", flexDirection: "column", flex: 1, my: 1}}>
-            {(table.virtual ? activeVisTableTotalRowCount > serverConfig.MAX_DISPLAY_ROWS : table.rows.length > serverConfig.MAX_DISPLAY_ROWS) && !(chartUnavailable || encodingShelfEmpty) ? (
+            {activeVisTableRows.length < activeVisTableTotalRowCount && !(chartUnavailable || encodingShelfEmpty) ? (
                 <Box sx={{ display: 'flex', flexDirection: "row", margin: "auto", justifyContent: 'center', alignItems: 'center'}}>
                     <Typography component="span" fontSize="small" color="text.secondary" sx={{textAlign:'center'}}>
                         {t('chart.visualizing')}

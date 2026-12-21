@@ -55,3 +55,29 @@ def test_a_cancelled_stream_calls_on_cancel_at_once_and_a_finished_one_does_not(
 
         finished = _cancellable_agent_stream((line for line in ["done\n"]), on_cancel=lambda: cancelled.append("finished"))
         assert list(finished) == ["done\n"] and cancelled == [False]
+
+
+def test_a_slow_step_is_announced_once_and_a_quick_one_not_at_all():
+    from data_formulator.error_handler import stream_step
+
+    release = Event()
+
+    def events():
+        with stream_step("connecting", "Quick source"):
+            pass
+        with stream_step("connecting", "Lattice"):
+            release.wait(5)
+        yield json.dumps({"type": "completion"}) + "\n"
+
+    with flask.Flask(__name__).test_request_context():
+        stream = _cancellable_agent_stream(events())
+        try:
+            seen = []
+            while not any(event["type"] == "status" for event in seen):
+                seen.append(json.loads(next(stream)))
+        finally:
+            release.set()
+            rest = [json.loads(line) for line in stream]
+    statuses = [event for event in seen + rest if event["type"] == "status"]
+    assert statuses == [{"type": "status", "phase": "preparing", "step": "connecting", "name": "Lattice"}]
+    assert rest[-1]["type"] == "completion"
