@@ -70,3 +70,10 @@ class TestAzureEasyAuthAuthenticate:
         ):
             result = provider.authenticate(flask.request)
             assert result.raw_token is None
+class TestAzureEasyAuthAuthInfo:
+
+    def test_advertises_platform_login_and_logout_urls(self, provider):
+        info = provider.get_auth_info()
+        assert info["action"] == "transparent"
+        assert info["login_url"] == "/.auth/login/aad"
+        assert info["logout_url"] == "/.auth/logout"

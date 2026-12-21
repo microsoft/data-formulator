@@ -2745,6 +2745,8 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
     // Where each long thread breaks into sub-threads (the turns that start them), kept once made. Breaks made by the
     // column height (`df_thread_segments`) split nearly every request off, so those are dropped.
     const [threadBreaks, setThreadBreaks] = useState<Record<string, string[]>>({});
+    // Mirrors threadBreaks for the merge effect, so it never merges into the previous workspace's breaks.
+    const threadBreaksRef = useRef<Record<string, string[]>>({});
     // Breaks found during render; the effect below keeps them.
     const pendingBreaksRef = useRef<Record<string, string[]>>({});
     useEffect(() => {
@@ -2754,19 +2756,21 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
             const saved = JSON.parse(localStorage.getItem(`df_thread_breaks:${workspaceId}`) || '{}');
             const valid = Object.entries(saved ?? {}).filter((entry): entry is [string, string[]] =>
                 Array.isArray(entry[1]) && entry[1].every(id => typeof id === 'string'));
-            setThreadBreaks(Object.fromEntries(valid));
+            const loaded = Object.fromEntries(valid);
+            threadBreaksRef.current = loaded;
+            setThreadBreaks(loaded);
         } catch { /* ignore unreadable entries */ }
     }, [workspaceId]);
     useEffect(() => {
         const pending = pendingBreaksRef.current;
         if (!workspaceId || !Object.keys(pending).length) return;
         pendingBreaksRef.current = {};
-        setThreadBreaks(previous => {
-            const next = { ...previous, ...pending };
-            const own = Object.entries(next).filter(([key]) => key.startsWith(`${workspaceId}:`));
-            localStorage.setItem(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
-            return next;
-        });
+        // Merged here, not in a state updater: StrictMode may run an updater twice, and this writes storage.
+        const next = { ...threadBreaksRef.current, ...pending };
+        const own = Object.entries(next).filter(([key]) => key.startsWith(`${workspaceId}:`));
+        localStorage.setItem(`df_thread_breaks:${workspaceId}`, JSON.stringify(Object.fromEntries(own)));
+        threadBreaksRef.current = next;
+        setThreadBreaks(next);
     });
     const [containerWidth, setContainerWidth] = useState(0);
     const [measuredPanelHeight, setThreadPanelHeight] = useState<number>();
@@ -3248,7 +3252,8 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         const entryHeightUpdates: Record<string, number> = {};
         for (const element of threadScrollRef.current?.querySelectorAll<HTMLElement>('[data-thread-entry]') || []) {
             const key = element.dataset.threadEntry!;
-            if (element.offsetHeight <= 0 || (!relayout && key in measuredEntryHeights)) continue;
+            // Check the cheap skip first: reading offsetHeight forces a layout.
+            if ((!relayout && key in measuredEntryHeights) || element.offsetHeight <= 0) continue;
             const style = getComputedStyle(element);
             const height = Math.ceil((element.offsetHeight + parseFloat(style.marginTop || '0') + parseFloat(style.marginBottom || '0')) / 24) * 24;
             if (measuredEntryHeights[key] !== height) entryHeightUpdates[key] = height;
@@ -3258,9 +3263,11 @@ export const DataThread: FC<{sx?: SxProps, centered?: boolean, denseColumns?: bo
         for (const element of threadScrollRef.current?.querySelectorAll<HTMLElement>('[data-thread-nodes]') || []) {
             const ids = (element.dataset.threadNodes || '').split(' ').filter(Boolean);
             const key = element.dataset.threadFlowBlock;
-            if (!key || !ids.length || element.offsetHeight <= 0) continue;
+            if (!key || !ids.length) continue;
             const known = measuredFlowBlocks[key];
-            if (!known || (relayout && (Math.abs(known.height - element.offsetHeight) >= 12 || known.ids.join() !== ids.join()))) {
+            if (known && !relayout) continue;
+            if (element.offsetHeight <= 0) continue;
+            if (!known || (Math.abs(known.height - element.offsetHeight) >= 12 || known.ids.join() !== ids.join())) {
                 blockUpdates[key] = { ids, height: element.offsetHeight };
             }
         }

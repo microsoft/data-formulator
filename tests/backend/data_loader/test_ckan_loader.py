@@ -270,6 +270,35 @@ def test_file_download_keeps_the_token_on_the_portal(portal):
     assert sum(call[0] == _FILE_URL for call in portal.calls) == 1
 
 
+def test_action_refuses_a_redirect_to_cloud_metadata(portal):
+    portal.routes["package_search"] = lambda params: _Response(
+        302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
+    loader = portal.install(CkanDataLoader({"url": _SITE}))
+
+    with pytest.raises(ValueError, match="cloud instance metadata"):
+        loader._action("package_search", {})
+
+
+def test_action_sends_the_token_to_the_portal(portal):
+    loader = portal.install(CkanDataLoader({"url": _SITE, "api_token": "secret"}))
+    loader._action("package_search", {})
+
+    assert portal.calls[0][2].get("Authorization") == "secret"
+
+
+def test_action_does_not_send_the_token_across_a_redirect(portal):
+    target = "https://other.example.org/api/3/action/package_search"
+    portal.routes["package_search"] = lambda params: _Response(
+        302, headers={"Location": target})
+    portal.routes[target] = lambda params: _ok({"count": 0, "results": []})
+    loader = portal.install(CkanDataLoader({"url": _SITE, "api_token": "secret"}))
+
+    loader._action("package_search", {})
+
+    assert portal.calls[0][2].get("Authorization") == "secret"
+    assert "Authorization" not in portal.calls[1][2]
+
+
 def test_file_download_refuses_a_redirect_to_cloud_metadata(portal):
     portal.routes[_FILE_URL] = lambda params: _Response(
         302, headers={"Location": "http://169.254.169.254/latest/meta-data/"})
@@ -278,3 +307,39 @@ def test_file_download_refuses_a_redirect_to_cloud_metadata(portal):
 
     with pytest.raises(ValueError, match="cloud instance metadata"):
         loader.query_data_as_arrow(_FILE, {}, 5)
+
+
+def test_search_sort_sends_the_verbatim_name_in_one_quote_pair():
+    loader = CkanDataLoader({"url": _SITE})
+    seen = []
+
+    def action(name, params):
+        seen.append(params)
+        return {"total": 0, "records": []}
+
+    loader._action = action
+    column = ck._Column(name='we"ird', source_type="text", kind="text")
+    loader._query_search(_TABLE,
+                         {"columns": ['we"ird'],
+                          "order_by": [{"column": 'we"ird', "dir": "desc"}]},
+                         10, {'we"ird': column}, False)
+
+    # CKAN's _parse_sort_clause strips exactly one surrounding quote
+    # pair, validates the field against the resource's fields, and
+    # re-quotes server-side. Doubling the embedded quote (SQL style)
+    # would leave a doubled quote after the strip and fail validation,
+    # so the wire format is the verbatim name in a single pair.
+    assert seen[0]["sort"] == '"we"ird" desc'
+
+
+def test_organization_cannot_break_out_of_the_fq_phrase():
+    loader = CkanDataLoader({"url": _SITE, "organization": 'x" OR *:* OR organization:"y'})
+    assert loader._search_params(None, 0, 0)["fq"] == \
+        'organization:"x\\" OR *:* OR organization:\\"y"'
+
+    loader = CkanDataLoader({"url": _SITE, "organization": 'a"b\\c'})
+    assert loader._search_params(None, 0, 0)["fq"] == 'organization:"a\\"b\\\\c"'
+
+    # An ordinary slug is unchanged.
+    loader = CkanDataLoader({"url": _SITE, "organization": "city-of-boston"})
+    assert loader._search_params(None, 0, 0)["fq"] == 'organization:"city-of-boston"'

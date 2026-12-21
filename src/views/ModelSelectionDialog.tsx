@@ -1708,6 +1708,13 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                             </Box>
                         );
                     })}
+                    {allModels.length === 0 && serverConfig.DISABLE_CUSTOM_MODELS && (
+                        // No models to pick and policy leaves nothing to do here:
+                        // say so instead of leaving a blank pane and a dead end.
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                            {t('model.serverManagedTooltip')}
+                        </Typography>
+                    )}
                     {!serverConfig.DISABLE_CUSTOM_MODELS && <Button
                         size="small"
                         startIcon={<AddCircleIcon />}
@@ -1908,6 +1915,15 @@ export const ModelSelectionButton: React.FC<ModelSelectionButtonProps> = ({ appe
                             else {
                                 const initialModel = allModels.find(model => model.id === selectedModelId) || allModels[0];
                                 if (initialModel) loadModelDetails(initialModel);
+                                else {
+                                    // No saved model to return to (e.g. the first
+                                    // model on a fresh instance): discard the form
+                                    // and leave edit mode, the same end state
+                                    // loadModelDetails produces when a model exists.
+                                    resetNewModelForm();
+                                    setDetailModelId(undefined);
+                                    setIsEditingDetails(false);
+                                }
                             }
                         }}>{t('model.cancel')}</Button>
                         <Button

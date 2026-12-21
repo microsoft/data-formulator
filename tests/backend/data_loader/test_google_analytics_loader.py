@@ -450,6 +450,7 @@ def test_params_and_auth_paths(monkeypatch):
 @pytest.mark.parametrize("exception", [DefaultCredentialsError("Not found"), OSError("Unreadable"), ValueError("Invalid")])
 @pytest.mark.parametrize("from_file", [True, False])
 def test_credential_errors_do_not_read_files(monkeypatch, exception, from_file):
+
     def fail(*args, **kwargs):
         raise exception
 
@@ -462,6 +463,7 @@ def test_credential_errors_do_not_read_files(monkeypatch, exception, from_file):
 
 @pytest.mark.parametrize("from_file", [True, False])
 def test_credentials_get_the_analytics_read_only_scope(monkeypatch, from_file):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: True)
     seen = {}
 
     def from_service_account_file(path, scopes):
@@ -486,3 +488,12 @@ def test_cancellation_prevents_the_report_request(ga4, monkeypatch):
     with pytest.raises(RuntimeError, match="cancelled"):
         ga4.query_data_as_arrow("123", {"columns": ["Country"]}, 10)
     assert all(method == "GET" for method, _, _ in ga4.requests)
+
+
+def test_credentials_path_still_works_in_local_mode(monkeypatch):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: True)
+    monkeypatch.setattr(
+        "data_formulator.data_loader.google_analytics_data_loader."
+        "service_account.Credentials.from_service_account_file",
+        lambda path, scopes=None: AnonymousCredentials())
+    assert _make(monkeypatch, credentials_path="fake.json") is not None

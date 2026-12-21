@@ -199,3 +199,59 @@ def test_live_snowflake_roundtrip() -> None:
     arrow = loader.fetch_data_as_arrow(source_table, {"size": 5})
     assert arrow.num_rows <= 5
     assert arrow.num_columns > 0
+
+
+def _params(account: str) -> dict:
+    return {
+        "account": account,
+        "user": "analyst",
+        "password": "secret",
+        "warehouse": "COMPUTE_WH",
+    }
+
+
+@pytest.mark.parametrize("account", [
+    "myorg-myaccount",
+    "xy12345",
+    "xy12345.us-east-1",
+    "xy12345.us-east-1.aws",
+    "MYORG-MYACCOUNT",
+])
+def test_valid_account_formats_connect(account):
+    from unittest.mock import Mock, patch
+    with patch("data_formulator.data_loader.snowflake_data_loader"
+               ".snowflake.connector.connect", return_value=Mock()) as connect:
+        SnowflakeDataLoader(_params(account))
+    assert connect.call_args.kwargs["account"] == account
+
+
+@pytest.mark.parametrize("pasted, account", [
+    ("xy12345.snowflakecomputing.com", "xy12345"),
+    ("myorg-myaccount.SnowflakeComputing.com", "myorg-myaccount"),
+    ("xy12345.us-east-1.aws.snowflakecomputing.com", "xy12345.us-east-1.aws"),
+])
+def test_a_pasted_host_name_connects_with_its_account_identifier(pasted, account):
+    from unittest.mock import Mock, patch
+    with patch("data_formulator.data_loader.snowflake_data_loader"
+               ".snowflake.connector.connect", return_value=Mock()) as connect:
+        SnowflakeDataLoader(_params(pasted))
+    assert connect.call_args.kwargs["account"] == account
+
+
+@pytest.mark.parametrize("account", [
+    "https://xy12345.snowflakecomputing.com",
+    ".snowflakecomputing.com",
+    "xy12345/path",
+    "xy 12345",
+    "xy12345..us-east-1",
+    ".xy12345",
+    "xy12345.",
+    "user@xy12345",
+])
+def test_invalid_account_formats_are_rejected(account):
+    from unittest.mock import Mock, patch
+    with patch("data_formulator.data_loader.snowflake_data_loader"
+               ".snowflake.connector.connect", return_value=Mock()) as connect:
+        with pytest.raises(ValueError, match="account identifier"):
+            SnowflakeDataLoader(_params(account))
+    connect.assert_not_called()

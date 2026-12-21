@@ -159,7 +159,9 @@ def loader_key(loader_class: type) -> str | None:
 
 
 def _param_defs(loader) -> dict[str, dict[str, Any]]:
-    defs = {param["name"]: param for param in loader.list_params() if isinstance(param, dict) and param.get("name")}
+    from data_formulator.data_connector import without_server_side_params
+    defs = {param["name"]: param for param in without_server_side_params(loader.list_params())
+            if isinstance(param, dict) and param.get("name")}
     # Every connector form offers a table filter (DataConnector._TABLE_FILTER_PARAM).
     defs.setdefault("table_filter", {"name": "table_filter", "tier": "filter"})
     return defs
@@ -194,6 +196,10 @@ def _validate_connection(spec: Any) -> tuple[str, list[str]]:
     for key, value in params.items():
         definition = defs.get(key)
         if definition is None:
+            from data_formulator.data_connector import _SERVER_SIDE_PARAMS
+            if key in _SERVER_SIDE_PARAMS and key in {param.get("name") for param in loader.list_params()}:
+                raise ValueError(f"{key} would use the server's own files or credentials, which only an "
+                                 f"administrator can set here. {_SERVER_SIDE_PARAMS[key]}")
             raise ValueError(f"{source_type} has no setting {key!r}; its settings are {sorted(defs)}")
         if value is not None and not isinstance(value, (str, int, float, bool)):
             raise ValueError(f"{key} must be a string, number or boolean")

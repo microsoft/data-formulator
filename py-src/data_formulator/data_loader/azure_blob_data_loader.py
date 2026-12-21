@@ -17,10 +17,46 @@ from pyarrow import fs as pa_fs
 
 from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name
 from data_formulator.data_loader import probe_utils
+from data_formulator.security.url_allowlist import reject_cloud_metadata_host
 from data_formulator.datalake.parquet_utils import df_to_safe_records
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+_CONNECTION_STRING_ENDPOINT_KEYS = (
+    "blobendpoint", "queueendpoint", "tableendpoint", "fileendpoint",
+    "blobsecondaryendpoint", "queuesecondaryendpoint", "tablesecondaryendpoint", "filesecondaryendpoint",
+)
+
+
+def _validate_connection_string_endpoints(connection_string: str) -> None:
+    """Run the cloud-metadata check on every endpoint a connection string names.
+
+    A connection string can embed its own ``BlobEndpoint`` (and queue /
+    table / file endpoints), which the Azure clients then use verbatim,
+    bypassing the strict validation the separate ``endpoint`` parameter
+    gets. Parse the documented semicolon-separated key=value format and
+    check each endpoint component, plus the blob endpoint derived from
+    DefaultEndpointsProtocol / AccountName / EndpointSuffix when no
+    explicit BlobEndpoint is present.
+    """
+    # Check every occurrence of a key: the Azure SDK may use a different duplicate than the last one.
+    pairs: list[tuple[str, str]] = []
+    for segment in connection_string.split(";"):
+        key, separator, value = segment.partition("=")
+        if separator:
+            pairs.append((key.strip().lower(), value.strip()))
+    for key, value in pairs:
+        if key in _CONNECTION_STRING_ENDPOINT_KEYS and value:
+            reject_cloud_metadata_host(value)
+    # A present-but-empty BlobEndpoint counts as absent: the Azure SDK
+    # treats it the same way and falls back to deriving the endpoint.
+    if not any(key == "blobendpoint" and value for key, value in pairs):
+        values = lambda name, default: [value for key, value in pairs if key == name] or [default]
+        for account in [value for key, value in pairs if key == "accountname"]:
+            for protocol in values("defaultendpointsprotocol", "https"):
+                for suffix in values("endpointsuffix", "core.windows.net"):
+                    reject_cloud_metadata_host(f"{protocol}://{account}.blob.{suffix}")
 
 class AzureBlobDataLoader(ExternalDataLoader):
     DISPLAY_NAME = "Azure Blob"
@@ -101,6 +137,8 @@ class AzureBlobDataLoader(ExternalDataLoader):
         self.account_name = params.get("account_name", "")
         self.container_name = params.get("container_name", "")
         self.connection_string = params.get("connection_string", "")
+        if self.connection_string:
+            _validate_connection_string_endpoints(self.connection_string)
         self.credential_chain = params.get("credential_chain", "cli;managed_identity;env")
         self.account_key = params.get("account_key", "")
         self.sas_token = params.get("sas_token", "")

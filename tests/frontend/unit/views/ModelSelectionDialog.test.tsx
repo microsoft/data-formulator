@@ -865,6 +865,25 @@ describe('Model connection form', () => {
         expect(await screen.findByRole('textbox', { name: 'Base URL' })).toBeVisible();
     });
 
+    it('cancels a dirty new-model form back to the list when no model exists yet', async () => {
+        const store = openForm();
+        await chooseProvider('OpenAI');
+        fireEvent.change(modelField(), { target: { value: 'unsaved-model' } });
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'unsaved-key' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        // The form is gone: the dialog is back to the list view, and nothing was saved.
+        expect(screen.queryByRole('combobox', { name: 'Provider' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Test and save' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: modelStrings.model.addModel })).toBeVisible();
+        expect(store.getState().models).toEqual([]);
+        // Reopening the form starts clean: nothing from the cancelled form survives.
+        fireEvent.click(screen.getByRole('button', { name: modelStrings.model.addModel }));
+        expect(screen.getByRole('button', { name: 'Test and save' })).toBeDisabled();
+        expect(screen.queryByDisplayValue('unsaved-model')).not.toBeInTheDocument();
+        expect(screen.queryByDisplayValue('unsaved-key')).not.toBeInTheDocument();
+        expect(store.getState().models).toEqual([]);
+    });
+
     it('clears credentials and incompatible values when switching providers', async () => {
         openForm();
         await chooseProvider('OpenAI');
@@ -942,5 +961,35 @@ describe('Model selection button', () => {
         cleanup();
         render(<Provider store={loadGlobals({}, [])}><ModelSelectionButton /></Provider>);
         expect(screen.getByRole('button', { name: 'Select a model' }).textContent).toBe(modelStrings.model.selectModels);
+    });
+});
+
+describe('First-run model setup', () => {
+    beforeEach(() => {
+        vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    });
+
+    // The first-run screen renders the inline variant with no models and no selection.
+    const openFirstRun = (customModelsDisabled: boolean) => {
+        const initial = dataFormulatorReducer(undefined, { type: 'test/init' });
+        const store = configureStore({
+            reducer: dataFormulatorReducer,
+            preloadedState: { ...initial, models: [], globalModels: [], selectedModelId: undefined,
+                serverConfig: { ...initial.serverConfig, IS_LOCAL_MODE: false, DISABLE_CUSTOM_MODELS: customModelsDisabled } },
+        });
+        render(<Provider store={store}><ModelSelectionButton appearance="inline" /></Provider>);
+        fireEvent.click(screen.getByRole('button', { name: 'Select a model' }));
+        return store;
+    };
+
+    it('explains the empty list when user models are disabled by policy', () => {
+        openFirstRun(true);
+        expect(screen.queryByRole('button', { name: modelStrings.model.addModel })).toBeNull();
+        expect(screen.getByText(modelStrings.model.serverManagedTooltip)).toBeTruthy();
+    });
+
+    it('shows no policy note when user models are allowed', () => {
+        openFirstRun(false);
+        expect(screen.queryByText(modelStrings.model.serverManagedTooltip)).toBeNull();
     });
 });

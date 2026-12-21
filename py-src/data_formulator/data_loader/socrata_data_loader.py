@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 import urllib.parse
@@ -27,6 +28,7 @@ import requests
 
 from data_formulator.data_loader import probe_utils
 from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, ExternalDataLoader
+from data_formulator.data_loader.safe_http import get_following_safe_redirects
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.security.sanitize import sanitize_error_message
 
@@ -63,6 +65,7 @@ def normalize_portal_domain(value: Any) -> str:
     host = (parsed.hostname or "").lower()
     if (parsed.scheme != "https" or parsed.username or parsed.password
             or parsed.port not in (None, 443) or parsed.path not in ("", "/")
+            or parsed.query or parsed.fragment
             or "." not in host):
         raise ValueError("Enter a portal domain such as data.cityofnewyork.us, without a path or a port.")
     return host
@@ -95,10 +98,17 @@ def _soql_literal(value: Any, column: "_Column") -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if column.kind == "number":
+        if isinstance(value, int):
+            # Exact path: routing a large int through float() would
+            # silently round it before it reaches the SoQL literal.
+            return str(value)
         try:
-            return str(int(value)) if float(value).is_integer() else repr(float(value))
+            number = float(value)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Filter {column.name!r} expects a number, not {value!r}.") from exc
+        if not math.isfinite(number):
+            raise ValueError(f"Filter {column.name!r} expects a finite number, not {value!r}.")
+        return str(int(number)) if number.is_integer() else repr(number)
     return "'" + str(value).replace("'", "''") + "'"
 
 
@@ -154,8 +164,7 @@ class SocrataDataLoader(ExternalDataLoader):
         self.dataset_id = str(params.get("dataset_id") or "").strip().lower()
         self._session = requests.Session()
         self._session.headers.update({"Accept": "application/json"})
-        if self.app_token:
-            self._session.headers["X-App-Token"] = self.app_token
+        # The app token is sent per request (see _request), never as a session header that redirects would carry.
         self._datasets: dict[str, tuple[list[_Column], dict[str, Any]]] = {}
 
     # -- HTTP -----------------------------------------------------------------
@@ -165,7 +174,11 @@ class SocrataDataLoader(ExternalDataLoader):
         for attempt in range(_MAX_RETRIES + 1):
             check_cancelled()
             try:
-                response = self._session.get(url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS)
+                response = get_following_safe_redirects(
+                    self._session, url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS,
+                    credential_headers={"X-App-Token": self.app_token} if self.app_token else None,
+                    credential_host=self.domain,
+                )
             except requests.Timeout as exc:
                 raise ValueError(f"Socrata did not answer within {_REQUEST_TIMEOUT_SECONDS} seconds on {self.domain}. "
                                  "Add filters (for example a date range) or select fewer rows.") from exc
@@ -212,7 +225,12 @@ class SocrataDataLoader(ExternalDataLoader):
     # -- Catalog --------------------------------------------------------------
 
     def test_connection(self) -> bool:
-        self._catalog_page(0, 1)
+        if self.dataset_id:
+            # Validate the pinned dataset itself, like the CKAN loader does;
+            # a catalog probe alone would pass a nonexistent dataset id.
+            self._dataset(self.dataset_id)
+        else:
+            self._catalog_page(0, 1)
         return True
 
     def _catalog_page(self, offset: int, limit: int, query: str | None = None) -> dict[str, Any]:
@@ -229,6 +247,22 @@ class SocrataDataLoader(ExternalDataLoader):
 
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         needle = (table_filter or "").strip()
+        if self.dataset_id:
+            # Fetch a pinned dataset directly: the catalog scan stops at _CATALOG_MAX_DATASETS.
+            _columns, info = self._dataset(self.dataset_id)
+            metadata: dict[str, Any] = {"dataset_id": self.dataset_id}
+            if info["name"] and info["name"] != self.dataset_id:
+                metadata["display_name"] = info["name"]
+            if info["description"]:
+                metadata["description"] = info["description"]
+            if info.get("updated_at"):
+                metadata["updated_at"] = info["updated_at"]
+            if needle:
+                haystack = " ".join([self.dataset_id, info["name"], info["description"]]).lower()
+                if needle.lower() not in haystack:
+                    return []
+            return [{"name": self.dataset_id, "table_key": self.dataset_id,
+                     "path": [self.dataset_id], "metadata": metadata}]
         tables: list[dict[str, Any]] = []
         offset = 0
         while True:

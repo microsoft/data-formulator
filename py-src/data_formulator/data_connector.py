@@ -34,6 +34,7 @@ from flask import Blueprint, Flask, g, request
 
 from data_formulator.error_handler import json_ok, stream_step
 from data_formulator.errors import AppError, ErrorCode
+from data_formulator.routes import configurations as _configurations
 
 from data_formulator.data_loader.external_data_loader import (
     CatalogNode,
@@ -455,8 +456,50 @@ def _resolve_connector_with_key(data: dict[str, Any]) -> tuple[str, "DataConnect
     raise AppError(ErrorCode.CONNECTOR_ERROR, "Connector not found")
 
 
-# Connector parameters that name a network host or URL.
-_HOST_PARAMS = ("host", "server", "endpoint", "url", "api_url")
+# Connector parameters that name a network host or URL, under every loader's own name for it
+# (Socrata domain, Databricks server_hostname, Kusto kusto_cluster); unlisted names skip the metadata check.
+_HOST_PARAMS = (
+    "host", "server", "endpoint", "url", "api_url",
+    "domain", "server_hostname", "kusto_cluster",
+)
+
+
+# Parameters that make the server use its own files or credentials. Outside local mode only an administrator may
+# set them; other users do not see them in connector forms.
+_SERVER_SIDE_PARAMS = {
+    "credentials_path": "Use the server's application default credentials, or run in local mode.",
+    "aws_profile": "Enter AWS access keys, or run in local mode.",
+}
+
+
+def server_side_params_allowed() -> bool:
+    """Whether this request may set _SERVER_SIDE_PARAMS: in local mode, or as an installation administrator."""
+    from data_formulator.auth.identity import is_local_mode
+
+    if is_local_mode():
+        return True
+    try:
+        return _configurations.can_configure()
+    except Exception:
+        return False
+
+
+def without_server_side_params(params: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A loader's form fields, leaving out _SERVER_SIDE_PARAMS for someone who may not set them."""
+    if server_side_params_allowed():
+        return params
+    return [param for param in params if param.get("name") not in _SERVER_SIDE_PARAMS]
+
+
+def _reject_server_side_params(user_params: dict[str, Any]) -> None:
+    """Refuse user-supplied parameters that would use the server's own files or credentials."""
+    if server_side_params_allowed():
+        return
+    for name, instead in _SERVER_SIDE_PARAMS.items():
+        if user_params.get(name):
+            raise AppError(ErrorCode.ACCESS_DENIED,
+                           f"{name} is not available in hosted (multi-user) mode: it would use the server's own "
+                           f"files or credentials. {instead}")
 
 
 def _reject_metadata_hosts(user_params: dict[str, Any]) -> None:
@@ -572,7 +615,7 @@ class DataConnector:
                 is surfaced via ``pinned_params`` for display.
         """
         shared = self._uses_configured_params()
-        all_params = self._loader_class.list_params()
+        all_params = without_server_side_params(self._loader_class.list_params())
         form_fields: list[dict] = []
         pinned_params: dict[str, Any] = {}
 
@@ -730,6 +773,7 @@ class DataConnector:
         configured_only = self._uses_configured_params()
         if not configured_only:
             _reject_metadata_hosts(user_params)
+            _reject_server_side_params(user_params)
         merged = dict(self._default_params) if configured_only else {**self._default_params, **user_params}
         self._inject_credentials(merged)
 
@@ -765,6 +809,12 @@ class DataConnector:
         if stored_params is None:
             # No vault creds — try SSO token exchange as last resort
             return self._try_sso_auto_connect(identity)
+        if not self._uses_configured_params():
+            try:
+                _reject_server_side_params(stored_params)
+            except AppError as exc:
+                logger.info("Not reconnecting '%s' for %s: %s", self._source_id, identity[:16], exc)
+                return None
 
         for attempt in range(_RECONNECT_MAX_ATTEMPTS):
             if attempt:
@@ -1252,7 +1302,7 @@ def list_data_loaders():
         # sense in local mode — hide it in hosted/shared deployments.
         if key == "local_folder" and not is_local:
             continue
-        params = loader_class.list_params()
+        params = without_server_side_params(loader_class.list_params())
         # Append common table_filter param (same as DataConnector.get_frontend_config)
         params.append(DataConnector._TABLE_FILTER_PARAM)
         plugin_path = PLUGIN_LOADERS.get(key)
@@ -1322,6 +1372,7 @@ def discover_data_loader_options():
         params = dict(source._default_params) if configured_only else {**source._default_params, **stored, **supplied}
     if not configured_only:
         _reject_metadata_hosts(dict(data.get("params") or {}))
+        _reject_server_side_params(dict(data.get("params") or {}))
 
     try:
         options = loader_class.discover_param_options(param_name, params)

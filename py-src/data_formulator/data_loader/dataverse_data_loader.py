@@ -32,6 +32,7 @@ import requests
 from data_formulator.data_loader import probe_utils
 from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, ExternalDataLoader
 from data_formulator.data_loader.query_runtime import check_cancelled
+from data_formulator.data_loader.safe_http import request_following_safe_redirects
 from data_formulator.security.sanitize import sanitize_error_message
 
 logger = logging.getLogger(__name__)
@@ -452,10 +453,19 @@ class DataverseDataLoader(ExternalDataLoader):
         prefer = _PREFER_ANNOTATIONS + (f",odata.maxpagesize={page_size}" if page_size else "")
         for attempt in range(_MAX_RETRIES + 1):
             check_cancelled()
-            response = self._session.get(url, params=params, timeout=_REQUEST_TIMEOUT_SECONDS, headers={
-                "Authorization": f"Bearer {self._tokens.token()}", "Accept": "application/json",
-                "OData-MaxVersion": "4.0", "OData-Version": "4.0", "Prefer": prefer,
-            })
+            # Follow redirects hop by hop: the pre-check above covers only the first URL.
+            response = request_following_safe_redirects(
+                self._session, "GET", url, params=params,
+                timeout=_REQUEST_TIMEOUT_SECONDS,
+                headers={
+                    "Accept": "application/json",
+                    "OData-MaxVersion": "4.0", "OData-Version": "4.0",
+                    "Prefer": prefer,
+                },
+                credential_headers={
+                    "Authorization": f"Bearer {self._tokens.token()}"},
+                credential_host=urllib.parse.urlparse(self.origin).hostname,
+            )
             if response.status_code in (429, 503) and attempt < _MAX_RETRIES:
                 try:
                     delay = float(response.headers.get("Retry-After") or 2 ** attempt)

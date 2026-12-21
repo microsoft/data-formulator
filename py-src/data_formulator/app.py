@@ -54,6 +54,9 @@ app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024  # 500 MB
 app.config['PERMANENT_SESSION_LIFETIME'] = 60 * 60 * 24 * 365
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+# HTTPS-only except in single-user local mode (often plain HTTP); see identity.session_cookie_secure.
+from data_formulator.auth.identity import session_cookie_secure
+app.config['SESSION_COOKIE_SECURE'] = session_cookie_secure()
 
 # Server-side session via flask-session (filesystem / cachelib backend).
 # Stores SSO tokens + service tokens without hitting the 4 KB cookie limit.

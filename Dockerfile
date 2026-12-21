@@ -14,6 +14,7 @@ RUN yarn install --frozen-lockfile
 
 # Copy source and build
 COPY index.html tsconfig.json vite.config.ts eslint.config.js ./
+COPY vite-plugins ./vite-plugins
 COPY public ./public
 COPY src ./src
 RUN yarn build
