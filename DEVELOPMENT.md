@@ -1378,7 +1378,7 @@ FLASK_SECRET_KEY=<generate-with-secrets-token-hex-32>
 | `AUTH_PROVIDER` | `oidc` / `github` / `azure_easyauth` | Verified identity from SSO |
 | `ALLOW_ANONYMOUS` | `false` | Login required — no anonymous fallback |
 | `WORKSPACE_BACKEND` | `azure_blob` or `local` | Persistent per-user workspaces |
-| `DF_STATE_STORE` | `azure_blob` (with `CREDENTIAL_VAULT_KEY`) | Installation configuration, share links and stored credentials survive redeploys and are shared by replicas; with `local` they live on the server's disk |
+| `DF_STATE_STORE` | `azure_blob` (with `CREDENTIAL_VAULT_KEY`) | Installation configuration, share links, stored credentials, and signed-in users' saved models, workflows, themes and connector settings survive redeploys and are shared by replicas; with `local` they live on the server's disk |
 | `DISABLE_DATA_CONNECTORS` | `false` | Not deployment-locked; Administration controls whether user-created connections are permitted |
 | `DISABLE_CUSTOM_MODELS` | `true` | Users only use server-configured models |
 | `DISABLE_DISPLAY_KEYS` | `true` | Hide server keys; users add their own |
@@ -1519,7 +1519,7 @@ scale-to-zero only removes idle cost.
 | `--azure-blob-connection-string` | `AZURE_BLOB_CONNECTION_STRING` | — | Azure Blob shared-key connection string |
 | `--azure-blob-account-url` | `AZURE_BLOB_ACCOUNT_URL` | — | Azure Blob account URL for Entra ID auth |
 | `--azure-blob-container` | `AZURE_BLOB_CONTAINER` | `data-formulator` | Azure Blob container name |
-| — | `DF_STATE_STORE` | `local` | Where server state lives (installation configuration, its workflow files, share links, and the credential vault): `local` (files under `DATA_FORMULATOR_HOME`) or `azure_blob` (survives redeploys, shared by replicas; the vault then requires `CREDENTIAL_VAULT_KEY`). Independent of `WORKSPACE_BACKEND`; see [design-docs/83](design-docs/83-server-state-store.md) |
+| — | `DF_STATE_STORE` | `local` | Where server state lives (installation configuration, its workflow files, share links, the credential vault, and signed-in users' saved models, workflows, themes and connector settings; anonymous visitors' stay local): `local` (files under `DATA_FORMULATOR_HOME`) or `azure_blob` (survives redeploys, shared by replicas; the vault then requires `CREDENTIAL_VAULT_KEY`). Independent of `WORKSPACE_BACKEND`; see [design-docs/83](design-docs/83-server-state-store.md) |
 | — | `DF_STATE_BLOB_CONTAINER` | the workspace container | Blob container for `DF_STATE_STORE=azure_blob` (same account settings as the workspace backend) |
 | — | `DF_STATE_BLOB_PREFIX` | `_server/` | Blob prefix for server state in that container |
 
@@ -1779,8 +1779,10 @@ When migrating Data Formulator to a new server (or rebuilding a Docker container
 | `workflows/` | `DATA_FORMULATOR_HOME/workflows/` | Administrator-published workflow YAML referenced by installation configuration. |
 | `shares/` | `DATA_FORMULATOR_HOME/shares/` | Share links (`/s/<id>`) stop working. |
 
-With `DF_STATE_STORE=azure_blob`, `configuration.json`, `workflows/`, `shares/` and the credential
-vault live in the state blob container (prefix `_server/`) instead of on the server's disk, so they
+With `DF_STATE_STORE=azure_blob`, `configuration.json`, `workflows/`, `shares/`, the credential
+vault and signed-in users' homes (`users/<id>/`: saved models, workflows, themes, connector settings;
+not their workspaces or caches) live in the state blob container (prefix `_server/`) instead of on the
+server's disk, so they
 carry over with the storage account; keep `CREDENTIAL_VAULT_KEY`, which must match for the vault to be
 readable (no `.vault_key` or `credentials.db` is used).
 

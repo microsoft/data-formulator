@@ -475,9 +475,7 @@ it.each(['none', 'user', 'pending', 'new-run'] as const)(
     const owner = separate ? 'list' : 'inspect';
     store.dispatch(agentMessage('findings', 'Final findings', owner, 3, { actionId: 'same-run' }));
     const { container } = renderDataThread(store);
-    // A finished step that said what it did is its message, and its calls open from it; a call
-    // still waiting for approval keeps the step's rows.
-    const rowsKept = boundary === 'pending';
+    const rowsKept = !separate;
     expect(container.querySelectorAll('[data-agent-work-group]')).toHaveLength(0);
     expect(container.querySelectorAll('[data-tool-activity-row]')).toHaveLength(rowsKept ? 1 : 0);
     expect(screen.queryByText('az inspect')).toBeNull();
@@ -490,14 +488,15 @@ it.each(['none', 'user', 'pending', 'new-run'] as const)(
     window.addEventListener('df-view-tool-activity', onActivity, { once: true });
     const label = `${owner} resource details`;
     if (rowsKept) {
-      fireEvent.click(screen.getByText(label));
+      const toggle = screen.getByRole('button', { name: 'View step tool calls' });
+      fireEvent.click(toggle);
       expect(onActivity).not.toHaveBeenCalled();
-      const group = screen.getByText(label).closest('[data-tool-activity-row]')! as HTMLElement;
+      const group = toggle.closest('[data-tool-activity-row]')! as HTMLElement;
       fireEvent.click(within(group).getByRole('button', { name: 'list' }));
     } else fireEvent.click(screen.getByText(label));
     const detail = (onActivity.mock.calls[0][0] as CustomEvent).detail;
     expect(detail.nodeId).toBe(owner);
-    expect(detail.execution).toMatchObject(rowsKept ? { id: 'list-command', status: 'awaiting_approval' }
+    expect(detail.execution).toMatchObject(rowsKept ? { id: 'list-command', status: boundary === 'pending' ? 'awaiting_approval' : 'completed' }
       : { id: `${owner}-command`, status: 'completed' });
     expect(store.getState().focusedId).toEqual(focus);
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -520,14 +519,14 @@ it('keeps a step\'s tool calls on one message while preserving its loaded and de
   const { container } = renderDataThread(store);
   expect(container.querySelectorAll('[data-agent-work-group]')).toHaveLength(0);
   expect(screen.getByText('Analyze daily usage')).toBeVisible();
-  // The finished step is its message; its six calls open from it, starting with the first.
-  expect(container.querySelectorAll('[data-tool-activity-row]')).toHaveLength(0);
-  expect(screen.queryByRole('img', { name: 'Failed' })).toBeNull();
+  // A failed final call opens the group, without hiding the message or its results.
+  expect(screen.getByRole('button', { name: 'View step tool calls' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getAllByRole('img', { name: /^failed$/i })).toHaveLength(2);
   const focus = store.getState().focusedId;
   const onActivity = vi.fn();
   window.addEventListener('df-view-tool-activity', onActivity, { once: true });
   const group = screen.getByText('Acquiring usage');
-  fireEvent.click(group);
+  fireEvent.click(screen.getByRole('button', { name: 'Acquire 0' }));
   expect((onActivity.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ nodeId: 'acquire', execution: { id: 'terminal-0' } });
   expect(store.getState().focusedId).toEqual(focus);
   const output = container.querySelector('[data-thread-item="usage-reference"]')!;
@@ -614,7 +613,7 @@ it('shows one live activity spinner and opens the execution step directly', asyn
   expect(container.querySelectorAll('[data-agent-work-group]')).toHaveLength(0);
   expect(screen.getByText('Analyze usage')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Show earlier turns' })).toBeNull();
-  const activity = screen.getByText('Querying usage').closest('[data-thread-item]')! as HTMLElement;
+  const activity = screen.getByText('Query 6').closest('[data-thread-item]')! as HTMLElement;
   expect(activity).toBeVisible();
   expect(activity.querySelector('[data-activity-gutter] svg')).toBeNull();
   // The running call shows on the step's tool activity row only: the draft does not repeat it or spin again.
@@ -626,14 +625,14 @@ it('shows one live activity spinner and opens the execution step directly', asyn
   const focus = store.getState().focusedId;
   const onActivity = vi.fn();
   window.addEventListener('df-view-tool-activity', onActivity, { once: true });
-  fireEvent.click(screen.getByText('Querying usage'));
+  fireEvent.click(screen.getByRole('button', { name: 'View step tool calls' }));
   expect(onActivity).not.toHaveBeenCalled();
   expect(within(within(activity).getByRole('button', { name: 'Query 6' })).getByRole('progressbar')).toBeVisible();
   expect(within(within(activity).getByRole('button', { name: 'Query 0' })).getByTestId('CheckCircleOutlineIcon')).toBeVisible();
   expect(within(within(activity).getByRole('button', { name: 'Query 4' })).getByTestId('PauseCircleOutlineIcon')).toBeVisible();
   const failedStatus = within(within(activity).getByRole('button', { name: 'Query 5' })).getByTestId('ErrorOutlineIcon');
   expect(failedStatus).toBeVisible();
-  expect(failedStatus.parentElement).toHaveStyle({ color: theme.palette.text.secondary, width: '12px', flexShrink: '0' });
+  expect(failedStatus.parentElement).toHaveStyle({ color: theme.palette.error.main, width: '12px', flexShrink: '0' });
   fireEvent.click(within(activity).getByRole('button', { name: 'Query 6' }));
   expect((onActivity.mock.calls[0][0] as CustomEvent).detail.nodeId).toBe('command');
   expect(store.getState().focusedId).toEqual(focus);
@@ -641,17 +640,18 @@ it('shows one live activity spinner and opens the execution step directly', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Collapse thread' }));
   expect(screen.queryByText(/Running command fixture/)).toBeNull();
   // Collapsed, the run shows as its live line: what it is doing now.
-  expect(container.querySelector('[data-thread-live-tail]')?.textContent).toContain('Querying usage');
+  expect(container.querySelector('[data-thread-live-tail]')?.textContent).toContain('Query 6');
   fireEvent.click(screen.getByRole('button', { name: 'Expand thread' }));
   act(() => store.dispatch(dfActions.addTextTurn({ ...step,
     executions: step.executions.map(execution => execution.id === 'execution-6' ? { ...execution, status: 'completed' as const } : execution) })));
   act(() => store.dispatch(dfActions.removeDraftNode('live-draft')));
   expect(screen.queryByText(/Running command fixture/)).toBeNull();
   expect(screen.queryByRole('progressbar')).toBeNull();
-  // Once the run is over, the step is its message and its calls open from it.
-  expect(container.querySelectorAll('[data-tool-activity-row]')).toHaveLength(0);
+  // Once the run is over, the calls are still available alongside its message.
+  const toggle = screen.getByRole('button', { name: 'View step tool calls' });
+  if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
   window.addEventListener('df-view-tool-activity', onActivity, { once: true });
-  fireEvent.click(screen.getByText('Querying usage'));
+  fireEvent.click(screen.getByRole('button', { name: 'Query 0' }));
   expect((onActivity.mock.calls[1][0] as CustomEvent).detail).toMatchObject({ nodeId: 'command', execution: { id: 'execution-0' } });
   expect(store.getState().focusedId).toEqual(focus);
   expect(screen.queryByRole('button', { name: 'Terminal execution details' })).toBeNull();
@@ -1289,16 +1289,46 @@ it('notes what a fixed artifact replaced only while its run is live', () => {
   expect(notes(container)).toEqual(['Replaced Old trend', 'Replaced the earlier version']);
 });
 
-it('shows a settled wordless step as a message labelled by its first call, which opens its calls', () => {
+it('shows browser calls, commands and reads in progress order without taking over the answer', () => {
+  const store = configureStore({ reducer: dataFormulatorReducer });
+  store.dispatch(agentMessage('mixed', 'Found three outages.', CONVERSATION_ROOT_ID, 1, {
+    executions: [{ id: 'cmd', argv: ['wc'], cwd: '.', purpose: 'Count rows', status: 'completed' }],
+    toolCalls: [
+      { id: 'read', tool: 'read_file', args: { path: 'outages.csv' }, status: 'completed' },
+      { id: 'browse', tool: 'mcp_call', status: 'completed', output: '3 rows',
+        args: { server: 'Edge', site: 'example.org', purpose: 'Extract outages', tool: 'browser_eval' } },
+    ],
+    progressSteps: ['browse', 'cmd', 'read'].map(id => ({ id, kind: 'tool', label: id, status: 'completed',
+      ...(id === 'cmd' ? { executionId: id } : { toolCallId: id }) })),
+  }));
+  renderDataThread(store);
+  expect(screen.getByText('Found three outages.')).toBeVisible();
+  const toggle = screen.getByRole('button', { name: 'View step tool calls' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(toggle);
+  const calls = within(toggle.closest('[data-tool-activity-row]') as HTMLElement).getAllByRole('button');
+  expect(calls[1]).toHaveTextContent('Extract outages · Edge · example.org');
+  expect(calls[2]).toHaveTextContent('Count rows');
+  expect(calls[3]).toHaveTextContent('outages.csv');
+  const onOpen = vi.fn();
+  window.addEventListener('df-view-tool-activity', onOpen, { once: true });
+  fireEvent.click(calls[1]);
+  expect((onOpen.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
+    nodeId: 'mixed', execution: { id: 'browse', output: '3 rows' },
+  });
+});
+
+it('folds a settled wordless step under its first call in chronological order', () => {
   const store = configureStore({ reducer: dataFormulatorReducer });
   const call = (id: string, createdAt: number) => ({ id: `${id}-code`, tool: 'execute_python_script', code: 'x = 1', purpose: `Check ${id}`, status: 'completed' as const, createdAt });
   store.dispatch(agentMessage('first', '', CONVERSATION_ROOT_ID, 0, { actionId: 'run', toolCalls: [call('samples', 2), call('coverage', 1)].map(toolCallFromCodeExecution as any) }));
   store.dispatch(agentMessage('findings', 'Final findings', 'first', 3, { actionId: 'run' }));
   const { container } = renderDataThread(store);
-  expect(container.querySelectorAll('[data-tool-activity-row]')).toHaveLength(0);
+  expect(container.querySelectorAll('[data-tool-activity-row]')).toHaveLength(1);
   const onActivity = vi.fn();
   window.addEventListener('df-view-tool-activity', onActivity, { once: true });
   fireEvent.click(screen.getByText('Check coverage'));
+  fireEvent.click(screen.getByRole('button', { name: 'Check coverage' }));
   expect((onActivity.mock.calls[0][0] as CustomEvent).detail).toMatchObject({ nodeId: 'first', execution: { id: 'coverage-code' } });
 });
 
@@ -1507,15 +1537,15 @@ it('drops a finished "creating chart" row that has nothing else to say', () => {
   expect(screen.getByText('Result')).toBeVisible();
 });
 
-it('marks the thread\'s steps with sharp glyphs by kind only in the sharp look', () => {
+it('uses the same user and agent drawings in both thread looks', () => {
   const store = configureStore({ reducer: dataFormulatorReducer });
   store.dispatch(userMessage('ask', 'Show the trend', CONVERSATION_ROOT_ID, 1));
   store.dispatch(agentMessage('reply', 'Here is the trend', 'ask', 2));
   store.dispatch(dfActions.addTableToStore(derivedTable('result', 'Result', 'reply')));
-  const glyphs = (root: HTMLElement) => [...root.querySelectorAll('[data-thread-item] [data-sharp-glyph]')].map(node => node.getAttribute('data-sharp-glyph'));
+  const glyphs = (root: HTMLElement) => [...root.querySelectorAll('[data-thread-item] [data-domain-icon]')].map(node => node.getAttribute('data-domain-icon'));
 
   const soft = renderDataThread(store);
-  expect(glyphs(soft.container)).toEqual([]);
+  expect(glyphs(soft.container)).toEqual(expect.arrayContaining(['user', 'agent']));
   soft.unmount();
 
   const sharp = render(threadElement(store, {}, createTheme({ palette: { custom: { main: '#a34d16' } }, look: 'sharp' } as any)));
@@ -1532,7 +1562,8 @@ it('draws apps in the report purple, with their own icons', () => {
   const { container } = renderDataThread(store);
   const card = (id: string) => container.querySelector(`[data-thread-item="${id}"] .data-thread-card`) as HTMLElement;
   expect(getComputedStyle(card('file-app')).backgroundColor).not.toBe(getComputedStyle(card('file-notes')).backgroundColor);
-  expect(container.querySelector('[data-thread-item="file-app"] [data-file-glyph="react"]')).toBeTruthy();
+  expect(container.querySelector('[data-thread-item="file-app"] [data-domain-icon="app"]')).toBeTruthy();
+  expect(container.querySelector('[data-thread-item="file-notes"] [data-file-glyph="markdown"]')).toBeTruthy();
 });
 
 it('draws setup files with their own icons (design-docs/82)', () => {
@@ -1546,7 +1577,7 @@ it('draws setup files with their own icons (design-docs/82)', () => {
   expect(['file-0', 'file-1', 'file-2'].map(glyph)).toEqual(['connection', 'mcp', 'workflow']);
 
   const sharp = render(threadElement(store, {}, createTheme({ look: 'sharp' } as any)));
-  const mark = (id: string) => sharp.container.querySelector(`[data-thread-item="${id}"] [data-sharp-glyph]`)?.getAttribute('data-sharp-glyph');
+  const mark = (id: string) => sharp.container.querySelector(`[data-thread-item="${id}"] [data-domain-icon]`)?.getAttribute('data-domain-icon');
   expect(['file-0', 'file-1', 'file-2'].map(mark)).toEqual(['connection', 'mcp', 'workflow']);
 });
 

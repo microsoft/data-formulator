@@ -233,15 +233,15 @@ def save_instance():
         schedule = parse_definition(content).get("schedule")
         path = body.get("path")
         store.validate_name(path)
-        with FileLock(str(store.files.resolve(".library.lock"))):
-            existing = store.read(path) if store.files.exists(path) else None
-            existing_hash = hashlib.sha256(existing.encode("utf-8")).hexdigest() if existing is not None else None
-            if existing_hash != body.get("content_hash"):
-                raise ValueError("Workflow changed or already exists; read it again before saving.")
-            scheduling = scheduler.scheduling_available()
+        scheduling = scheduler.scheduling_available()
+
+        def check(existing: str | None) -> None:
             if scheduling and schedule is not None and schedule != _schedule_in(existing):
                 check_schedule_write(schedule)
-            store.save(path, content)
+
+        store.folder.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(store.folder / ".library.lock")):
+            store.save_if_unchanged(path, content, body.get("content_hash"), check=check)
             if scheduling:
                 scheduler.schedule_store().sync(identity, current_space(), path, schedule)
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -541,7 +541,7 @@ def run_instance():
                 from data_formulator.workflows.continuity import record_completed_run
                 try:
                     record_completed_run(identity, state["workflow_path"], get_active_workspace_id() or "", state["id"])
-                except OSError:
+                except Exception:
                     logger.warning("Could not record the completed run of %s", state["workflow_path"], exc_info=True)
         except Exception as exc:
             error = classify_and_wrap_llm_error(exc)

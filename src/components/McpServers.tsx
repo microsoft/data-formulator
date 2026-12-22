@@ -1,12 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
     IconButton, Switch, TextField, Tooltip, Typography, alpha } from '@mui/material';
-import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import { McpIcon } from './look/SharpGlyphs';
 import BlockIcon from '@mui/icons-material/Block';
 import LanguageIcon from '@mui/icons-material/Language';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
-import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import GitHubIcon from '@mui/icons-material/GitHub';
 import SchoolOutlinedIcon from '@mui/icons-material/SchoolOutlined';
 import DatasetOutlinedIcon from '@mui/icons-material/DatasetOutlined';
@@ -102,6 +101,7 @@ export interface McpProposal {
 export const MCP_CALL_TOOL = 'mcp_call';
 
 export const mcpCallArgs = (proposal: McpProposal) => ({ server: proposal.server_name, tool: proposal.tool,
+    ...(proposal.kind === 'browser' ? { site: proposal.site, title: proposal.title } : {}),
     arguments: proposal.arguments, ...(proposal.purpose ? { purpose: proposal.purpose } : {}) });
 
 /** What a call returned, as the message records it: the preview and where larger output was saved. */
@@ -436,37 +436,29 @@ const HELP_EXAMPLES: { key: 'remote' | 'key' | 'local'; title: string; note: str
 ];
 
 /** How to write the configuration, with examples: a quiet section under a blank editor. */
-const AddServerHelp = () => {
+export const AddServerHelp = () => {
     const { t } = useTranslation();
     const [selected, setSelected] = useState<typeof HELP_EXAMPLES[number]['key']>('remote');
     const example = HELP_EXAMPLES.find(item => item.key === selected)!;
     return <Box role="region" aria-label={t('mcp.help.toggle', { defaultValue: 'How to add a server' })}
-        sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1.5, mt: 0.5, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <Typography variant="body2" sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
-            <InfoOutlinedIcon sx={{ fontSize: 18, color: 'primary.main', mt: '1px', flexShrink: 0 }} />
-            <span>
-                <Box component="span" sx={{ fontWeight: weight(600), mr: 0.75 }}>{t('mcp.help.toggle', { defaultValue: 'How to add a server' })}</Box>
-                {t('mcp.help.intro', { defaultValue: 'Paste one server’s MCP configuration from its docs, like the examples below.' })}
-            </span>
-        </Typography>
-        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }} role="tablist">
+        sx={{ mt: 0.5, display: 'flex', flexDirection: 'column', gap: 0.75,
+            fontSize: textVar.sm, lineHeight: 1.5, color: 'text.secondary' }}>
+        <span>{t('mcp.help.intro', { defaultValue: 'Paste one server’s MCP configuration from its docs, like the examples below.' })}</span>
+        <Box sx={{ display: 'flex', columnGap: 2, flexWrap: 'wrap' }} role="tablist">
             {HELP_EXAMPLES.map(item => {
                 const active = item.key === selected;
                 return <Box key={item.key} component="button" type="button" role="tab" aria-selected={active} onClick={() => setSelected(item.key)}
-                    sx={{ px: 1, py: 0.375, border: '1px solid', borderRadius: 1, cursor: 'pointer', font: 'inherit', fontSize: '0.8125rem',
-                        lineHeight: 1.4, outline: 'none', color: active ? 'text.primary' : 'text.secondary',
-                        bgcolor: active ? 'action.selected' : 'transparent', borderColor: active ? 'divider' : 'transparent',
-                        '&:hover': { color: 'text.primary', bgcolor: active ? 'action.selected' : 'action.hover' },
+                    sx={{ px: 0, py: 0.25, border: 0, cursor: 'pointer', font: 'inherit', bgcolor: 'transparent',
+                        color: active ? 'text.primary' : 'inherit', borderBottom: '1px solid', borderColor: active ? 'currentColor' : 'transparent',
+                        '&:hover': { color: 'text.primary' },
                         '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: 1 } }}>
                     {t(`mcp.help.${item.key}.title`, { defaultValue: item.title })}
                 </Box>;
             })}
         </Box>
         <Box component="pre" sx={{ m: 0, px: 1.25, py: 1, borderRadius: 1, bgcolor: 'action.hover',
-            fontFamily: 'monospace', fontSize: '0.8125rem', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{example.config}</Box>
-        <Typography variant="caption" color="text.secondary">
-            {t(`mcp.help.${example.key}.note`, { defaultValue: example.note })}
-        </Typography>
+            fontFamily: 'var(--df-font-mono)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{example.config}</Box>
+        <span>{t(`mcp.help.${example.key}.note`, { defaultValue: example.note })}</span>
     </Box>;
 };
 
@@ -587,7 +579,7 @@ export const PackSignIn = ({ pack, onChanged, beforeStart, paste }: {
 /** A tool's icon: its toolkit's, or the generic MCP one for a custom server. */
 export const toolkitIcon = (packId?: string) => packId === 'github' ? <GitHubIcon />
     : packId === 'research' ? <SchoolOutlinedIcon /> : packId === 'huggingface' ? <DatasetOutlinedIcon />
-    : packId === 'finance' ? <CandlestickChartOutlinedIcon /> : <ExtensionOutlinedIcon />;
+    : packId === 'finance' ? <CandlestickChartOutlinedIcon /> : <McpIcon />;
 
 /** Add one server from its MCP configuration JSON, the format VS Code, Claude and Cursor use; `text` makes it controlled. */
 export const AddServerForm = ({ busy, onSubmit, onCancel, initial, text: controlled, onTextChange }: {
@@ -621,8 +613,6 @@ export const AddServerForm = ({ busy, onSubmit, onCancel, initial, text: control
                 {t('mcp.add.addButton', { defaultValue: 'Add and connect' })}
             </Button>
         </Box>
-        {/* How to write one, with examples, for a blank form; an agent's proposal comes filled in. */}
-        {!initial && <AddServerHelp />}
     </Box>;
 };
 
@@ -829,7 +819,7 @@ export const McpApprovalDialog = ({ proposal, onDecision }: {
     if (proposal.kind === 'browser') return <BrowserApprovalDialog proposal={proposal} decide={decide} />;
     return <Dialog open maxWidth="sm" fullWidth aria-labelledby="mcp-approval-title" onClose={() => decide('reject')}>
         <DialogTitle id="mcp-approval-title" sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: textVar.lg, overflowWrap: 'anywhere' }}>
-            <ExtensionOutlinedIcon sx={{ flexShrink: 0 }} />
+            <McpIcon sx={{ flexShrink: 0 }} />
             {t('mcp.approvalTitle', { defaultValue: 'Allow {{tool}} from {{server}}?', tool: proposal.title || proposal.tool, server: proposal.server_name })}
         </DialogTitle>
         <DialogContent sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1.5 }}>

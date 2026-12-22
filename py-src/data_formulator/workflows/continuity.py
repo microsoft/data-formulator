@@ -14,10 +14,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
-
-from filelock import FileLock
 
 from data_formulator.workflows.instances import DEFAULT_MAX_RUNS_PER_SESSION
 
@@ -25,14 +22,15 @@ logger = logging.getLogger(__name__)
 INDEX = "workflow_last_runs.json"
 
 
-def _index_path(identity: str) -> Path:
+def _index(identity: str):
     from data_formulator.datalake.workspace import get_user_home
-    return Path(get_user_home(identity)) / INDEX
+    from data_formulator.state_store import HomeFiles
+    return HomeFiles(get_user_home(identity))
 
 
-def _read(path: Path) -> dict[str, Any]:
+def _read(identity: str) -> dict[str, Any]:
     try:
-        index = json.loads(path.read_text(encoding="utf-8"))
+        index = json.loads(_index(identity).read_text(INDEX) or "{}")
     except (OSError, ValueError):
         return {}
     return index if isinstance(index, dict) else {}
@@ -40,19 +38,21 @@ def _read(path: Path) -> dict[str, Any]:
 
 def record_completed_run(identity: str, workflow_path: str, workspace_id: str, run_id: str) -> None:
     """Remember the workflow's latest completed run: the session ``carry`` copies from."""
-    path = _index_path(identity)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(path) + ".lock"):
-        index = _read(path)
+    def change(index: Any) -> dict[str, Any]:
+        index = index if isinstance(index, dict) else {}
         index[workflow_path] = {"workspace_id": workspace_id, "run_id": run_id,
                                 "completed_at": datetime.now(timezone.utc).isoformat()}
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-        temporary.replace(path)
+        return index
+
+    try:
+        _index(identity).update_json(INDEX, change, {})
+    except Exception:
+        # The index only lets later runs carry files forward; a run that completed stays completed.
+        logger.warning("Could not record the completed run of %s", workflow_path, exc_info=True)
 
 
 def last_completed_run(identity: str, workflow_path: str) -> dict[str, Any] | None:
-    entry = _read(_index_path(identity)).get(workflow_path)
+    entry = _read(identity).get(workflow_path)
     return entry if isinstance(entry, dict) and isinstance(entry.get("workspace_id"), str) else None
 
 

@@ -14,6 +14,7 @@ import { useSelector } from 'react-redux';
 
 import { dfSelectors } from '../app/dfSlice';
 import { getCachedChart } from '../app/chartCache';
+import { saveAppThumbnail, useThumbnailKey } from '../app/artifactThumbnails';
 import { readWorkspaceTextFile } from '../app/workspaceService';
 import type { AppCapture } from './AppSandbox';
 import type { ViewRequest, ViewResult } from './agentView';
@@ -106,21 +107,26 @@ const ChartShot: FC<{ id: string; report: Report; scale?: number }> = ({ id, rep
 
 /** An app, run offscreen at a window's size and captured from inside its frame once it settles. */
 const AppShot: FC<{ name: string; report: Report; scale?: number }> = ({ name, report, scale }) => {
-    const [source, setSource] = useState<string | null>(null);
+    const [file, setFile] = useState<{ content: string; content_hash: string } | null>(null);
+    const thumbnailKey = useThumbnailKey(name, file?.content_hash);
     const [script, setScript] = useState<string | null>(null);
     useEffect(() => {
         let cancelled = false;
         Promise.all([
-            readWorkspaceTextFile(name).then(file => file.content),
+            readWorkspaceTextFile(name),
             import('../../node_modules/html-to-image/dist/html-to-image.js?raw').then(module => module.default as string),
-        ]).then(([content, library]) => { if (!cancelled) { setSource(content); setScript(library); } },
+        ]).then(([loaded, library]) => { if (!cancelled) { setFile(loaded); setScript(library); } },
             error => { if (!cancelled) report({ error: message(error) }); });
         return () => { cancelled = true; };
     }, [name]);
     const capture = useMemo<AppCapture | undefined>(() => script ? {
-        script, scale, onImage: image => report({ image, density: scale ?? 1 }), onError: error => report({ error }),
-    } : undefined, [script, scale]);
-    if (source === null || !capture) return null;
+        script, scale, onImage: image => {
+            if (thumbnailKey) void saveAppThumbnail(thumbnailKey, image, APP_HEIGHT * (scale ?? 1));
+            report({ image, density: scale ?? 1 });
+        }, onError: error => report({ error }),
+    } : undefined, [script, scale, thumbnailKey, report]);
+    if (!file || !capture) return null;
+    const source = file.content;
     const preview = name.toLowerCase().endsWith('.html')
         ? <HtmlAppPreview html={source} title={name} capture={capture} />
         : <ReactAppPreview source={source} title={name} capture={capture} />;

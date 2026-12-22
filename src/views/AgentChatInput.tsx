@@ -124,27 +124,6 @@ export interface AgentChatInputProps {
      */
     tabSuggestion?: string;
     /**
-     * When provided and the input is focused & empty, surfaces these
-     * prompts as a Google-style overlay dropdown below the input.
-     * Each item's `onClick` is invoked when the user picks it — the
-     * caller is responsible for filling text / attaching images so
-     * suggestions can hand off arbitrary state (e.g. a sample image
-     * plus a long prompt). Does not push surrounding content.
-     */
-    focusSuggestions?: Array<{ label: string; onClick: () => void; kind?: string; icon?: React.ReactNode }>;
-    /**
-     * Optional header label shown above the focus-suggestion list.
-     * Defaults to "Try asking".
-     */
-    focusSuggestionsLabel?: string;
-    /**
-     * Where to anchor the focus-suggestion overlay relative to the input.
-     *  - 'bottom' (default): drops down below the input.
-     *  - 'top': pops up above the input. Use when the input is pinned to
-     *    the bottom of its container and downward overlays would clip.
-     */
-    focusSuggestionsPlacement?: 'top' | 'bottom';
-    /**
      * Things the user can mention with @, already in the order to offer them. Typing filters them
      * (names starting with the text first); picking one inserts `@label `.
      */
@@ -183,9 +162,6 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     layout = 'inline',
     topSlot,
     tabSuggestion,
-    focusSuggestions,
-    focusSuggestionsLabel,
-    focusSuggestionsPlacement = 'bottom',
     mentionOptions,
     mentionLabel,
     mentionEmptyText,
@@ -217,10 +193,6 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
         setMentionIndex(0);
         actualInputRef.current?.focus();
     };
-    const showFocusSuggestions = focused
-        && value.length === 0
-        && !!focusSuggestions
-        && focusSuggestions.length > 0;
 
     React.useEffect(() => {
         if (autoFocus) actualInputRef.current?.focus();
@@ -379,10 +351,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             onFocus={() => setFocused(true)}
-            // Delay blur so a mousedown on a suggestion can fire first.
-            // Suggestion items also call preventDefault on mousedown, so
-            // in practice the textarea stays focused while we fill it.
-            onBlur={() => window.setTimeout(() => setFocused(false), 120)}
+            onBlur={() => setFocused(false)}
             placeholder={placeholder}
             disabled={inProgress || disabled}
             sx={{
@@ -425,7 +394,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                 }}
             >
                 <FileDropOverlay active={isDragActive} />
-                <Popper open={mentionOpen} anchorEl={cardRef.current} placement={focusSuggestionsPlacement === 'top' ? 'top-start' : 'bottom-start'}
+                <Popper open={mentionOpen} anchorEl={cardRef.current} placement="bottom-start"
                     style={{ zIndex: 1300 }}>
                     <Paper elevation={4} sx={{ my: 0.5, maxHeight: 280, overflow: 'auto', minWidth: 240, maxWidth: 400 }}>
                         <MenuList dense aria-label={mentionLabel} sx={{ py: 0.5 }}>
@@ -555,101 +524,6 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                     </Box>
                 )}
             </Box>
-
-            {/* Google-style suggestion overlay. Anchored to the outer
-                relative wrapper so it overlays content below instead of
-                pushing layout. */}
-            {showFocusSuggestions && (
-                <Box
-                    sx={{
-                        position: 'absolute',
-                        ...(focusSuggestionsPlacement === 'top'
-                            ? { bottom: 'calc(100% + 4px)' }
-                            : { top: 'calc(100% + 4px)' }),
-                        left: 0,
-                        right: 0,
-                        zIndex: 20,
-                        borderRadius: 3,
-                        border: `1px solid ${borderColor.divider}`,
-                        bgcolor: theme.palette.background.paper,
-                        boxShadow: '0 4px 16px rgba(32, 33, 36, 0.16), 0 2px 6px rgba(32, 33, 36, 0.08)',
-                        py: 0.5,
-                        overflow: 'hidden',
-                    }}
-                >
-                    <Typography
-                        variant="caption"
-                        sx={{
-                            display: 'block',
-                            px: 1.5,
-                            py: 0.5,
-                            color: 'text.secondary',
-                            fontSize: '0.7rem',
-                            letterSpacing: '0.02em',
-                        }}
-                    >
-                        {focusSuggestionsLabel ?? 'Try asking'}
-                    </Typography>
-                    {focusSuggestions!.map((s, i) => (
-                        <Box
-                            key={i}
-                            onMouseDown={(e) => {
-                                // Prevent the textarea from blurring so the
-                                // overlay doesn't disappear mid-click.
-                                e.preventDefault();
-                                s.onClick();
-                                actualInputRef.current?.focus();
-                            }}
-                            sx={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 1,
-                                px: 1.5,
-                                py: 0.5,
-                                cursor: 'pointer',
-                                color: 'text.primary',
-                                '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
-                            }}
-                        >
-                            {s.icon ? (
-                                <Box
-                                    aria-hidden
-                                    sx={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        width: 16, flexShrink: 0,
-                                        color: 'text.secondary',
-                                    }}
-                                >
-                                    {s.icon}
-                                </Box>
-                            ) : null}
-                            <Typography
-                                variant="body2"
-                                sx={{
-                                    flex: 1, minWidth: 0,
-                                    fontSize: textVar.lg,
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap',
-                                    color: 'inherit',
-                                    ...(s.icon ? {} : {
-                                        '&::before': {
-                                            content: '"–"',
-                                            display: 'inline-block',
-                                            width: '1em',
-                                            color: 'text.disabled',
-                                        },
-                                    }),
-                                }}
-                            >
-                                {s.label}
-                            </Typography>
-                        </Box>
-                    ))}
-                </Box>
-            )}
         </Box>
     );
 };

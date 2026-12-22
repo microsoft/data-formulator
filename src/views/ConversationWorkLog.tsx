@@ -12,11 +12,11 @@ import PauseCircleOutlineIcon from '@mui/icons-material/PauseCircleOutline';
 import SearchIcon from '@mui/icons-material/Search';
 import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
 import EditNoteIcon from '@mui/icons-material/EditNote';
-import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import { McpIcon } from '../components/look/SharpGlyphs';
 import BuildOutlinedIcon from '@mui/icons-material/BuildOutlined';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { useTranslation } from 'react-i18next';
-import type { ProgressStep, TerminalExecution, TextTurn, ToolCall } from '../components/ComponentType';
+import type { CodeExecution, DraftNode, ProgressStep, TerminalExecution, TextTurn, ToolCall } from '../components/ComponentType';
 import { CompactMarkdown } from './InteractionEntryCard';
 import { ExecutionCodeBlock, TerminalExecutionView } from '../components/TerminalApprovalDialog';
 import { asCodeExecution, isCodeCall } from '../app/toolCalls';
@@ -24,6 +24,15 @@ import { formatAnalystToolProgress } from './analystToolProgress';
 import { weight } from '../app/tokens';
 
 type Call = TerminalExecution | ToolCall;
+export type ActivityCall = Call | CodeExecution;
+type WorkRecord = Pick<TextTurn, 'id' | 'executions' | 'toolCalls' | 'progressSteps'>;
+
+/** Commands and Python calls already have a message, even if the run stops mid-step. */
+export const draftWork = (draft: DraftNode): WorkRecord => ({
+    id: draft.id,
+    toolCalls: draft.derive.toolCalls,
+    progressSteps: draft.derive.progressSteps?.filter(step => !step.executionId && !step.id.startsWith('status-')),
+});
 type WorkEntry =
     | { key: string; kind: 'thought'; text: string }
     | { key: string; kind: 'call'; call: Call }
@@ -47,7 +56,7 @@ const isTerminal = (call: Call): call is TerminalExecution => 'argv' in call;
  * A message's work in the order it happened: its thinking, its tool calls and the attempts that
  * failed. Charts show as results, so their progress lines are left out.
  */
-export const workEntriesOf = (turn: TextTurn): WorkEntry[] => {
+export const workEntriesOf = (turn: Pick<TextTurn, 'executions' | 'toolCalls' | 'progressSteps'>): WorkEntry[] => {
     const calls = new Map<string, Call>([...(turn.executions || []), ...(turn.toolCalls || [])].map(call => [call.id, call]));
     const entries: WorkEntry[] = [];
     const shown = new Set<string>();
@@ -90,8 +99,17 @@ const preSx = { m: 0, px: 1, py: 0.75, fontFamily: 'monospace', fontSize: '0.687
     overflowWrap: 'anywhere', maxHeight: 320, overflowY: 'auto', color: 'text.primary' } as const;
 const sectionLabelSx = { px: 1, pt: 0.75, fontSize: '0.6875rem', fontWeight: weight(600), color: 'text.secondary' } as const;
 
-const iconOf = (call: Call) => isTerminal(call) ? TerminalIcon : isCodeCall(call) ? CodeIcon
-    : call.tool === 'mcp_call' ? ExtensionOutlinedIcon
+export const activityCallsOf = (turn: Parameters<typeof workEntriesOf>[0]): ActivityCall[] =>
+    workEntriesOf(turn).flatMap(entry => entry.kind === 'call'
+        ? [!isTerminal(entry.call) && isCodeCall(entry.call) ? asCodeExecution(entry.call) : entry.call] : []);
+
+export const activityLabel = (call: ActivityCall, t: Parameters<typeof formatAnalystToolProgress>[2]) =>
+    'argv' in call ? call.purpose || call.argv.join(' ') || t('terminal.command', { defaultValue: 'Command' })
+    : 'code' in call ? call.purpose || t('tool.pythonCode', { defaultValue: 'Python code' })
+    : recordLabel(formatAnalystToolProgress(call.tool, call.args, t) || call.tool);
+
+export const activityIcon = (call: ActivityCall) => 'argv' in call ? TerminalIcon : 'code' in call || isCodeCall(call) ? CodeIcon
+    : call.tool === 'mcp_call' ? McpIcon
     : call.tool.startsWith('search') ? SearchIcon
     : ['read_file', 'list_files'].includes(call.tool) ? DescriptionOutlinedIcon
     : ['edit_file', 'create_file', 'move_file', 'delete_items'].includes(call.tool) ? EditNoteIcon : BuildOutlinedIcon;
@@ -136,7 +154,7 @@ const Output: FC<{ call: ToolCall }> = ({ call }) => {
 };
 
 /** What a call was asked to do, by tool: the paths it touched, a search's query, an edit's change, or its arguments. */
-const CallDetails: FC<{ call: ToolCall; onOpenPath?: OpenSessionPath }> = ({ call, onOpenPath }) => {
+export const CallDetails: FC<{ call: ToolCall; onOpenPath?: OpenSessionPath }> = ({ call, onOpenPath }) => {
     const { t } = useTranslation();
     const args = call.args || {};
     const paths = pathsOf(call);
@@ -216,12 +234,9 @@ const CallRow: FC<{ call: Call; onOpenPath?: OpenSessionPath }> = ({ call, onOpe
     const statusLabel = t(`terminal.status.${call.status}`, { defaultValue: call.status });
     const failed = call.status === 'failed' || call.status === 'rejected';
     const StatusIcon = call.status === 'completed' ? CheckCircleOutlineIcon : failed ? ErrorOutlineIcon : PauseCircleOutlineIcon;
-    const Icon = iconOf(call);
+    const Icon = activityIcon(call);
     const code = !isTerminal(call) && isCodeCall(call) ? asCodeExecution(call) : undefined;
-    const title = isTerminal(call)
-        ? call.purpose || (call.argv?.length ? call.argv.join(' ') : t('terminal.command', { defaultValue: 'Command' }))
-        : code ? code.purpose || t('tool.pythonCode', { defaultValue: 'Python code' })
-        : recordLabel(formatAnalystToolProgress(call.tool, call.args, t) || call.tool);
+    const title = activityLabel(code || call, t);
     return <Box data-work-entry sx={{ minWidth: 0, border: '1px solid', borderColor: open ? 'divider' : 'transparent', borderRadius: 1.5,
         overflow: 'hidden', transition: 'border-color 0.15s' }}>
         <ButtonBase onClick={() => setOpen(value => !value)} aria-expanded={open} sx={{ ...rowSx, px: open ? 1 : 0.5, py: open ? 0.5 : '2px',
@@ -250,7 +265,7 @@ const CallRow: FC<{ call: Call; onOpenPath?: OpenSessionPath }> = ({ call, onOpe
 };
 
 /** A tool step saved without its record (older sessions): one quiet line; failed, it opens its error. */
-const StepRow: FC<{ entry: Extract<WorkEntry, { kind: 'step' }> }> = ({ entry }) => {
+export const StepRow: FC<{ entry: Extract<WorkEntry, { kind: 'step' }> }> = ({ entry }) => {
     const { t } = useTranslation();
     const [open, setOpen] = useState(false);
     const failed = entry.status === 'failed';
@@ -280,7 +295,7 @@ const StepRow: FC<{ entry: Extract<WorkEntry, { kind: 'step' }> }> = ({ entry })
  * The agent's work before a message, as in Copilot or Claude: its thinking as quiet text, each
  * tool call as its own line that opens what it was asked and what came back, and attempts that failed.
  */
-export const ConversationWorkLog: FC<{ turn: TextTurn; onOpenPath?: OpenSessionPath }> = ({ turn, onOpenPath }) => {
+export const ConversationWorkLog: FC<{ turn: WorkRecord; onOpenPath?: OpenSessionPath }> = ({ turn, onOpenPath }) => {
     const entries = workEntriesOf(turn);
     if (!entries.length) return null;
     return <Box data-work-log={turn.id} sx={{ mb: 2, display: 'flex', flexDirection: 'column', gap: 0.5 }}>

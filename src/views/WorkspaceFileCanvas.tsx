@@ -34,6 +34,9 @@ import {
 import { iconVar, textVar } from '../app/layout';
 import { FileTypeIcon } from '../icons';
 import { setupFileKind } from '../app/setupFiles';
+import { saveAppThumbnail, useThumbnailKey } from '../app/artifactThumbnails';
+import captureScript from '../../node_modules/html-to-image/dist/html-to-image.js?raw';
+import type { AppCapture } from './AppSandbox';
 import { formatCellValue } from './ViewUtils';
 
 const WorkspaceWorkbookPreview = React.lazy(() => import('./WorkspaceWorkbookPreview').then(module => ({
@@ -95,7 +98,8 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
     tRef.current = t;
     // A file rewritten under the same name (an agent fix with `replaces`, or any in-place edit)
     // reaches the thread as a new content hash: reload it once per hash, unless it is our own save.
-    const storedHash = useSelector((state: DataFormulatorState) => state.fileNodes.find(node => node.path === fileName)?.contentHash);
+    const fileNode = useSelector((state: DataFormulatorState) => state.fileNodes.find(node => node.path === fileName));
+    const storedHash = fileNode?.contentHash;
     const reloadedHash = useRef(storedHash);
     const loadedHash = useRef<string | undefined>(undefined);
     loadedHash.current = textFile?.hash;
@@ -122,6 +126,13 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
     const isReactApp = /\.app\.jsx$/i.test(fileName);
     const isMap = /\.map\.json$/i.test(fileName);
     const isApp = isHtml || isReactApp || isMap;
+    const thumbnailKey = useThumbnailKey(fileName, isApp && !temporary && !sourceFile && textFile?.content === textFile?.savedContent
+        ? textFile?.hash : undefined);
+    const capture: AppCapture | undefined = thumbnailKey && !isMap ? {
+        script: captureScript, thumbnail: true,
+        onImage: image => saveAppThumbnail(thumbnailKey, image),
+        onError: error => console.warn('App thumbnail unavailable:', error),
+    } : undefined;
     // A setup file (a connection, MCP servers, a workflow; design-docs/82) opens as its form, its source behind ⋯.
     const isSetup = !!setupFileKind(fileName) && !sourceFile;
     const [styleOpen, setStyleOpen] = useState(false);
@@ -264,6 +275,13 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
     }, [sourceLocation, loading, textFile, preview, mode, isMarkdown]);
     useEffect(() => () => shownQuote.current?.clear?.(), []);
 
+    // Cards use the file node's version, including when the user saves a map style directly.
+    const recordAppSave = (hash: string) => {
+        if (!mounted.current || !isApp || !fileNode || hash === fileNode.contentHash) return;
+        reloadedHash.current = hash;
+        dispatch(dfActions.upsertFileNode({ ...fileNode, contentHash: hash }));
+    };
+
     const save = async () => {
         if (!textFile || readOnly || saving || discardOpen || renameOpen || renaming) return;
         setSaving(true);
@@ -273,6 +291,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
             if (textDrafts.get(draftKey) === textFile) textDrafts.delete(draftKey);
             if (textDrafts.size === 0) window.removeEventListener('beforeunload', warnUnsavedDrafts);
             setTextFile({ content: saved.content, savedContent: saved.content, hash: saved.content_hash });
+            recordAppSave(saved.content_hash);
         } catch (reason) {
             setSaveError(reason instanceof Error ? reason.message : 'Could not save file');
         } finally {
@@ -306,6 +325,7 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
             const current = latestFile.current ?? file;
             const next = { content: current.content, savedContent: saved.content, hash: saved.content_hash };
             if (mounted.current) setTextFile(next);
+            recordAppSave(saved.content_hash);
             latestFile.current = next;
             if (next.content === next.savedContent) textDrafts.delete(draftKey); else textDrafts.set(draftKey, next);
             if (textDrafts.size === 0) window.removeEventListener('beforeunload', warnUnsavedDrafts);
@@ -539,12 +559,12 @@ const WorkspaceFileContent: FC<{ fileName: string; draftKey: string; sourceFile?
                 {!loading && textFile && (isApp && mode === 'preview'
                     ? <Suspense fallback={<LoadingStatus label={t('dataThread.loadingFilePreview', { defaultValue: 'Loading file preview...' })} sx={{ height: '100%', p: 2 }} />}>
                         {isMap
-                            ? <MapPreview source={textFile.content} reloadKey={appReloadKey} viewKey={draftKey} styleOpen={styleOpen} onStyleClose={() => setStyleOpen(false)}
+                            ? <MapPreview source={textFile.content} reloadKey={appReloadKey} viewKey={draftKey} thumbnailKey={thumbnailKey} styleOpen={styleOpen} onStyleClose={() => setStyleOpen(false)}
                                 onSourceChange={readOnly || saving || renaming ? undefined : temporary || sourceFile ? updateContent : updateAndSave} onAskFix={askAgentToFix} />
                             : isReactApp
-                            ? <ReactAppPreview source={textFile.content} title={fileName} reloadKey={appReloadKey}
+                            ? <ReactAppPreview source={textFile.content} title={fileName} reloadKey={appReloadKey} capture={capture}
                                 onAskFix={autoFix ? autoFixApp : askAgentToFix} autoFix={autoFix} onHealthy={releaseApp} fixPending={agentBusy} />
-                            : <HtmlAppPreview html={textFile.content} title={fileName} reloadKey={appReloadKey}
+                            : <HtmlAppPreview html={textFile.content} title={fileName} reloadKey={appReloadKey} capture={capture}
                                 onAskFix={autoFix ? autoFixApp : askAgentToFix} autoFix={autoFix} onHealthy={releaseApp} fixPending={agentBusy} />}
                     </Suspense>
                     : isSetup && mode === 'preview'

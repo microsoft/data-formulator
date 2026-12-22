@@ -2,12 +2,24 @@
 // Licensed under the MIT License.
 
 import React from 'react';
-import { Box } from '@mui/material';
+import { Box, ToggleButton, ToggleButtonGroup, useTheme } from '@mui/material';
+import BuildOutlinedIcon from '@mui/icons-material/BuildOutlined';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
+import CodeIcon from '@mui/icons-material/Code';
+import DescriptionOutlinedIcon from '@mui/icons-material/DescriptionOutlined';
+import EditNoteIcon from '@mui/icons-material/EditNote';
+import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
+import SearchIcon from '@mui/icons-material/Search';
+import TerminalIcon from '@mui/icons-material/Terminal';
+import UnfoldLessIcon from '@mui/icons-material/UnfoldLess';
+import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
+import { DomainIcon, type GlyphKind } from '../components/look/SharpGlyphs';
+import { kindColor } from '../components/look/StepMarker';
 import { iconTone, weight } from '../app/tokens';
 import {
-    AgentIcon, BooleanIcon, FormIcon, chartFamily, CONNECTOR_ICON_MAP, DatabaseIcon, DatabaseViewIcon, DateIcon,
+    BooleanIcon, chartFamily, CONNECTOR_ICON_MAP, DatabaseIcon, DatabaseViewIcon, DateIcon,
     DateTimeIcon, DurationIcon, FileTypeIcon, FolderOpenIcon, InsightIcon, NumericalIcon, RelationalDBIcon, StreamIcon,
-    StringIcon, TableIcon, TimeIcon, UnknownIcon, WormholeIcon, WormholeReceiveIcon, WormholeSendIcon,
+    StringIcon, TimeIcon, UnknownIcon, WormholeIcon, WormholeReceiveIcon, WormholeSendIcon,
 } from '../icons';
 import { CHART_ICONS } from '../components/ChartTemplates';
 import { CONNECTOR_BRANDS } from '../connectorBrands';
@@ -25,48 +37,29 @@ const FILES = [
     'a.json', 'a.csv', 'a.parquet', 'a.xlsx', 'a.txt', 'a.yaml', 'a.toml', 'a.sh', 'a.png', 'a.svg', 'a.pdf',
     'a.docx', 'a.zip', 'a.mp3', 'a.mp4', 'a.xml', 'a.java', 'a.c', 'a.cpp', 'a.rb', 'a',
 ];
-const TONE_FILES = ['a.py', 'a.sql', 'a.csv', 'a.md', 'a.json', 'a.html', 'a'];
 const CHART_TYPES = Object.keys(CHART_ICONS);
 const CONNECTORS = Object.keys(CONNECTOR_ICON_MAP);
-const DOMAIN: [string, React.ElementType][] = [
-    ['Table', TableIcon], ['Form', FormIcon], ['Stream', StreamIcon], ['Agent', AgentIcon], ['Insight', InsightIcon],
-    ['FolderOpen', FolderOpenIcon], ['Database', DatabaseIcon], ['RelationalDB', RelationalDBIcon], ['DatabaseView', DatabaseViewIcon],
-    ['Wormhole', WormholeIcon], ['WormholeSend', WormholeSendIcon], ['WormholeReceive', WormholeReceiveIcon],
+const THREAD_GLYPHS: GlyphKind[] = ['user', 'agent', 'table', 'report', 'app', 'map', 'file', 'connection', 'mcp', 'workflow', 'form', 'plan'];
+const THREAD_ICONS: [string, React.ElementType][] = [
+    ['expand', UnfoldMoreIcon], ['collapse', UnfoldLessIcon],
+    ['closed', ChevronRightIcon], ['open', KeyboardArrowDownIcon], ['edit', EditNoteIcon], ['tool', BuildOutlinedIcon],
+    ['read', DescriptionOutlinedIcon], ['search', SearchIcon],
+    ['code', CodeIcon], ['terminal', TerminalIcon],
+];
+const WORKSPACE_ICONS: [string, React.ElementType][] = [
+    ['stream', StreamIcon], ['insight', InsightIcon], ['folder', FolderOpenIcon], ['database', DatabaseIcon],
+    ['relational', RelationalDBIcon], ['view', DatabaseViewIcon], ['wormhole', WormholeIcon],
+    ['send', WormholeSendIcon], ['receive', WormholeReceiveIcon],
 ];
 const DATA_TYPES: [string, React.ElementType][] = [
     ['boolean', BooleanIcon], ['number', NumericalIcon], ['string', StringIcon], ['date', DateIcon],
     ['datetime', DateTimeIcon], ['time', TimeIcon], ['duration', DurationIcon], ['unknown', UnknownIcon],
 ];
-const SIZES = [14, 20, 40];
-
-const Cell: React.FC<{ label: string; children: (size: number) => React.ReactNode }> = ({ label, children }) =>
-    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5, p: 1, width: 120, border: 1, borderColor: 'divider' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, height: 44, color: 'text.secondary' }}>
-            {SIZES.map(size => <Box key={size} sx={{ display: 'flex', outline: '1px dotted', outlineColor: 'divider' }}>{children(size)}</Box>)}
-        </Box>
-        <Box sx={{ fontSize: 11, fontFamily: 'var(--df-font-mono, monospace)', color: 'text.secondary' }}>{label}</Box>
-    </Box>;
 
 const Section: React.FC<{ title: string; id?: string; children: React.ReactNode }> = ({ title, id, children }) => <>
     <Box id={id} sx={{ fontSize: 12, fontWeight: weight(600), mt: 2, mb: 1, scrollMarginTop: 52 }}>{title}</Box>
     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>{children}</Box>
 </>;
-
-const slotSx = { display: 'flex', outline: '1px dotted', outlineColor: 'divider' } as const;
-
-/** An icon at rest (14, 20) and in its reserved colour (20). */
-const Swatch: React.FC<{ label: string; proposed: (size: number, active: boolean) => React.ReactNode }> = ({ label, proposed }) =>
-    <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.5, p: 1, width: 150, border: 1, borderColor: 'divider' }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, height: 28, color: iconTone.rest }}>
-            <Box sx={slotSx}>{proposed(14, false)}</Box>
-            <Box sx={slotSx}>{proposed(20, false)}</Box>
-            <Box sx={slotSx}>{proposed(20, true)}</Box>
-        </Box>
-        <Box sx={{ fontSize: 11, fontFamily: 'var(--df-font-mono, monospace)', color: 'text.secondary', whiteSpace: 'nowrap' }}>{label}</Box>
-    </Box>;
-
-const iconCells = (icons: [string, React.ElementType][]) => icons.map(([label, Icon]) =>
-    <Cell key={label} label={label}>{size => <Icon sx={{ width: size, height: size, fontSize: size }} />}</Cell>);
 
 const REPORT_TITLE = 'U.S. gasoline grade prices and premium surcharge';
 const ARTIFACT_CARDS: [string, React.ReactNode][] = [
@@ -102,10 +95,58 @@ const WORKSPACE_CASES: [string, string | null, string[], string[]][] = [
     ['one table, no title', null, ['weekly_us_fuel_prices'], []],
 ];
 
+function IconReview() {
+    const theme = useTheme();
+    const [size, setSize] = React.useState(20);
+    const [tone, setTone] = React.useState<'muted' | 'rest' | 'active'>('active');
+    const sample = (label: string, icon: React.ReactNode, activeColor = iconTone.rest) =>
+        <Box key={label} sx={{ display: 'grid', justifyItems: 'center', alignContent: 'start', gap: 0.5, textAlign: 'center', overflowWrap: 'anywhere' }}>
+            <Box sx={{ display: 'flex', fontSize: size, color: tone === 'active' ? activeColor : iconTone[tone] }}>{icon}</Box>
+            {label}
+        </Box>;
+    const samples = (icons: [string, React.ElementType][]) => icons.map(([label, Icon]) =>
+        sample(label, <Icon sx={{ width: size, height: size, fontSize: size }} />));
+    const row = (title: string, icons: React.ReactNode, width = 70) =>
+        <Box sx={{ display: 'grid', gridTemplateColumns: '76px minmax(0, 1fr)',
+            alignItems: 'center', py: 1, borderTop: 1, borderColor: 'divider' }}>
+            <Box sx={{ fontWeight: weight(600) }}>{title}</Box>
+            <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(min(${width}px, 100%), 1fr))`, rowGap: 1 }}>{icons}</Box>
+        </Box>;
+    return <Box id="thread-icons" sx={{ maxWidth: 1080, color: 'text.secondary', fontSize: 11, scrollMarginTop: 52 }}>
+        <Box id="icons" sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', py: 1, scrollMarginTop: 52,
+            '& .MuiToggleButton-root': { px: 1, py: 0.25, fontSize: 11, textTransform: 'none' } }}>
+            <Box sx={{ fontWeight: weight(600), fontSize: 12, mr: 'auto' }}>Icon review</Box>
+            <ToggleButtonGroup exclusive value={size} aria-label="Icon size" onChange={(_, value) => { if (value !== null) setSize(value); }}>
+                {[12, 14, 16, 20, 24, 32].map(px => <ToggleButton key={px} value={px}>{px}px</ToggleButton>)}
+            </ToggleButtonGroup>
+            <ToggleButtonGroup exclusive value={tone} aria-label="Icon tone" onChange={(_, value) => { if (value) setTone(value); }}>
+                <ToggleButton value="muted">Muted</ToggleButton>
+                <ToggleButton value="rest">Rest</ToggleButton>
+                <ToggleButton value="active">Active</ToggleButton>
+            </ToggleButtonGroup>
+        </Box>
+        {row('Domain', THREAD_GLYPHS.map(kind => sample(kind, <DomainIcon kind={kind} fontSize="inherit" />, kindColor(theme.palette, kind))))}
+        {row('Activity', samples(THREAD_ICONS))}
+        {row('Workspace', samples(WORKSPACE_ICONS))}
+        {row('Data types', samples(DATA_TYPES))}
+        {row('Files', FILES.map(path => sample(path, <FileTypeIcon path={path} size={size} active={tone === 'active'} />)))}
+        {row('Charts', CHART_TYPES.map(type => {
+            const { Icon, color } = chartFamily(type);
+            return sample(type, <Icon fontSize="inherit" />, color);
+        }), 120)}
+        {row('Connectors', CONNECTORS.map(type => {
+            const Icon = CONNECTOR_ICON_MAP[type];
+            return sample(type, <Icon fontSize="inherit" />, CONNECTOR_BRANDS[type]?.color);
+        }), 110)}
+    </Box>;
+}
+
 export default function DevPage() {
+    const [galleryThumbnail, setGalleryThumbnail] = React.useState<string>();
     return <Box sx={{ height: '100vh', overflow: 'auto', bgcolor: 'background.default' }}>
         <DevNav />
         <Box sx={{ p: 2, pt: 0 }}>
+        <IconReview />
         <Section title="tools chip · count and mode">
             <Box sx={{ p: 1, border: 1, borderColor: 'divider', display: 'grid', gridTemplateColumns: 'auto auto auto', columnGap: 3, rowGap: 1.25, alignItems: 'center' }}>
                 {(['off', 'ask', 'auto'] as const).map(mode => <Box key={mode} sx={{ fontSize: 10, color: 'text.disabled', fontFamily: 'var(--df-font-mono, monospace)' }}>{mode}</Box>)}
@@ -119,21 +160,12 @@ export default function DevPage() {
                 <WorkspaceSummary title={title} tables={tables} documents={documents} onExpand={() => {}} />
             </Box>)}
         </Section>
-        <Section title="files">
-            {FILES.map(path => <Cell key={path} label={path}>{size => <FileTypeIcon path={path} size={size} sx={{ color: iconTone.rest }} />}</Cell>)}
-        </Section>
-        <Section title="files · active">
-            {FILES.map(path => <Cell key={path} label={path}>{size => <FileTypeIcon path={path} size={size} active />}</Cell>)}
-        </Section>
-        <Section title="tones">
-            {(['muted', 'rest', 'active'] as const).map(tone => <Box key={tone} sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 1, border: 1, borderColor: 'divider' }}>
-                <Box sx={{ fontSize: 11, width: 44, fontFamily: 'var(--df-font-mono, monospace)', color: 'text.secondary' }}>{tone}</Box>
-                <TableIcon sx={{ width: 14, height: 14, color: tone === 'active' ? 'primary.main' : iconTone[tone] }} />
-                {TONE_FILES.map(path => <FileTypeIcon key={path} path={path} size={14} active={tone === 'active'}
-                    sx={{ color: tone === 'active' ? undefined : iconTone[tone] }} />)}
-            </Box>)}
-        </Section>
         <Section title="report & app cards" id="cards">
+            <Box sx={{ width: 230, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                <Box sx={{ fontSize: 11, fontFamily: 'var(--df-font-mono, monospace)', color: 'text.secondary' }}>app · live preview</Box>
+                <ThreadArtifactCard artifactType="app" title="App components" selected={false}
+                    onClick={() => document.getElementById('components')?.scrollIntoView()} preview={<MiniWindow src={galleryThumbnail} />} />
+            </Box>
             {ARTIFACT_CARDS.map(([label, card]) => <Box key={label} sx={{ width: 230, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
                 <Box sx={{ fontSize: 11, fontFamily: 'var(--df-font-mono, monospace)', color: 'text.secondary' }}>{label}</Box>{card}
             </Box>)}
@@ -149,19 +181,7 @@ export default function DevPage() {
                 <ConnectionFileForm fileName={`dev-${type}.connection.json`} spec={{ type }} onChange={() => {}} />
             </Box>)}
         </Section>
-        <Section title="charts · rest, reserved colour" id="icons">
-            {CHART_TYPES.map(type => { const { Icon, color } = chartFamily(type);
-                return <Swatch key={type} label={type}
-                    proposed={(size, active) => <Icon sx={{ width: size, height: size, ...(active ? { color } : {}) }} />} />; })}
-        </Section>
-        <Section title="connectors · rest, reserved colour">
-            {CONNECTORS.map(type => { const Icon = CONNECTOR_ICON_MAP[type]; const color = CONNECTOR_BRANDS[type]?.color;
-                return <Swatch key={type} label={type}
-                    proposed={(size, active) => <Icon sx={{ width: size, height: size, ...(active && color ? { color } : {}) }} />} />; })}
-        </Section>
-        <Section title="domain">{iconCells(DOMAIN)}</Section>
-        <Section title="data types">{iconCells(DATA_TYPES)}</Section>
-        <Section title="app components · @df/chart" id="components"><AppComponentsGallery /></Section>
+        <Section title="app components · @df/chart" id="components"><AppComponentsGallery onThumbnail={setGalleryThumbnail} /></Section>
         <Section title="app draft" id="app-draft"><AppDraftDemo /></Section>
         </Box>
     </Box>;

@@ -4,6 +4,7 @@
 import React from 'react';
 import { Box, CircularProgress, LinearProgress, Typography, SxProps, Tooltip, type Theme } from "@mui/material";
 import { textVar } from '../app/layout';
+import { DomainIcon } from './look/SharpGlyphs';
 
 export const InlineLoadingStatus: React.FC<{ label: string; size?: 'compact' | 'standard'; sx?: SxProps<Theme> }> = ({ label, size = 'compact', sx }) => (
     <Box role="status" aria-label={label} sx={[
@@ -38,19 +39,13 @@ export const LoadingStatus: React.FC<{ label: string; size?: 'compact' | 'standa
     </Box>
 );
 
-// A workflow's path, in outline like the other rail icons: three open steps on one winding line, which stops at each step's edge.
-const WORKFLOW_PATH = 'M7.2 5H15A4 4 0 0 1 15 13H14.2M9.8 13H9A4 4 0 0 0 9 21H16.8';
-
-/** A workflow: three steps on one winding path. Running, the path flows from the first step to the last. */
+/** A running workflow animates the connector between the steps. */
 export const WorkflowIcon: React.FC<{ running: boolean; color?: string; label?: string; size?: number | string; showTooltip?: boolean }> = ({ running, color = 'currentColor', label = running ? 'Workflow running' : 'Workflow', size = 22, showTooltip = true }) => {
-    const icon = <Box component="svg" viewBox="0 0 24 24" role={showTooltip ? 'img' : undefined} aria-label={showTooltip ? label : undefined} aria-hidden={!showTooltip || undefined}
+    const icon = <DomainIcon kind="workflow" fontSize="inherit" role={showTooltip ? 'img' : undefined} aria-label={showTooltip ? label : undefined} aria-hidden={!showTooltip}
         data-workflow-icon={running ? 'running' : 'idle'} sx={{ width: size, height: size, flexShrink: 0, display: 'block', color,
-            '& .workflow-path': running ? { strokeDasharray: '2.4 2', animation: 'workflow-flow 0.9s linear infinite' } : {},
-            '@keyframes workflow-flow': { to: { strokeDashoffset: -4.4 } },
-            '@media (prefers-reduced-motion: reduce)': { '& .workflow-path': { animation: 'none' } } }}>
-        <path className="workflow-path" d={WORKFLOW_PATH} fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" />
-        {[[5, 5], [12, 13], [19, 21]].map(([cx, cy]) => <circle key={cx} cx={cx} cy={cy} r={2.2} fill="none" stroke="currentColor" strokeWidth={1.6} />)}
-    </Box>;
+            '& .workflow-path': running ? { strokeDasharray: '1.5 1', animation: 'workflow-flow 0.9s linear infinite' } : {},
+            '@keyframes workflow-flow': { to: { strokeDashoffset: -2.5 } },
+            '@media (prefers-reduced-motion: reduce)': { '& .workflow-path': { animation: 'none' } } }} />;
     return showTooltip ? <Tooltip title={label}>{icon}</Tooltip> : icon;
 };
 

@@ -143,6 +143,8 @@ export interface AppSandboxProps {
 
 export interface AppCapture {
     script: string;
+    /** Only the initial viewport, for a navigation thumbnail rather than an agent view. */
+    thumbnail?: boolean;
     /** Pixels per CSS pixel of the picture (1 by default). */
     scale?: number;
     onImage: (dataUrl: string) => void;
@@ -235,7 +237,7 @@ export const AppSandbox: FC<AppSandboxProps> = ({ title, manifest, buildDocument
                 finishCapture({ error: 'The app did not finish loading.' });
             } else if (!active && !queue.length && now - lastActivity >= CAPTURE_QUIET_MS && now - startedAt >= CAPTURE_QUIET_MS) {
                 lastActivity = Infinity;
-                post({ type: 'capture', id: captureId, scale: request.scale });
+                post({ type: 'capture', id: captureId, scale: request.scale, thumbnail: request.thumbnail });
             }
         }, 250);
 
@@ -248,6 +250,7 @@ export const AppSandbox: FC<AppSandboxProps> = ({ title, manifest, buildDocument
             if (!disposed) frame.contentWindow?.postMessage({ dfApp: channel, ...message }, '*');
         };
         const reportError = (message: string) => {
+            if (captureRef.current?.thumbnail) finishCapture({ error: message });
             if (!disposed) setErrors(current => current.includes(message) ? current : [...current, message].slice(-MAX_ERRORS));
         };
         /** Validate a job against the manifest and turn it into an API request; throws for app bugs. */

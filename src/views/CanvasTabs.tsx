@@ -13,8 +13,7 @@ import React, { FC, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, ButtonBase, CircularProgress, IconButton, ListItemIcon, ListItemText, Menu, MenuItem } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
-import ArticleIcon from '@mui/icons-material/Article';
-import { chartFamilyIcon, FileTypeIcon, FormIcon, InsightIcon, isAppFile, TableIcon } from '../icons';
+import { chartFamilyIcon, FileTypeIcon, FormIcon, InsightIcon, isAppFile, ReportIcon, TableIcon } from '../icons';
 import { WorkflowIcon } from '../components/FunComponents';
 import { AgentToyIcon } from './AgentToyIcon';
 import { draftLabelKey } from './ArtifactDraft';
@@ -92,7 +91,7 @@ const useTabLabel = () => {
                 return { title: node?.displayName || target.fileName.split('/').pop() || target.fileName,
                     icon: <FileTypeIcon path={target.fileName} size={glyphSx.width} /> };
             }
-            case 'report': return { title: reports.find(item => item.id === target.reportId)?.title || t('report.untitled'), icon: <ArticleIcon sx={glyphSx} /> };
+            case 'report': return { title: reports.find(item => item.id === target.reportId)?.title || t('report.untitled'), icon: <ReportIcon sx={glyphSx} /> };
             case 'external-table': {
                 const reference = references?.find(item => item.id === target.referenceId);
                 return { title: reference ? externalReferenceTitle(reference) : target.referenceId, icon: <TableIcon sx={glyphSx} /> };
@@ -108,7 +107,7 @@ const useTabLabel = () => {
                     || (turn?.content || '').replace(/[#*`>|]/g, ' ').replace(/\s+/g, ' ').trim();
                 const icon = turn?.workflow || turn?.form?.kind === 'workflow'
                     ? <WorkflowIcon running={turn.workflow?.status === 'running'} size={14} color="currentColor" showTooltip={false} />
-                    : turn?.form ? <FormIcon sx={glyphSx} /> : <AgentToyIcon sx={glyphSx} />;
+                    : turn?.form ? <FormIcon formKind={turn.form.kind} sx={glyphSx} /> : <AgentToyIcon sx={glyphSx} />;
                 return { title: title || t('canvas.response', { defaultValue: 'Response' }), icon };
             }
             case 'draft': {

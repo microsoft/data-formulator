@@ -33,6 +33,38 @@ def test_clock_and_timezone():
     assert next_occurrence(CONFIG, datetime(2026, 10, 2, 14, tzinfo=timezone.utc)) == "2026-10-05T13:00:00+00:00"
 
 
+def test_interval_retimes_and_catches_up_only_once(tmp_path):
+    store = ScheduleStore(tmp_path)
+    config = {"every": 3, "unit": "hours", "timezone": "UTC", "model_id": "m"}
+    assert scheduled(store, config)["next_at"] == "2026-09-30T15:00:00+00:00"
+    assert scheduled(store, {**config, "unit": "minutes"})["next_at"] == "2026-09-30T12:03:00+00:00"
+    due = NOW + timedelta(days=30, minutes=8)
+    assert [item["scheduled_for"] for item in store.claim_due(due)] == ["2026-10-30T12:06:00+00:00"]
+    assert not store.claim_due(due)
+
+
+def test_window_starts_on_selected_days_and_includes_its_end():
+    config = {**BLOCK, "every": 90, "unit": "minutes", "start_time": "09:15", "end_time": "10:45"}
+    del config["time"]
+    friday = datetime(2026, 10, 2, 13, 15, tzinfo=timezone.utc)
+    assert next_occurrence(config, friday) == "2026-10-02T14:45:00+00:00"
+    assert next_occurrence(config, friday + timedelta(minutes=90)) == "2026-10-05T13:15:00+00:00"
+
+
+def test_monthly_skips_missing_dates():
+    config = {"day_of_month": 31, "time": "09:00", "timezone": "America/New_York", "model_id": "m"}
+    assert next_occurrence(config, NOW) == "2026-10-31T13:00:00+00:00"
+    assert next_occurrence(config, datetime(2026, 11, 1, tzinfo=timezone.utc)) == "2026-12-31T14:00:00+00:00"
+
+
+@pytest.mark.parametrize("change", [{"every": 0}, {"every": 25}, {"unit": "days"}, {"start_time": "09:00"},
+                                    {"start_time": "17:00", "end_time": "09:00"}, {"time": "09:00", "weekdays": [0]},
+                                    {"day_of_month": 1}, {"weekdays": []}])
+def test_invalid_intervals(change):
+    with pytest.raises(ValueError):
+        next_occurrence({"every": 3, "unit": "hours", "timezone": "UTC", "model_id": "m", **change}, NOW)
+
+
 @pytest.mark.parametrize("change", [{"timezone": "invalid"}, {"weekdays": []}, {"time": "25:00"},
                                     {"api_key": "secret"}, {"max_retries": 4}, {"weekdays": [False]}])
 def test_invalid_schedule_rejected(change):

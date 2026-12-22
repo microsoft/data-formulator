@@ -43,7 +43,6 @@ from data_formulator.data_loader.external_data_loader import (
 )
 from data_formulator.data_loader.connector_errors import classify_connector_error
 from data_formulator.datalake.parquet_utils import normalize_dtype_to_app_type, df_to_safe_records
-from data_formulator.security.path_safety import ConfinedDir
 
 logger = logging.getLogger(__name__)
 
@@ -1816,9 +1815,10 @@ def _connectors_dir(identity: str) -> Path:
     return get_user_home(identity) / "connectors"
 
 
-def _connectors_jail(identity: str, *, mkdir: bool = True) -> ConfinedDir:
-    """Return a confined view of the per-user connectors directory."""
-    return ConfinedDir(_connectors_dir(identity), mkdir=mkdir)
+def _connector_files(identity: str):
+    """The user's connector definitions (``connectors/<source_id>.json``), through the state store."""
+    from data_formulator.state_store import HomeFiles
+    return HomeFiles(_connectors_dir(identity))
 
 
 _CONNECTOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
@@ -1851,8 +1851,7 @@ def _safe_source_filename(source_id: str) -> str:
 
 def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
     """Write a single connector spec to ``connectors/<source_id>.json``."""
-    jail = _connectors_jail(identity)
-    path = jail.resolve(f"{_safe_source_filename(spec.source_id)}.json")
+    filename = f"{_safe_source_filename(spec.source_id)}.json"
     entry = {
         "source_id": spec.source_id,
         "loader_type": spec.loader_type,
@@ -1861,9 +1860,8 @@ def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
         "icon": spec.icon,
     }
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            _json.dump(entry, f, ensure_ascii=False, indent=2)
-        logger.info("Persisted connector spec '%s' to %s", spec.source_id, path)
+        _connector_files(identity).write_text(filename, _json.dumps(entry, ensure_ascii=False, indent=2))
+        logger.info("Persisted connector spec '%s'", spec.source_id)
     except Exception as e:
         logger.warning("Failed to persist connector spec '%s': %s", spec.source_id, e)
 
@@ -1871,11 +1869,10 @@ def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
 def _remove_user_connector(identity: str, connector_id: str) -> None:
     """Remove a connector spec from ``connectors/<source_id>.json``."""
     try:
-        jail = _connectors_jail(identity, mkdir=False)
+        files = _connector_files(identity)
         filename = f"{_safe_source_filename(connector_id)}.json"
-        path = jail.resolve(filename)
-        if path.exists():
-            jail.unlink(filename)
+        if files.exists(filename):
+            files.delete(filename)
             logger.info("Removed connector spec '%s'", connector_id)
     except Exception as e:
         logger.warning("Failed to remove connector spec '%s': %s", connector_id, e)
@@ -1883,13 +1880,12 @@ def _remove_user_connector(identity: str, connector_id: str) -> None:
 
 def _update_user_connector_display_name(identity: str, connector_id: str, display_name: str) -> None:
     connector_id = _validate_connector_id_for_fs(connector_id)
-    jail = _connectors_jail(identity, mkdir=False)
-    filename = f"{_safe_source_filename(connector_id)}.json"
-    if not jail.exists(filename):
-        raise AppError(ErrorCode.CONNECTOR_ERROR, f"Connector config not found: {connector_id}")
-    entry = _json.loads(jail.read_text(filename))
-    entry["display_name"] = display_name
-    jail.write_text(filename, _json.dumps(entry, ensure_ascii=False, indent=2))
+    def rename(entry):
+        if not isinstance(entry, dict):
+            raise AppError(ErrorCode.CONNECTOR_ERROR, f"Connector config not found: {connector_id}")
+        return {**entry, "display_name": display_name}
+
+    _connector_files(identity).update_json(f"{_safe_source_filename(connector_id)}.json", rename, None)
 
 
 @connectors_bp.route("/api/connectors/<path:connector_id>", methods=["PATCH"])
@@ -3060,27 +3056,26 @@ def _load_admin_specs() -> list[SourceSpec]:
 def _load_user_specs(identity: str) -> list[SourceSpec]:
     """Load user connectors from ``connectors/`` directory."""
     try:
-        cdir = _connectors_dir(identity)
+        files = _connector_files(identity)
+        names = files.names((".json",))
     except Exception as e:
-        logger.debug("Could not resolve connectors dir for %s", identity[:16], exc_info=e)
+        logger.debug("Could not read connectors for %s", identity[:16], exc_info=e)
         return []
 
     specs: list[SourceSpec] = []
-    if cdir.is_dir():
-        for json_file in sorted(cdir.glob("*.json")):
-            try:
-                with open(json_file, "r", encoding="utf-8") as f:
-                    entry = _json.load(f)
-                specs.append(SourceSpec(
-                    source_id=entry["source_id"],
-                    loader_type=entry["loader_type"],
-                    display_name=entry.get("display_name", ""),
-                    default_params=_resolve_env_refs(entry.get("default_params", {})),
-                    icon=entry.get("icon", ""),
-                    source="user",
-                ))
-            except Exception as e:
-                logger.warning("Failed to read connector spec %s: %s", json_file, e)
+    for name in names:
+        try:
+            entry = _json.loads(files.read_text(name) or "")
+            specs.append(SourceSpec(
+                source_id=entry["source_id"],
+                loader_type=entry["loader_type"],
+                display_name=entry.get("display_name", ""),
+                default_params=_resolve_env_refs(entry.get("default_params", {})),
+                icon=entry.get("icon", ""),
+                source="user",
+            ))
+        except Exception as e:
+            logger.warning("Failed to read connector spec %s: %s", name, e)
 
     return specs
 

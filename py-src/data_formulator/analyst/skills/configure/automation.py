@@ -53,10 +53,21 @@ def _schedule_issues(definition: dict[str, Any]) -> tuple[list[str], str | None]
 
 
 def cadence(config: dict[str, Any]) -> str:
-    days = sorted(config.get("weekdays") or [])
+    days = sorted(config.get("weekdays", range(7)))
     label = ("Daily" if len(days) == 7 else "Weekdays" if days == [0, 1, 2, 3, 4]
              else ", ".join(WEEKDAY_NAMES[day] for day in days if 0 <= day <= 6))
-    return f"{label} at {config.get('time', '?')} ({config.get('timezone', 'local time')})"
+    if "every" in config:
+        unit = config["unit"].removesuffix("s") if config["every"] == 1 else config["unit"]
+        timing = f"Every {config['every']} {unit}"
+        if len(days) != 7:
+            timing += f" on {label}"
+        if "start_time" in config:
+            timing += f" from {config['start_time']} to {config['end_time']}"
+    else:
+        if "day_of_month" in config:
+            label = f"Monthly on day {config['day_of_month']}"
+        timing = f"{label} at {config['time']}"
+    return f"{timing} ({config.get('timezone', 'local time')})"
 
 
 def schedule_states(ctx: SkillContext) -> dict[str, dict[str, Any]]:

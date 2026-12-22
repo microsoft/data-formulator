@@ -5,16 +5,9 @@ import React from 'react';
 
 import { SvgIcon, SvgIconProps } from '@mui/material';
 import { Box, SxProps } from '@mui/material';
-import BarChartIcon from '@mui/icons-material/BarChart';
-import ShowChartIcon from '@mui/icons-material/ShowChart';
-import ScatterPlotIcon from '@mui/icons-material/ScatterPlot';
-import PieChartOutlineIcon from '@mui/icons-material/PieChartOutline';
 import AlignHorizontalLeftIcon from '@mui/icons-material/AlignHorizontalLeft';
-import AreaChartIcon from '@mui/icons-material/AreaChart';
-import CandlestickChartIcon from '@mui/icons-material/CandlestickChart';
 import InsightsIcon from '@mui/icons-material/Insights';
 import MultilineChartIcon from '@mui/icons-material/MultilineChart';
-import PublicIcon from '@mui/icons-material/Public';
 import RadarIcon from '@mui/icons-material/Radar';
 import SpeedIcon from '@mui/icons-material/Speed';
 import StackedBarChartIcon from '@mui/icons-material/StackedBarChart';
@@ -25,26 +18,18 @@ import WaterfallChartIcon from '@mui/icons-material/WaterfallChart';
 import type { Theme } from '@mui/material';
 import { SETI_COLORS, SETI_GLYPHS, SetiGlyph, SetiGlyphName } from './setiIcons';
 import { BrandIcon, CONNECTOR_BRANDS } from './connectorBrands';
+import type { FormArtifact } from './components/ComponentType';
+import { DomainIcon, chartGlyph, type GlyphKind } from './components/look/SharpGlyphs';
 
-// ── MUI domain icon re-exports ──────────────────────────────────────────
-// Centralized so every file imports domain icons from one place.
-// Chart-template icons (managed in ChartTemplates.tsx) are NOT included.
-/** A table: an outlined grid with a header row, drawn in strokes to sit with the outlined icons around it. */
-export const TableIcon: React.FC<SvgIconProps> = props => (
-    <SvgIcon data-testid="TableIcon" {...props} viewBox="0 0 24 24">
-        <g fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            {/* One path, so the lines don't darken where they cross under semi-transparent colours. */}
-            <path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 10h18M3 15h18M9 10v10M15 10v10" />
-        </g>
-    </SvgIcon>
-);
+export const TableIcon = (props: SvgIconProps) => <DomainIcon kind="table" data-testid="TableIcon" {...props} />;
+export const AgentIcon = (props: SvgIconProps) => <DomainIcon kind="agent" {...props} />;
+export const ReportIcon = (props: SvgIconProps) => <DomainIcon kind="report" {...props} />;
+export const FormIcon = ({ formKind, ...props }: SvgIconProps & { formKind?: FormArtifact['kind'] }) =>
+    <DomainIcon kind={formKind === 'mcp' ? 'mcp' : formKind === 'connector' || formKind === 'source' ? 'connection' : 'form'} {...props} />;
+export const MapIcon = (props: SvgIconProps) => <DomainIcon kind="map" {...props} />;
 export { default as StreamIcon } from '@mui/icons-material/Stream';
-export { default as AgentIcon } from '@mui/icons-material/PrecisionManufacturing';
 export { default as InsightIcon } from '@mui/icons-material/Insights';
 export { default as FolderOpenIcon } from '@mui/icons-material/FolderOpen';
-
-/** A form the agent asks the user to fill (connect a source, answer setup questions): a clipboard with lines. */
-export { default as FormIcon } from '@mui/icons-material/AssignmentOutlined';
 
 // A chunky, square-ish solid arrow pointing right and an upright wormhole portal (an ellipse seen
 // edge-on): the arrow goes into a portal on the right (send) or comes out of one on the left
@@ -121,16 +106,8 @@ export const WormholeIcon: React.FC<SvgIconProps> = props => {
     </SvgIcon>;
 };
 
-// Cell shades for the heatmap glyph: values cooling away from one corner, so it reads as data, not a table.
-const HEATMAP_SHADES = [[1, 0.7, 0.35], [0.7, 0.45, 0.25], [0.35, 0.25, 0.15]];
-
-/** A heatmap: a 3×3 grid of cells in varying shades of the current colour. */
-export const HeatmapIcon: React.FC<SvgIconProps> = props => (
-    <SvgIcon data-testid="HeatmapIcon" {...props} viewBox="0 0 24 24">
-        {HEATMAP_SHADES.flatMap((row, r) => row.map((opacity, c) =>
-            <rect key={`${r}-${c}`} x={3 + c * 6.5} y={3 + r * 6.5} width={5.5} height={5.5} rx={1.25} opacity={opacity} />))}
-    </SvgIcon>
-);
+export const HeatmapIcon = chartGlyph('heatmap');
+const BarChartIcon = chartGlyph('bar');
 
 // ── Chart family icons ──────────────────────────────────────────────────
 
@@ -145,21 +122,21 @@ const CHART_FAMILIES: [RegExp, ChartFamily][] = [
     [/^auto$/, { Icon: InsightsIcon, color: SETI_COLORS.blue }],
     [/kpi/, { Icon: SpeedIcon, color: SETI_COLORS.yellow }],
     [/heatmap|custom rect/, { Icon: HeatmapIcon, color: SETI_COLORS.orange }],
-    [/map|choropleth/, { Icon: PublicIcon, color: SETI_COLORS.green }],
-    [/candlestick|box ?plot|violin/, { Icon: CandlestickChartIcon, color: SETI_COLORS.red }],
+    [/map|choropleth/, { Icon: MapIcon, color: SETI_COLORS.green }],
+    [/candlestick|box ?plot|violin/, { Icon: chartGlyph('box'), color: SETI_COLORS.red }],
     [/waterfall/, { Icon: WaterfallChartIcon, color: SETI_COLORS.blue }],
     [/gantt/, { Icon: ViewTimelineOutlinedIcon, color: SETI_COLORS.purple }],
     [/radar/, { Icon: RadarIcon, color: SETI_COLORS.purple }],
-    [/pie|rose|donut/, { Icon: PieChartOutlineIcon, color: SETI_COLORS.pink }],
+    [/pie|rose|donut/, { Icon: chartGlyph('pie'), color: SETI_COLORS.pink }],
     [/bar table/, { Icon: BarChartIcon, color: SETI_COLORS.blue }],
     [/pyramid|bullet/, { Icon: AlignHorizontalLeftIcon, color: SETI_COLORS.blue }],
     [/stacked bar/, { Icon: StackedBarChartIcon, color: SETI_COLORS.blue }],
     [/streamgraph/, { Icon: StackedLineChartIcon, color: SETI_COLORS.purple }],
-    [/area|density/, { Icon: AreaChartIcon, color: SETI_COLORS.purple }],
+    [/area|density/, { Icon: chartGlyph('area'), color: SETI_COLORS.purple }],
     [/bump/, { Icon: MultilineChartIcon, color: SETI_COLORS.green }],
     [/connected scatter/, { Icon: TimelineIcon, color: SETI_COLORS.orange }],
-    [/scatter|regression|point|dot|strip/, { Icon: ScatterPlotIcon, color: SETI_COLORS.orange }],
-    [/line|slope|sparkline|ecdf/, { Icon: ShowChartIcon, color: SETI_COLORS.green }],
+    [/scatter|regression|point|dot|strip/, { Icon: chartGlyph('scatter'), color: SETI_COLORS.orange }],
+    [/line|slope|sparkline|ecdf|timeline/, { Icon: chartGlyph('line'), color: SETI_COLORS.green }],
     [/table/, { Icon: TableIcon, color: SETI_COLORS.greyLight }],
 ];
 // Bar, grouped bar, histogram, lollipop, and anything unrecognised.
@@ -176,21 +153,19 @@ export const chartFamilyIcon = (chartType: string): React.ElementType => chartFa
 // VS Code's default (Seti) file icons. They are grey like the rest of the UI and take their
 // language colour when the file is selected.
 
-interface FileType {
-    glyph: SetiGlyphName;
-    color?: string;
-    /** An app the workspace runs (HTML or React). */
-    app?: boolean;
-}
+type FileType = { color?: string } & (
+    | { glyph: SetiGlyphName; domain?: never }
+    | { domain: Extract<GlyphKind, 'app' | 'map' | 'connection' | 'mcp' | 'workflow'>; glyph?: never }
+);
 
 const { blue, green, orange, pink, purple, red, yellow, greyLight } = SETI_COLORS;
 const FILE_TYPES: [RegExp, FileType][] = [
-    [/\.app\.jsx$/i, { glyph: 'react', color: blue, app: true }],
-    [/\.html?$/i, { glyph: 'html', color: orange, app: true }],
-    [/\.map\.json$/i, { glyph: 'map', color: green, app: true }],
-    [/\.connection\.json$/i, { glyph: 'connection', color: blue }],
-    [/\.mcp\.json$/i, { glyph: 'mcp', color: purple }],
-    [/\.workflow\.ya?ml$/i, { glyph: 'workflow', color: orange }],
+    [/\.app\.jsx$/i, { domain: 'app', color: blue }],
+    [/\.html?$/i, { domain: 'app', color: orange }],
+    [/\.map\.json$/i, { domain: 'map', color: green }],
+    [/\.connection\.json$/i, { domain: 'connection', color: blue }],
+    [/\.mcp\.json$/i, { domain: 'mcp', color: purple }],
+    [/\.workflow\.ya?ml$/i, { domain: 'workflow', color: orange }],
     [/\.(py|pyw|pyi)$/i, { glyph: 'python', color: blue }],
     [/\.ipynb$/i, { glyph: 'notebook', color: blue }],
     [/\.sql$/i, { glyph: 'db', color: pink }],
@@ -224,11 +199,17 @@ const FILE_TYPES: [RegExp, FileType][] = [
 const fileType = (path: string): FileType =>
     FILE_TYPES.find(([pattern]) => pattern.test(path))?.[1] ?? { glyph: 'default' };
 
+/** Ordinary files keep their language icon instead of a domain drawing. */
+export const fileGlyphKind = (path: string) => fileType(path).domain;
+
 /** Whether a workspace file is an app the workspace runs (an HTML page, a `.app.jsx`, or a `.map.json` map). */
-export const isAppFile = (path: string): boolean => !!fileType(path).app;
+export const isAppFile = (path: string): boolean => {
+    const kind = fileGlyphKind(path);
+    return kind === 'app' || kind === 'map';
+};
 
 /** Whether a workspace file is a map artifact (`.map.json`, drawn by the built-in map renderer). */
-export const isMapFile = (path: string): boolean => /\.map\.json$/i.test(path);
+export const isMapFile = (path: string): boolean => fileGlyphKind(path) === 'map';
 
 /**
  * A workspace file's type glyph (thread, tabs, workspace, file header, workflows). At rest it takes
@@ -243,12 +224,14 @@ export const FileTypeIcon: React.FC<{
     sx?: SxProps<Theme>;
 }> = ({ path, size, active, activeColor = 'primary.main', sx }) => {
     const maskId = `seti-${React.useId().replace(/[^\w-]/g, '')}`;
-    const { glyph, color } = fileType(path);
+    const { glyph, color, domain } = fileType(path);
+    const iconSx = [{ width: size, height: size, fontSize: size, flexShrink: 0 },
+        ...(Array.isArray(sx) ? sx : [sx]), active ? { color: color ?? activeColor } : {}];
+    if (domain) return <DomainIcon kind={domain} data-testid="FileTypeIcon" data-file-glyph={domain} sx={iconSx} />;
     const { viewBox, paths, knockout }: SetiGlyph = SETI_GLYPHS[glyph];
     const shapes = paths.map((shape, index) => <path key={index} d={shape.d} opacity={shape.opacity} transform={shape.transform}
         fillRule={shape.evenodd ? 'evenodd' : undefined} />);
-    return <SvgIcon data-testid="FileTypeIcon" data-file-glyph={glyph} viewBox={viewBox} sx={[{ width: size, height: size, fontSize: size, flexShrink: 0 },
-        ...(Array.isArray(sx) ? sx : [sx]), active ? { color: color ?? activeColor } : {}]}>
+    return <SvgIcon data-testid="FileTypeIcon" data-file-glyph={glyph} viewBox={viewBox} sx={iconSx}>
         {knockout ? <>
             <mask id={maskId}>
                 <rect x="-100000" y="-100000" width="200000" height="200000" fill="#fff" />

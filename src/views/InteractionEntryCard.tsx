@@ -8,8 +8,7 @@ import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Box, CircularProgress, Collapse, Tooltip, Typography, useTheme } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import PersonIcon from '@mui/icons-material/Person';
-import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import { DomainIcon } from '../components/look/SharpGlyphs';
 import { AgentToyIcon, AgentToyVariant } from './AgentToyIcon';
 import TerminalIcon from '@mui/icons-material/Terminal';
 import CodeIcon from '@mui/icons-material/Code';
@@ -782,7 +781,7 @@ export function getEntryGutterIcon(entry: InteractionEntry, color: string): Reac
         );
     }
     if (entry.from === 'user') {
-        return <PersonIcon sx={iconSx} />;
+        return <DomainIcon kind="user" sx={iconSx} />;
     }
     // One agent face; only a question waiting for the user's answer gets its own.
     const variant: AgentToyVariant = entry.role === 'clarify' ? 'clarify' : 'default';

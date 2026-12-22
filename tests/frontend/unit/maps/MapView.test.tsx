@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import '../../../../src/i18n';
 import { boundarySet, loadGeoSet, type GeoSet } from '../../../../src/maps/geography';
-import { cullShape, MapRenderer, textWidth, viewProjection, type Scene } from '../../../../src/maps/MapRenderer';
+import { cullShape, MapRenderer, textWidth, type Scene } from '../../../../src/maps/MapRenderer';
+import { viewProjection } from '../../../../src/maps/view';
 import { controlWidth, MapView } from '../../../../src/maps/MapView';
 import { buildLayer } from '../../../../src/maps/model';
 import { parseMapSpec } from '../../../../src/maps/spec';
@@ -665,6 +666,41 @@ it('stands points firmer over a street map: nearly opaque and ringed, where a dr
     };
     expect(await point({ streets: 'lines' })).toEqual(['0.95', '#ffffff']);
     expect(await point({ style: 'light' })).toEqual(['0.85', 'none']);
+});
+
+it('rounds a coast-to-coast fit out to the US outline without overriding explicit zoom', async () => {
+    const states = await loadGeoSet('us-states');
+    const cities = [{ lon: -122.33, lat: 47.61 }, { lon: -122.42, lat: 37.77 }, { lon: -71.06, lat: 42.36 }, { lon: -80.19, lat: 25.76 }];
+    const positions = async (view: object) => {
+        const spec = parseMapSpec(JSON.stringify({ template: 'points', view, data: { values: cities },
+            encoding: { lon: 'lon', lat: 'lat' } })).spec!;
+        const { container, unmount } = render(<MapView spec={spec} data={{ main: cities }} geoSets={{ 'us-states': states }} />);
+        await flush();
+        const xs = Array.from(container.querySelectorAll('circle.df-map-point'), point => Number(point.getAttribute('cx')));
+        unmount();
+        return xs;
+    };
+    const full = await positions({ area: ['USA'] });
+    expect(full).toHaveLength(cities.length);
+    expect(await positions({ boundaries: 'us-states' })).toEqual(full);
+    expect(await positions({ boundaries: 'us-states', zoom: 1.1 })).not.toEqual(full);
+});
+
+it('frames Washington hikes locally on a US basemap unless the whole country was requested', async () => {
+    const states = await loadGeoSet('us-states');
+    const hikes = [{ lon: -121.7, lat: 46.8 }, { lon: -120.8, lat: 48.5 }];
+    const span = async (view: object) => {
+        const spec = parseMapSpec(JSON.stringify({ template: 'points', view, data: { values: hikes },
+            encoding: { lon: 'lon', lat: 'lat' } })).spec!;
+        const { container, unmount } = render(<MapView spec={spec} data={{ main: hikes }} geoSets={{ 'us-states': states }} />);
+        await flush();
+        const y = Array.from(container.querySelectorAll('circle.df-map-point'), point => Number(point.getAttribute('cy')));
+        unmount();
+        expect(y).toHaveLength(2);
+        return Math.abs(y[0] - y[1]) / panelSize.height;
+    };
+    expect(await span({ basemap: 'us-states', projection: 'albersUsa' })).toBeGreaterThan(0.5);
+    expect(await span({ area: ['USA'] })).toBeLessThan(0.1);
 });
 
 it('frames a walk round a campus by itself, at street level', async () => {

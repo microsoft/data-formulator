@@ -64,6 +64,11 @@ export const formatAnalystToolProgress = (
     const values = args && typeof args === 'object' ? args : {};
     // A tool from one of the user's MCP servers (see McpServers.tsx).
     if (tool === 'mcp_call') {
+        const purpose = typeof values.purpose === 'string' ? values.purpose.trim().replace(/\s+/g, ' ') : '';
+        if (purpose) {
+            return [truncateDetail(purpose, 80), values.server, values.site].filter(Boolean).join(' · ');
+        }
+        if (values.site && values.title) return `${values.title} · ${values.server}`;
         return t('dataThread.callingMcp', { defaultValue: 'Calling {{server}} · {{tool}}',
             server: String(values.server || 'MCP'), tool: String(values.tool || '') });
     }

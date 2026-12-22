@@ -20,6 +20,7 @@ import { LayoutProvider } from '../../../../src/app/LayoutProvider';
 import { VisualizationViewFC } from '../../../../src/views/VisualizationView';
 import { buildThreads } from '../../../../src/app/threadGraph';
 import { ConversationCanvas } from '../../../../src/views/ConversationCanvas';
+import { ScheduleSettings, scheduleDraftOf, scheduleDraftToSave, scheduleReady } from '../../../../src/views/WorkflowSchedules';
 import { ReportView } from '../../../../src/views/ReportView';
 import { getSerializableState } from '../../../../src/app/useAutoSave';
 
@@ -96,6 +97,26 @@ describe('Workflow session publication', () => {
     });
 
     // A full panel walkthrough: about 3s alone, longer under the parallel suite.
+    it('switches schedule modes without keeping incompatible fields and rejects reversed windows', () => {
+        let draft = scheduleDraftOf({ every: 3, unit: 'hours', timezone: 'UTC', model_id: 'm' }, [{ id: 'm' }]);
+        const editor = () => <Provider store={store}><ScheduleSettings draft={draft} disabled={false}
+            onChange={next => { draft = next; }} /></Provider>;
+        const { rerender } = render(editor());
+        expect(screen.getByRole('spinbutton', { name: 'Interval' })).toHaveValue(3);
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Time window' }));
+        rerender(editor());
+        expect(scheduleDraftToSave(draft)).toMatchObject({ every: 3, start_time: '09:00', end_time: '17:00' });
+        fireEvent.change(screen.getByLabelText('End time'), { target: { value: '08:00' } });
+        expect(scheduleReady(draft.config)).toBe(false);
+        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Repeat' }));
+        fireEvent.click(screen.getByRole('option', { name: 'Monthly' }));
+        rerender(editor());
+        expect(scheduleReady(draft.config)).toBe(true);
+        const saved = scheduleDraftToSave(draft);
+        expect(saved).toMatchObject({ day_of_month: 1, time: '09:00', model_id: 'm' });
+        for (const key of ['every', 'unit', 'start_time', 'end_time', 'weekdays']) expect(saved).not.toHaveProperty(key);
+    });
+
     it('shows a workflow as a page with its schedule settings in a box, and saves them into its schedule block', async () => {
         const previous = store.getState();
         let rendered: ReturnType<typeof render> | undefined;
@@ -1163,15 +1184,19 @@ describe('Workflow session publication', () => {
         await waitFor(() => expect(store.getState().textTurns.find(turn => turn.workflow)?.workflow?.status).toBe('completed'));
     });
 
-    it('saves a proposed workflow with the schedule in its definition', async () => {
+    it.each([
+        { time: '08:00', weekdays: [0, 1, 2, 3, 4], model_id: 'server-model' },
+        { every: 3, unit: 'hours' as const },
+        { time: '09:00', day_of_month: 1 },
+    ])('saves a proposed workflow with the schedule in its definition: %j', async schedule => {
         const previous = store.getState().globalModels;
         store.dispatch(fetchGlobalModelList.fulfilled([{ id: 'server-model', endpoint: 'openai', model: 'Model', api_key: '', api_base: '',
             api_version: '' }], 'proposal-schedule-test', undefined));
         const definition = { name: 'Quarterly review', overview: 'Review current sales', deliverables: ['Sales report'],
             parameters: [{ name: 'period', label: 'Period', default: 'Q1' }],
-            schedule: { time: '08:00', weekdays: [0, 1, 2, 3, 4], model_id: 'server-model' } };
+            schedule };
         const proposal = { definition, scheduleIssues: [],
-            content: 'version: 1\nname: Quarterly review\noverview: Review current sales\ndeliverables: [Sales report]\nschedule:\n  time: 08:00\n' };
+            content: `version: 1\nname: Quarterly review\noverview: Review current sales\ndeliverables: [Sales report]\nschedule: ${JSON.stringify(schedule)}\n` };
         store.dispatch(dfActions.addTextTurn({ kind: 'text', id: 'scheduled-proposal', displayId: 'Proposal', textKind: 'explain',
             content: 'Ready to review.', form: { kind: 'workflow', title: definition.name, workflow: proposal },
             parentNodeId: 'conversation-root:authoring', createdAt: 1 }));
@@ -1183,6 +1208,7 @@ describe('Workflow session publication', () => {
         store.dispatch(dfActions.setFocused({ type: 'text', textId: 'scheduled-proposal' }));
         render(<Provider store={store}><VisualizationViewFC /></Provider>);
         expect(screen.getByText(/^Scheduled /)).toBeInTheDocument();
+        if (schedule.every) expect(screen.getByText(/^Scheduled /)).toHaveTextContent(/every 3 hours/i);
         fireEvent.click(await screen.findByRole('button', { name: 'Save workflow' }));
         const dialog = await screen.findByRole('dialog', { name: 'Save workflow' });
         expect(await within(dialog).findByRole('checkbox', { name: 'Also run it on a schedule' })).toBeChecked();
@@ -1193,7 +1219,9 @@ describe('Workflow session publication', () => {
         expect(saves).toHaveLength(1);
         const saved = JSON.parse(saves[0][1]!.body as string);
         expect(saved).toMatchObject({ path: 'quarterly-review.workflow.yaml', content: proposal.content,
-            schedule: { time: '08:00', weekdays: [0, 1, 2, 3, 4], model_id: 'server-model', setup: { parameters: { period: 'Q1' } } } });
+            schedule: { ...schedule, model_id: 'server-model', setup: { parameters: { period: 'Q1' } } } });
+        if (schedule.every) expect(saved.schedule).not.toHaveProperty('time');
+        if (!schedule.weekdays) expect(saved.schedule).not.toHaveProperty('weekdays');
         expect(saved.schedule.timezone).toBeTruthy();
         const form = store.getState().textTurns.find((turn: any) => turn.id === 'scheduled-proposal')!.form as any;
         expect(form.workflow.saved).toEqual({ path: 'quarterly-review.workflow.yaml', content_hash: 'saved-hash', scheduled: true });

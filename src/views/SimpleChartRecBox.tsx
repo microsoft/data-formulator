@@ -37,19 +37,20 @@ import { streamRequest, apiRequest } from '../app/apiClient';
 import { pastedTextFile } from '../app/pastedText';
 import { FileDropOverlay, useFileDrop } from '../components/FileDrop';
 import { getErrorMessage } from '../app/errorCodes';
-import { Chart, ClarificationResponse, ComputationInputSource, DictTable, DraftNode, FieldItem, createDictTable, computeInsightKey, TextTurn, TerminalExecution, CodeExecution, ToolCall, createConversationRootId, ProgressStep, PlanItem, ThreadReference } from "../components/ComponentType";
+import { Chart, ClarificationResponse, ComputationInputSource, DictTable, DraftNode, FieldItem, createDictTable, computeInsightKey, TextTurn, TerminalExecution, ToolCall, createConversationRootId, ProgressStep, PlanItem, ThreadReference } from "../components/ComponentType";
 import { normalizeClarifyEvent, formatClarificationResponses } from '../app/clarification';
 import { parseDataOperation } from '../dataOperations/models';
 import { buildDictTableFromWorkspace } from '../app/tableThunks';
 import { rankMentionTables } from './mentionOptions';
-import { codeCallsOf, isCodeCall } from '../app/toolCalls';
+import { isCodeCall } from '../app/toolCalls';
+import { activityCallsOf, draftWork, type ActivityCall } from './ConversationWorkLog';
 import { toAnalystTableRef } from '../app/tableResolution';
 
 import { alpha } from '@mui/material/styles';
 import { frameColor, inputFocusShadow, lineColor } from '../app/look';
 
 import { WorkflowIcon, WritingPencil } from '../components/FunComponents';
-import { FileTypeIcon } from '../icons';
+import { FileTypeIcon, ReportIcon } from '../icons';
 import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import AttachFileIcon from '@mui/icons-material/AttachFile';
@@ -60,7 +61,6 @@ import BoltIcon from '@mui/icons-material/Bolt';
 import CloseIcon from '@mui/icons-material/Close';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import StopIcon from '@mui/icons-material/Stop';
-import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import QueryStatsIcon from '@mui/icons-material/QueryStats';
 
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
@@ -359,7 +359,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     const [streamingAnswer, setStreamingAnswer] = useState<string | null>(null);
     const streamingAnswerDismissRef = useRef<() => void>(() => setStreamingAnswer(null));
     const [viewingToolActivity, setViewingToolActivity] = useState<{ nodeId: string;
-        execution: NonNullable<TextTurn['executions']>[number] | CodeExecution } | null>(null);
+        execution: ActivityCall } | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const agentAbortRef = useRef<AbortController | null>(null);
     // The running request's id, which the background tasks it starts carry.
@@ -956,8 +956,19 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             : undefined;
         const askedFromNode = stoppedMessage ?? requestedParentNode;
         // The new message continues a stopped run (the agent keeps what it did); the thread marks the stop before it.
-        const followsStop = continuesStopped && failedDraftIds(askedFromNode)
-            .some(draftId => draftNodes.find(draft => draft.id === draftId)?.derive.status === 'interrupted');
+        const stoppedDraft = continuesStopped ? draftNodes.find(draft => draft.derive.status === 'interrupted'
+            && failedDraftIds(askedFromNode).includes(draft.id)) : undefined;
+        let continuationParent = askedFromNode;
+        // Keep the last unfinished batch when the follow-up replaces its retry marker.
+        if (stoppedDraft) {
+            const work = draftWork(stoppedDraft);
+            if (work.toolCalls?.length || work.progressSteps?.some(step => step.kind === 'tool')) {
+                continuationParent = `textTurn_${runKey}_stopped`;
+                dispatch(dfActions.addTextTurn({ ...work, id: continuationParent, displayId: continuationParent,
+                    kind: 'text', textKind: 'explain', content: '', parentNodeId: askedFromNode,
+                    actionId: stoppedDraft.actionId, createdAt: stoppedDraft.createdAt ?? Date.now() }));
+            }
+        }
         if (continuesStopped) failedDraftIds(askedFromNode).forEach(draftId => dispatch(dfActions.removeDraftNode(draftId)));
         runLastNodeRef.current = askedFromNode;
         // The TABLE the pending draft anchors to (drafts are table-keyed): the
@@ -1118,13 +1129,13 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             dispatch(dfActions.addTextTurn({
                 kind: 'text', id: promptId, displayId: promptId, textKind: 'explain', content: '',
                 prompt: cleanDisplay || agentPrompt,
-                ...(followsStop ? { afterStop: true as const } : {}),
+                ...(stoppedDraft ? { afterStop: true as const } : {}),
                 ...(auto ? { auto } : {}),
                 ...(autoTaskIds?.length ? { taskIds: autoTaskIds } : {}),
                 ...(attachmentNames.length ? { attachments: attachmentNames } : {}),
                 ...(Object.keys(attachmentPaths).length ? { attachmentPaths } : {}),
                 ...(clarificationContext?.references?.length ? { references: clarificationContext.references } : {}),
-                externalReferenceId, parentNodeId: askedFromNode, actionId, createdAt: Date.now(),
+                externalReferenceId, parentNodeId: continuationParent, actionId, createdAt: Date.now(),
             }));
             if (images.length || scratchPaths.length) {
                 sentAttachmentsRef.current.set(promptId, { images, files: [
@@ -1184,8 +1195,15 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             status: settled && step.status === 'running' ? step.kind === 'tool' ? 'interrupted' : 'completed' : step.status,
         })), ...(settled ? [] : liveStatusSteps())];
         const publishProgress = (steps = snapshotProgress()) => {
-            if (currentDraftId) dispatch(dfActions.updateDraftRunningPlan({ draftId: currentDraftId,
-                plan: steps.map(step => step.label).join(STEP_SEP), progressSteps: steps }));
+            if (!currentDraftId) return;
+            const calls = steps.flatMap(step => {
+                const record = step.toolCallId && toolRecords.get(step.toolCallId);
+                if (!record || record.turnId) return [];
+                return [step.status === 'interrupted' ? { ...record.call, status: 'interrupted' as const } : record.call];
+            });
+            dispatch(dfActions.updateDraftRunningPlan({ draftId: currentDraftId,
+                plan: steps.map(step => step.label).join(STEP_SEP), progressSteps: steps,
+                toolCalls: calls.length ? calls : undefined }));
         };
         const persistExecutionProgress = (step: ProgressStep) => {
             const turnId = step.executionId && executionTurnIds.get(step.executionId);
@@ -1672,12 +1690,11 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             }
             if (result.type === 'mcp_started' || result.type === 'mcp_result' || (result.type === 'interact' && result.mcp_request)) {
                 const proposal = (result.mcp_request || result.request) as McpProposal;
-                const label = proposal.kind === 'browser' ? proposal.title : t('dataThread.callingMcp', { defaultValue: 'Calling {{server}} · {{tool}}',
-                    server: proposal.server_name, tool: proposal.tool });
+                const label = formatAnalystToolProgress(MCP_CALL_TOOL, mcpCallArgs(proposal), t);
                 const outcome = result.type === 'mcp_result' ? (result.result || {}) : undefined;
                 const finalStatus = outcome?.rejected ? 'rejected' as const : outcome?.error ? 'failed' as const : 'completed' as const;
                 if (result.type === 'interact') {
-                    const turnId = addToolCall(proposal.purpose || label, { toolCall: mcpCallRecord(proposal, 'awaiting_approval') }, false);
+                    const turnId = addToolCall(label, { toolCall: mcpCallRecord(proposal, 'awaiting_approval') }, false);
                     setPendingMcp({ proposal, trajectory: result.trajectory, completedStepCount: result.completed_step_count || 0,
                         actionId, parentNodeId: turnId, lastCreatedTableId, sourceTableIds: selectedTableIds });
                     setChatPrompt('');
@@ -2537,7 +2554,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                         return;
                     }
                 }
-                handleCompletion();
+                throw new Error(t('workflow.interruptedResponse'));
             } catch (error: any) {
                 interruptProgress();
                 setIsChatFormulating(false);
@@ -2733,9 +2750,10 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
     }, [viewingToolActivity]);
 
     useEffect(() => {
-        if (viewingToolActivity && !textTurns.some(turn => turn.id === viewingToolActivity.nodeId)
+        if (viewingToolActivity && !draftNodes.some(draft => draft.id === viewingToolActivity.nodeId)
+            && !textTurns.some(turn => turn.id === viewingToolActivity.nodeId)
             && !tables.some(table => table.id === viewingToolActivity.nodeId)) setViewingToolActivity(null);
-    }, [viewingToolActivity, textTurns, tables]);
+    }, [viewingToolActivity, textTurns, tables, draftNodes]);
 
     // Send is allowed only when the user has typed actual instructions.
     // Selections live in the ClarificationPanel UI only — they never
@@ -2865,13 +2883,11 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         ? textTurns.find(tt => tt.id === focusedId.textId)
         : undefined;
     // The calls of the viewed step, in order, to step through from its panel.
-    const viewingStepTurn = viewingToolActivity ? textTurns.find(turn => turn.id === viewingToolActivity.nodeId) : undefined;
-    const viewingStepCalls = [...(viewingStepTurn?.executions || []), ...codeCallsOf(viewingStepTurn)]
-        .sort((left, right) => (left.createdAt ?? 0) - (right.createdAt ?? 0));
-    const selectedExecution = viewingToolActivity ? ('code' in viewingToolActivity.execution
-        ? codeCallsOf(textTurns.find(turn => turn.id === viewingToolActivity.nodeId))
-        : textTurns.find(turn => turn.id === viewingToolActivity.nodeId)?.executions || [])
-        .find(execution => execution.id === viewingToolActivity.execution.id) || viewingToolActivity.execution : undefined;
+    const viewingStepTurn = viewingToolActivity ? textTurns.find(turn => turn.id === viewingToolActivity.nodeId)
+        ?? draftNodes.find(draft => draft.id === viewingToolActivity.nodeId)?.derive : undefined;
+    const viewingStepCalls = viewingStepTurn ? activityCallsOf(viewingStepTurn) : [];
+    const selectedExecution = viewingStepCalls.find(call => call.id === viewingToolActivity?.execution.id)
+        ?? viewingToolActivity?.execution;
     const focusedTextTurnContent = focusedTextTurn
         ? explanationContent(focusedTextTurn.content)
         : '';
@@ -3397,7 +3413,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                                 setQuickActionAnchor(null);
                                 submitChat(t('chartRec.reportConversationPrompt'));
                             }}>
-                                <Box component="span" sx={menuIconSlotSx}><ArticleOutlinedIcon /></Box>{t('chartRec.writeReport')}
+                                <Box component="span" sx={menuIconSlotSx}><ReportIcon /></Box>{t('chartRec.writeReport')}
                             </MenuItem>
                             <MenuItem onClick={() => {
                                 setQuickActionAnchor(null);

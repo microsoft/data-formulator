@@ -13,10 +13,7 @@ import os
 import secrets
 import subprocess
 import sys
-import tempfile
-import threading
 import time
-from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 from urllib.parse import urlencode, urlsplit
@@ -55,7 +52,6 @@ _FILENAME = "model_endpoints.json"
 _MAX_ENTRIES = 20
 _MAX_FIELD_LENGTH = 2048
 _FIELDS = ("endpoint", "model", "api_base", "api_version", "auth_mode")
-_lock = threading.Lock()
 _OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 _CONNECTION_KEY = "model-connection:openrouter"
 _FLOW_KEY = "model-connection-flow:openrouter"
@@ -1021,8 +1017,13 @@ def list_provider_models():
     return json_ok({"models": [{"id": model["id"], "name": model["name"]} for model in ordered]})
 
 
-def _history_path(identity_id: str) -> Path:
+def _history_path(identity_id: str):
     return get_user_home(identity_id) / _FILENAME
+
+
+def _history_files(path):
+    from data_formulator.state_store import HomeFiles
+    return HomeFiles(path.parent)
 
 
 def _sanitize_entry(value: object) -> dict[str, str]:
@@ -1036,11 +1037,7 @@ def _sanitize_entry(value: object) -> dict[str, str]:
     return entry
 
 
-def _read_history(path: Path) -> list[dict[str, str]]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return []
+def _valid_history(data: object) -> list[dict[str, str]]:
     if not isinstance(data, list):
         return []
     result: list[dict[str, str]] = []
@@ -1052,24 +1049,20 @@ def _read_history(path: Path) -> list[dict[str, str]]:
     return result[:_MAX_ENTRIES]
 
 
-def _write_history(path: Path, entries: list[dict[str, str]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(prefix=f".{_FILENAME}.", dir=path.parent)
+def _read_history(path) -> list[dict[str, str]]:
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(entries, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        os.replace(temp_path, path)
-    finally:
-        if os.path.exists(temp_path):
-            os.unlink(temp_path)
+        return _valid_history(json.loads(_history_files(path).read_text(path.name) or "[]"))
+    except (ValueError, OSError):
+        return []
+
+
+def _write_history(path, entries: list[dict[str, str]]) -> None:
+    _history_files(path).write_text(path.name, json.dumps(entries, ensure_ascii=False, indent=2) + "\n")
 
 
 @model_endpoints_bp.route("", methods=["GET"])
 def list_model_endpoints():
-    with _lock:
-        entries = _read_history(_history_path(get_identity_id()))
-    return json_ok(entries)
+    return json_ok(_read_history(_history_path(get_identity_id())))
 
 
 @model_endpoints_bp.route("", methods=["POST"])
@@ -1078,10 +1071,6 @@ def remember_model_endpoint():
         raise AppError(ErrorCode.INVALID_REQUEST, "Invalid request format")
     entry = _sanitize_entry(request.get_json())
     path = _history_path(get_identity_id())
-    with _lock:
-        entries = _read_history(path)
-        entries = [existing for existing in entries if existing != entry]
-        entries.insert(0, entry)
-        entries = entries[:_MAX_ENTRIES]
-        _write_history(path, entries)
+    _history_files(path).update_json(
+        path.name, lambda entries: [entry] + [item for item in _valid_history(entries) if item != entry][:_MAX_ENTRIES - 1], [])
     return json_ok(entry)

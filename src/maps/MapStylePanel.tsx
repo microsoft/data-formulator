@@ -19,7 +19,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { AREA_PLACES, countryId, layerGeoSet } from './geography';
 import { BIVARIATE_SCHEMES, CATEGORICAL_SCHEMES, DIVERGING_SCHEMES, SEQUENTIAL_SCHEMES } from './scales';
 import { bindChannel, boundField, channelBinding, CHOICE_CHANNELS, compatibleTemplates, switchTemplate, TEMPLATE_DEFS, TEMPLATES, type Encoding, type TemplateName } from './templates';
-import { areaOutside, CLASS_METHODS, FLOW_DIRECTIONS, isGeoFile, isUsArea, MAP_STYLES, normalizeMap, OUTSIDES, PROJECTIONS, STREET_LOOKS, type GeographyName, type LayerType, type MapSpec, type MapStyleName, type Row } from './spec';
+import { areaOutside, CLASS_METHODS, FLOW_DIRECTIONS, isGeoFile, mapBoundaries, MAP_STYLES, OUTSIDES, PROJECTIONS, readMapSource, STREET_LOOKS, viewProjection, type GeographyName, type LayerType, type MapSpec, type MapStyleName, type Row } from './spec';
 import { mapStyle } from './styles';
 import { themeIconUrl, useThemeChoices } from '../views/ChartThemePicker';
 import { weight } from '../app/tokens';
@@ -29,18 +29,16 @@ type Raw = Record<string, any>;
 const builtInSet = (name: string) => name.startsWith('countries') ? 'countries' : name;
 
 /** Pin each keyed layer's boundaries when the geography that implied them changes. */
-export function pinJoins(draft: Raw, from: string, to: string) {
+export function pinJoins(draft: Raw, from: GeographyName, to: GeographyName) {
+    const before = builtInSet(layerGeoSet(undefined, undefined, from));
+    if (before === builtInSet(layerGeoSet(undefined, undefined, to))) return;
     for (const layer of Array.isArray(draft.layers) ? draft.layers : []) {
         for (const location of [layer, layer.from, layer.to]) {
             if (!location || typeof location !== 'object' || !location.key || location.geo || location.keyType) continue;
-            const before = builtInSet(layerGeoSet(undefined, undefined, from as never));
-            if (before !== builtInSet(layerGeoSet(undefined, undefined, to as never))) location.geo = before;
+            location.geo = before;
         }
     }
 }
-
-/** The boundaries an area implies (the panel's view of MapSpec.boundaries, before layers say more). */
-const boundariesOf = (area: unknown): GeographyName => isGeoFile(area) ? area : isUsArea(area) ? 'us-states' : 'world';
 
 /** The Where menu's entry for an area. */
 const areaChoice = (area: unknown): string =>
@@ -175,7 +173,7 @@ export const MapStylePanel: FC<{
 }> = ({ source, spec, data, readOnly, onChange, onClose }) => {
     const { t } = useTranslation();
     const themeChoices = useThemeChoices();
-    const raw = useMemo<Raw>(() => { try { return JSON.parse(source); } catch { return {}; } }, [source]);
+    const raw = useMemo<Raw>(() => readMapSource(source), [source]);
     const [open, setOpen] = useState<string | null>(spec.layers[0]?.id ?? null);
     const patch = (mutate: (draft: Raw) => void) => {
         if (readOnly) return;
@@ -183,23 +181,20 @@ export const MapStylePanel: FC<{
         mutate(draft);
         onChange(`${JSON.stringify(draft, null, 2)}\n`);
     };
-    // Earlier maps' keys (basemap, geography, tiles, background, fit) are read, and saved back, in today's terms.
-    const current = normalizeMap(raw);
-    const view = (current.view ?? {}) as Raw;
+    const view = raw.view ?? {};
     const streets = typeof view.streets === 'string';
     const setView = (key: string, value: unknown) => patch(draft => {
-        const before = boundariesOf(view.area);
-        Object.assign(draft, normalizeMap(draft));
         draft.view = { ...(draft.view ?? {}) };
         if (value === undefined || value === '') delete draft.view[key]; else draft.view[key] = value;
         // Where the map is, its projection, or a switch between drawn and street map reframes it.
         if (key === 'area' || key === 'projection' || key === 'streets') { delete draft.view.center; delete draft.view.zoom; delete draft.view.rotate; }
         if (key === 'area') {
+            delete draft.view.boundaries;
             // A projection made for another place (Albers USA, a plan's) gives way to the new area's own.
             if (draft.view.projection === 'albersUsa' || draft.view.projection === 'planar') delete draft.view.projection;
             if (!Array.isArray(value)) delete draft.view.outside;
             // Layers keep joining the boundaries they joined before: US states stay states on a world map.
-            pinJoins(draft, before, boundariesOf(value));
+            pinJoins(draft, spec.boundaries, mapBoundaries(draft.view, spec.layers));
         }
     });
     const rawLayers: Raw[] = Array.isArray(raw.layers) ? raw.layers : [];
@@ -263,7 +258,7 @@ export const MapStylePanel: FC<{
                         slotProps={{ htmlInput: { ...params.inputProps, 'aria-label': t('map.places') } }} />} />
             </Row>}
             {/* A drawn map fades or hides what lies outside its places (a US map in Albers USA draws only the US); a street map shows its own. */}
-            {!streets && Array.isArray(view.area) && view.area.length > 0 && !(isUsArea(view.area) && !view.projection) && <Row label={t('map.outside')}>
+            {!streets && Array.isArray(view.area) && view.area.length > 0 && viewProjection(spec.view) !== 'albersUsa' && <Row label={t('map.outside')}>
                 <Select size="small" value={areaOutside(view)} disabled={readOnly} sx={selectSx} inputProps={{ 'aria-label': t('map.outside') }}
                     onChange={event => setView('outside', event.target.value === 'faded' ? undefined : event.target.value)}>
                     {OUTSIDES.map(name => <MenuItem key={name} value={name} sx={itemSx}>{t(`map.outsides.${name}`)}</MenuItem>)}

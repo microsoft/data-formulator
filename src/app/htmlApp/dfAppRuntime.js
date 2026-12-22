@@ -63,6 +63,10 @@
     // library into the document, since the app frame loads nothing itself and never runs code sent in a message.
     // It draws the page through an SVG image of itself, in place: a sandboxed frame cannot read a copy of itself
     // in another frame.
+    var interacted = false;
+    function markInteraction() { interacted = true; }
+    window.addEventListener('pointerdown', markInteraction, { capture: true, once: true });
+    window.addEventListener('keydown', markInteraction, { capture: true, once: true });
     function capture(request) {
         function reply(payload) { send('captured', Object.assign({ id: request.id }, payload)); }
         try {
@@ -70,7 +74,9 @@
             var root = document.documentElement;
             var body = document.body || root;
             var width = Math.max(root.clientWidth, 1);
-            var height = Math.min(Math.max(root.scrollHeight, body.scrollHeight, root.clientHeight, 1), request.maxHeight || 2400);
+            if (request.thumbnail && interacted) return reply({ error: 'The app was already in use.' });
+            var height = request.thumbnail ? Math.max(root.clientHeight, 1)
+                : Math.min(Math.max(root.scrollHeight, body.scrollHeight, root.clientHeight, 1), request.maxHeight || 2400);
             var background = getComputedStyle(body).backgroundColor;
             background = background && background !== 'rgba(0, 0, 0, 0)' ? background : '#ffffff';
             // toSvg, then drawn here: the library's own PNG step waits for an animation frame, which a hidden page
@@ -80,7 +86,8 @@
                     return new Promise(function (resolve, reject) {
                         var image = new Image();
                         image.onload = function () {
-                            var scale = Math.min(Math.max(Number(request.scale) || 1, 1), 3);
+                            var scale = request.thumbnail ? Math.min(320 / width, 200 / height, 1)
+                                : Math.min(Math.max(Number(request.scale) || 1, 1), 3);
                             var canvas = document.createElement('canvas');
                             canvas.width = Math.round(width * scale);
                             canvas.height = Math.round(height * scale);

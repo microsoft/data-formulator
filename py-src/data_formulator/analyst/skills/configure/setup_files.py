@@ -459,13 +459,6 @@ def _validate_workflow(spec: Any) -> tuple[str, list[str]]:
     return definition["name"], warnings
 
 
-def _normalized(definition: dict[str, Any]) -> dict[str, Any]:
-    import yaml
-    from data_formulator.workflows.instances import parse_definition
-
-    return parse_definition(yaml.safe_dump(definition, sort_keys=False, allow_unicode=True))
-
-
 def _matches(draft: dict[str, Any], saved: dict[str, Any], *, revising: bool) -> bool:
     """Whether a saved definition is the draft, allowing what the Save dialog may change: the name, and the
     schedule's machine values (timezone, model, language) the draft leaves out. A draft revising a saved
@@ -478,6 +471,11 @@ def _matches(draft: dict[str, Any], saved: dict[str, Any], *, revising: bool) ->
     if "schedule" not in draft:
         return not (revising and "schedule" in saved)
     saved_schedule = saved.get("schedule") or {}
+    if "every" in draft["schedule"]:
+        # Omitting restrictions means all day, every day, not the saved schedule's previous window.
+        for key in ("start_time", "end_time", "weekdays"):
+            if draft["schedule"].get(key) != saved_schedule.get(key):
+                return False
     return "schedule" in saved and all(saved_schedule.get(key) == value for key, value in draft["schedule"].items())
 
 
@@ -490,7 +488,8 @@ def _workflow_status(spec: dict[str, Any], identity: str | None) -> dict[str, An
         return {"state": "not_saved"}
     store = WorkflowStore(get_user_home(identity))
     saved = {item["path"]: item for item in store.list_all() if item.get("origin") == "user" and "error" not in item}
-    draft = _normalized(_workflow_definition(spec))
+    # A proposal is not a saved definition yet: the dialog supplies the model and timezone.
+    draft = _workflow_definition(spec)
     revises = store_path(spec.get("revises")) if spec.get("revises") else None
 
     def same(path: str) -> bool:

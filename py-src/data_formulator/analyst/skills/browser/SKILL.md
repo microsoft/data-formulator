@@ -30,7 +30,8 @@ actions: [browser_open, browser_read, browser_eval]
 3. `browser_eval` for what is specific to the page: extract records from cards or lists,
    read data the app already loaded (e.g. `window.__NEXT_DATA__`, embedded JSON), click a
    "load more" or "next" button and wait (`await new Promise(r => setTimeout(r, 1500))`),
-   set a filter, or scroll to load more. Return compact JSON (arrays of records).
+   set a filter, or scroll to load more. Give each script a short `purpose` for the progress
+   line (e.g. "Checking for a next page"). Return compact JSON (arrays of records).
    A click that navigates to another page loses the script's result: read the link's
    `href` and `browser_open` it (in the same tab) instead. Loop over many pages inside one
    script only when the page updates in place.

@@ -2,6 +2,7 @@ import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { McpApprovalDialog, mcpCallRecord, proposalConfig, type McpProposal } from '../../../../src/components/McpServers';
+import { formatAnalystToolProgress } from '../../../../src/views/analystToolProgress';
 
 const proposal: McpProposal = {
     id: 'request-1', server_id: 'weather', server_name: 'Weather', tool: 'forecast', title: 'Forecast',
@@ -32,6 +33,19 @@ it('turns agent proposals into configuration JSON with empty secret slots', () =
         .toEqual({ mcpServers: { GitHub: { url: 'https://api.githubcopilot.com/mcp/' } } });
 });
 
+it('labels browser calls by purpose and site, keeping scripts in the details', () => {
+    const browser: McpProposal = { ...proposal, kind: 'browser', site: 'example.com', server_name: 'Edge',
+        tool: 'browser_eval', title: 'Run a script on example.com', purpose: 'Checking for a next page',
+        arguments: { script: 'return document.links.length' } };
+    const label = (request: McpProposal) => {
+        const call = mcpCallRecord(request, 'running');
+        return formatAnalystToolProgress(call.tool, call.args, key => key);
+    };
+    expect(label(browser)).toBe('Checking for a next page · Edge · example.com');
+    expect(label({ ...browser, purpose: '' })).toBe('Run a script on example.com · Edge');
+    expect(label(proposal)).toBe('Get the forecast for Lagos · Weather');
+});
+
 it('records approval-paused calls for the work log', () => {
     const record = mcpCallRecord(proposal, 'awaiting_approval');
     expect(record.tool).toBe('mcp_call');
@@ -40,9 +54,9 @@ it('records approval-paused calls for the work log', () => {
 });
 
 it('explains how to add a server with examples', async () => {
-    const { AddServerForm } = await import('../../../../src/components/McpServers');
+    const { AddServerForm, AddServerHelp } = await import('../../../../src/components/McpServers');
     const onSubmit = vi.fn(async () => true);
-    render(<AddServerForm busy={false} onSubmit={onSubmit} />);
+    render(<><AddServerForm busy={false} onSubmit={onSubmit} /><AddServerHelp /></>);
     // Shown under a blank form, without a toggle.
     expect(screen.getByRole('region', { name: 'How to add a server' })).toBeInTheDocument();
     expect(screen.getByText(/Paste one server’s MCP configuration/)).toBeInTheDocument();

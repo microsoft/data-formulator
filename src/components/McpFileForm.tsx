@@ -9,7 +9,7 @@
 
 import React, { useEffect } from 'react';
 import { Alert, Box, Button, Chip, Typography } from '@mui/material';
-import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import { McpIcon } from './look/SharpGlyphs';
 import CheckIcon from '@mui/icons-material/Check';
 import { useTranslation } from 'react-i18next';
 import { textVar } from '../app/layout';
@@ -66,7 +66,7 @@ export const McpFileForm: React.FC<{ fileName: string; spec: McpSpec; contentHas
 
     return <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, pb: 1.5, borderBottom: 1, borderColor: 'divider' }}>
-            <ExtensionOutlinedIcon sx={{ fontSize: 20, color: 'text.secondary' }} />
+            <McpIcon sx={{ fontSize: 20, color: 'text.secondary' }} />
             <Typography component="h1" sx={{ fontSize: textVar.lg, fontWeight: weight(600), flex: 1 }}>{t('setupFile.mcpTitle')}</Typography>
             {status?.state === 'applied' && chip(true, t('setupFile.state.applied'))}
         </Box>

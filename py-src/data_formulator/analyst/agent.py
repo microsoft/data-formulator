@@ -1208,9 +1208,9 @@ class AnalystAgent:
                 if self.registry.has(name):
                     self._loaded_skills.add(name)
                     body = self.registry.load_body(name)
-                    # Refresh guidance that changed (e.g. terminal policy); unchanged messages stay byte-identical,
+                    # Refresh guidance that changed (e.g. workflow schemas or terminal policy); unchanged messages stay byte-identical,
                     # so the provider's cache of the conversation still applies.
-                    if name in {"terminal", "workspace", "connected_data"} and body not in content:
+                    if name in {"terminal", "workspace", "connected_data", "configure"} and body not in content:
                         message["content"] = _SKILL_LOADED_BANNER.format(name=name) + "\n" + body
                 else:
                     message["content"] = _unavailable_skill_note(name, content)

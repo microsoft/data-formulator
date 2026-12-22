@@ -28,9 +28,9 @@ import { batch, useDispatch, useSelector } from 'react-redux';
 import { DataFormulatorState, dfActions, dfSelectors, SSEMessage, GeneratedReport } from '../app/dfSlice';
 import { getUrls, fetchWithIdentity } from '../app/utils';
 import { extractErrorMessage } from '../app/errorHandler';
-import { Chart, CodeExecution, ComputationInputSource, DictTable, DraftNode, InteractionEntry, TextTurn, LoadedTableNode, FileNode, isConversationRootId, ProgressStep } from "../components/ComponentType";
-import { codeCallsOf } from "../app/toolCalls";
-import { buildThreads, type ThreadSpec } from '../app/threadGraph';
+import { Chart, ComputationInputSource, DictTable, DraftNode, InteractionEntry, TextTurn, LoadedTableNode, FileNode, isConversationRootId, ProgressStep } from "../components/ComponentType";
+import { activityCallsOf, activityIcon, activityLabel, draftWork, StepRow, workEntriesOf, type ActivityCall } from './ConversationWorkLog';
+import { buildThreads, threadChatNodeIds, type ThreadSpec } from '../app/threadGraph';
 import { classifyInputSourceTransition, shouldShowInputSourceTransition } from '../app/agentInteractionPolicy';
 import { CATALOG_TABLE_ITEM } from '../components/DndTypes';
 import type { CatalogTableDragItem } from '../components/DndTypes';
@@ -46,14 +46,13 @@ import dfLogo from '../assets/df-logo.svg';
 
 import DeleteIcon from '@mui/icons-material/Delete';
 import BuildCircleOutlinedIcon from '@mui/icons-material/BuildCircleOutlined';
-import PersonIcon from '@mui/icons-material/Person';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import { AppMiniature, ReportMiniature } from '../components/ArtifactMiniatures';
 import { ArtifactDraftCard } from './ArtifactDraft';
 import { THREAD_DECK_HEIGHT, ThreadDeck, ThreadOutput } from '../components/ThreadDeck';
 import { keyframes } from '@mui/system';
-import { TableIcon, InsightIcon, StreamIcon, AgentIcon, chartFamilyIcon, FileTypeIcon, FormIcon, isAppFile, getConnectorIcon } from '../icons';
+import { TableIcon, InsightIcon, StreamIcon, ReportIcon, chartFamilyIcon, FileTypeIcon, FormIcon, fileGlyphKind, isAppFile, getConnectorIcon } from '../icons';
 
 
 import _ from 'lodash';
@@ -78,7 +77,6 @@ import CheckIcon from '@mui/icons-material/Check';
 import KeyboardDoubleArrowUpIcon from '@mui/icons-material/KeyboardDoubleArrowUp';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
-import CodeIcon from '@mui/icons-material/Code';
 
 import { alpha } from '@mui/material/styles';
 
@@ -90,14 +88,10 @@ import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import { isTaskStart, isTaskStartCall } from '../app/backgroundTasks';
 import { BackgroundTaskGroup, TaskEventRow } from '../components/BackgroundTasks';
 import { ThreadEventRow } from '../components/ThreadEventRow';
-import ChecklistIcon from '@mui/icons-material/Checklist';
 import PauseCircleOutlineIcon from '@mui/icons-material/PauseCircleOutline';
 
-import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import { AgentToyIcon } from './AgentToyIcon';
-import ArticleIcon from '@mui/icons-material/Article';
 import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
-import TerminalIcon from '@mui/icons-material/Terminal';
 import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
@@ -108,7 +102,7 @@ import CallMergeIcon from '@mui/icons-material/CallMerge';
 import { transition, radius, borderColor, cardRadius, conversationWidth, iconTone, metaText, quietText, selectionOutline, ink, paper, weight } from '../app/tokens';
 import { focusColor, quietOffChainSteps } from '../app/look';
 import { StepMarker } from '../components/look/StepMarker';
-import { fileGlyphKind, type GlyphKind } from '../components/look/SharpGlyphs';
+import { DomainIcon, type GlyphKind } from '../components/look/SharpGlyphs';
 
 import { SimpleChartRecBox } from './SimpleChartRecBox';
 import { InteractionEntryCard, getEntryGutterIcon, getDefaultGutterIcon, PlanStepsView, RunPlanChecklist } from './InteractionEntryCard';
@@ -118,7 +112,7 @@ import { useLayout } from '../app/LayoutProvider';
 /** Pick the icon component for a step line based on known prefixes. */
 // Re-exported from InteractionEntryCard — kept here for backward compat with gutter icon logic
 
-const openToolActivity = (nodeId: string, execution: NonNullable<TextTurn['executions']>[number] | CodeExecution) => {
+const openToolActivity = (nodeId: string, execution: ActivityCall) => {
     window.dispatchEvent(new CustomEvent('df-view-tool-activity', { detail: { nodeId, execution } }));
 };
 
@@ -158,43 +152,44 @@ const ToolActivitySelectionContext = React.createContext<{ nodeId: string; execu
 type OpenedChat = [Set<string>, React.Dispatch<React.SetStateAction<Set<string>>>];
 const OpenedChatContext = React.createContext<OpenedChat | null>(null);
 
-type ToolCall = NonNullable<TextTurn['executions']>[number] | CodeExecution;
 /** The tool calls of one agent step. */
-type ToolStep = { nodeId: string; executions: NonNullable<TextTurn['executions']>; codeExecutions: CodeExecution[] };
+type ToolStep = { nodeId: string; calls: ActivityCall[] };
+const failedCall = (call: ActivityCall) => call.status === 'failed' || call.status === 'rejected';
 
 /** Tool calls folded into one row; consecutive tool-only steps share a row. */
-const ToolActivityRow: React.FC<{ steps: ToolStep[]; label: string; active?: boolean;
-    onSelect: (nodeId: string, execution: ToolCall) => void;
+const ToolActivityRow: React.FC<{ steps: ToolStep[]; label: string; active?: boolean; stopped?: boolean;
+    onSelect: (nodeId: string, execution: ActivityCall) => void;
     // Removes the steps; offered when nothing follows them.
     onDelete?: () => void;
-}> = ({ steps, label, active = false, onSelect, onDelete }) => {
+}> = ({ steps, label, active = false, stopped = false, onSelect, onDelete }) => {
     const { t } = useTranslation();
     const selection = React.useContext(ToolActivitySelectionContext);
-    const [expanded, setExpanded] = useState(steps.some(step => step.nodeId === selection?.nodeId));
-    const calls = steps.flatMap(step => [...step.executions, ...step.codeExecutions].map(execution => ({ nodeId: step.nodeId, execution })))
-        .sort((left, right) => (left.execution.createdAt ?? 0) - (right.execution.createdAt ?? 0));
-    const callRow = (nodeId: string, execution: ToolCall, text: string, sx?: object) => {
+    const calls = steps.flatMap(step => step.calls.map(execution => ({ nodeId: step.nodeId, execution })));
+    const [opened, setExpanded] = useState<boolean>();
+    const expanded = opened ?? (stopped || steps.some(step => step.nodeId === selection?.nodeId)
+        || failedCall(calls[calls.length - 1].execution));
+    const callRow = (nodeId: string, execution: ActivityCall, text: string, sx?: object) => {
+        const Icon = activityIcon(execution);
         const selected = selection?.nodeId === nodeId && selection.executionId === execution.id;
         const statusLabel = t(`terminal.status.${execution.status}`, { defaultValue: execution.status });
         const StatusIcon = execution.status === 'completed' ? CheckCircleOutlineIcon
             : execution.status === 'failed' || execution.status === 'rejected' ? ErrorOutlineIcon
             : execution.status === 'interrupted' ? PauseCircleOutlineIcon : HelpOutlineIcon;
-        return <ButtonBase key={execution.id} aria-label={execution.purpose} aria-pressed={selected}
+        return <ButtonBase key={`${nodeId}-${execution.id}`} aria-label={activityLabel(execution, t)} aria-pressed={selected}
             title={text} onClick={() => onSelect(nodeId, execution)}
             sx={{ display: 'flex', width: '100%', minWidth: 0, justifyContent: 'flex-start', gap: 0.5, py: '2px',
                 pl: 0, pr: 0.5, borderRadius: 0.5, bgcolor: selected ? 'action.selected' : 'transparent',
                 color: selected ? 'text.primary' : 'text.secondary', textAlign: 'left',
                 '&:hover': { bgcolor: selected ? 'action.selected' : 'action.hover' },
                 '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main' }, ...sx }}>
-            {'code' in execution ? <CodeIcon sx={{ width: 10, height: 10, flexShrink: 0 }} />
-                : <TerminalIcon sx={{ width: 10, height: 10, flexShrink: 0 }} />}
+            <Icon sx={{ width: 10, height: 10, flexShrink: 0 }} />
             <Typography component="span" sx={{ flex: 1, minWidth: 0, fontSize: textVar.xxs, ...quietText,
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text}</Typography>
             <Tooltip title={statusLabel}>
                 <Box component="span" role={execution.status === 'running' ? undefined : 'img'}
                     aria-label={execution.status === 'running' ? undefined : statusLabel}
                     sx={{ width: 12, height: 12, flexShrink: 0, display: 'flex', alignItems: 'center',
-                        justifyContent: 'center', color: 'text.secondary' }}>
+                        justifyContent: 'center', color: failedCall(execution) ? 'error.main' : 'text.secondary' }}>
                     {execution.status === 'running'
                         ? <CircularProgress size={8} color="inherit" aria-label={statusLabel} />
                         : <StatusIcon sx={{ width: 10, height: 10 }} />}
@@ -207,13 +202,15 @@ const ToolActivityRow: React.FC<{ steps: ToolStep[]; label: string; active?: boo
         '& [data-tool-activity-delete]': { opacity: 0 }, '&:hover [data-tool-activity-delete], &:focus-within [data-tool-activity-delete]': { opacity: 1 } }}>
         <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
         {/* One call has nothing to fold: it is the row. */}
-        {single ? callRow(single.nodeId, single.execution, label, { flex: 1, width: 'auto' }) : <ButtonBase onClick={() => setExpanded(previous => !previous)} aria-expanded={expanded}
+        {single ? callRow(single.nodeId, single.execution, label, { flex: 1, width: 'auto' }) : <ButtonBase onClick={() => setExpanded(!expanded)} aria-expanded={expanded}
         aria-label={t('dataThread.viewStepActivity', { defaultValue: 'View step tool calls' })}
         title={label} sx={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', gap: 0.5,
             py: '2px', color: 'text.secondary', textAlign: 'left', '&:hover': { bgcolor: 'action.hover' },
             '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main' } }}>
         <ChevronRightIcon sx={{ width: 10, height: 10, flexShrink: 0, transform: expanded ? 'rotate(90deg)' : undefined }} />
-        {active && <CircularProgress size={8} color="inherit" sx={{ flexShrink: 0 }} />}
+        {active && !expanded && <CircularProgress size={8} color="inherit" sx={{ flexShrink: 0 }} />}
+        {!expanded && calls.some(({ execution }) => failedCall(execution)) &&
+            <ErrorOutlineIcon color="error" aria-label={t('terminal.status.failed')} sx={{ fontSize: 12 }} />}
         <Typography component="span" sx={{ minWidth: 0, fontSize: textVar.xxs, ...quietText,
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</Typography>
         <Typography component="span" sx={{ flexShrink: 0, fontSize: textVar.xxs, color: 'text.disabled', whiteSpace: 'nowrap' }}>
@@ -227,7 +224,7 @@ const ToolActivityRow: React.FC<{ steps: ToolStep[]; label: string; active?: boo
         </Box>
         {!single && <Collapse in={expanded} unmountOnExit>
             <Box sx={{ pl: 0, minWidth: 0 }}>
-                {calls.map(({ nodeId, execution }) => callRow(nodeId, execution, execution.purpose))}
+                {calls.map(({ nodeId, execution }) => callRow(nodeId, execution, activityLabel(execution, t)))}
             </Box>
         </Collapse>}
     </Box>;
@@ -1006,7 +1003,7 @@ let SingleThreadGroupView: FC<{
         const isGenerating = report.status === 'generating';
         const gutterIcon = isGenerating
             ? <CircularProgress size={12} thickness={5} sx={{ color: theme.palette.secondary.main }} />
-            : <ArticleIcon sx={{ width: 14, height: 14, color: rowHL ? theme.palette.secondary.main : iconTone.muted }} />;
+            : <ReportIcon sx={{ width: 14, height: 14, color: rowHL ? theme.palette.secondary.main : iconTone.muted }} />;
         return {
             key: `report-${report.id}`, outputNodeId: report.id, type: 'artifact' as const, highlighted: rowHL,
             reportId: report.id, gutterIcon,
@@ -1047,6 +1044,15 @@ let SingleThreadGroupView: FC<{
     const threadRunning = thread.nodeIds.some(id => ['running', 'clarifying'].includes(draftNodes.find(draft => draft.id === id)?.derive.status || ''));
     const planTurnIds = thread.nodeIds.filter(id => turnById.get(id)?.plan?.length);
     const lastPromptIndex = thread.nodeIds.reduce((last, id, index) => turnById.get(id)?.prompt ? index : last, -1);
+    // A stop belongs to the preceding request, even after a follow-up replaces the draft.
+    const stoppedSteps = new Set<string>();
+    let beforeStop = false;
+    for (const id of [...thread.nodeIds].reverse()) {
+        const turn = turnById.get(id);
+        if (turn?.prompt) beforeStop = !!turn.afterStop;
+        else if (draftNodes.some(draft => draft.id === id && draft.derive.status === 'interrupted')) beforeStop = true;
+        else if (beforeStop) stoppedSteps.add(id);
+    }
     const latestPlanTurnId = planTurnIds[planTurnIds.length - 1];
     // The latest request's plan stays open until a follow-up message starts a new request.
     const currentPlanTurnId = latestPlanTurnId && thread.nodeIds.indexOf(latestPlanTurnId) > lastPromptIndex
@@ -1067,7 +1073,7 @@ let SingleThreadGroupView: FC<{
             if (!turn) continue;
             if (turn.prompt) { repair = turn.auto === 'app-repair' ? turn.id : undefined; continue; }
             const plain = !!turn.content && !turn.form && !turn.dataOperation && !turn.workflow && !turn.options?.length
-                && !(turn.executions?.length) && !codeCallsOf(turn).length;
+                && !(turn.executions?.length) && !turn.toolCalls?.length;
             if (repair && plain) {
                 repairNotes.set(repair, [...(repairNotes.get(repair) || []), turn.content]);
                 repairReplyIds.add(turn.id);
@@ -1150,7 +1156,7 @@ let SingleThreadGroupView: FC<{
             : turn.form?.kind === 'source'
             ? getConnectorIcon(turn.form.source.sourceType || '', { sx: { width: 14, height: 14, color: iconColor } })
             : turn.form
-            ? <FormIcon sx={{ width: 14, height: 14, color: iconColor }} />
+            ? <FormIcon formKind={turn.form.kind} sx={{ width: 14, height: 14, color: iconColor }} />
             : quietReply
             ? <Box sx={{ width: 6, height: 6, borderRadius: '50%', color: iconColor, backgroundColor: 'currentColor' }} />
             : getEntryGutterIcon(
@@ -1211,7 +1217,7 @@ let SingleThreadGroupView: FC<{
             && turn.plan.some(item => item.status === 'open' || item.status === 'skipped')) {
             timelineItems.push({
                 key: `textturn-${turn.id}-plan`, type: 'trigger', highlighted: false,
-                gutterIcon: <ChecklistIcon sx={{ width: 14, height: 14 }} />,
+                gutterIcon: <DomainIcon kind="plan" sx={{ width: 14, height: 14 }} />,
                 element: <RunPlanChecklist items={turn.plan} title={turn.planTitle} defaultExpanded={turn.id === currentPlanTurnId} />,
             });
         }
@@ -1245,44 +1251,43 @@ let SingleThreadGroupView: FC<{
     const pushStepContent = (turn: TextTurn, highlighted: boolean, nextNodeId: string | undefined) => {
         // Shown in its repair's row (AppRepairRow).
         if (repairReplyIds.has(turn.id)) return;
-        const executions = turn.executions || [];
-        // The thread shows code and commands; reads and searches stay in the conversation view.
-        const codeExecutions = codeCallsOf(turn);
-        const hasToolCalls = executions.length > 0 || codeExecutions.length > 0;
+        const stepCalls = activityCallsOf(turn);
+        const hasToolCalls = stepCalls.length > 0;
         const isWidget = !!(turn.form || turn.dataOperation || turn.workflow || turn.options?.length);
         // Before a derived table, the message's text shows as the table's instruction card.
         const instructionFollows = !!tableById.get(nextNodeId || '')?.derive && !isWidget;
-        // Once its run is over the thread keeps only conversation and results: a step with tool calls is
-        // a message (what the agent said, else what its first call did) and its calls open from it; its
-        // thinking and progress lines leave the thread. While the run is live, everything shows.
-        const stepCalls = [...executions, ...codeExecutions].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
         const runLive = threadRunning && thread.nodeIds.indexOf(turn.id) > lastPromptIndex;
         const settled = !runLive && !stepCalls.some(call => call.status === 'running' || call.status === 'awaiting_approval');
-        const callsInMessage = hasToolCalls && settled;
-        const stepLabel = turn.content || stepCalls[0]?.purpose || '';
+        const stopped = stoppedSteps.has(turn.id);
+        if (stopped) pushPartialSteps(turn, highlighted);
+        const separateActivity = stopped || stepCalls.some(call => 'args' in call || failedCall(call))
+            || (stepCalls.length > 1 && !instructionFollows);
+        const callsInMessage = hasToolCalls && settled && !separateActivity;
+        const stepLabel = turn.content || (hasToolCalls ? activityLabel(stepCalls[0], t) : '');
+        const ownMessage = !!turn.content && !stepCalls.some(call => activityLabel(call, t) === turn.content);
         const openCalls = () => openToolActivity(turn.id, stepCalls[0]);
         const callsOpen = toolSelection?.nodeId === turn.id;
         const activityRow = (key: string, merge = false) => {
-            const step: ToolStep = { nodeId: turn.id, executions, codeExecutions };
+            const step: ToolStep = { nodeId: turn.id, calls: stepCalls };
             const last = timelineItems[timelineItems.length - 1];
             // A step joins the row above when it is the same run's next step and has nothing of its own to say.
             const group = merge && !turn.content && toolGroup && toolGroup.item === last
                 && toolGroup.labels[toolGroup.labels.length - 1].actionId === turn.actionId ? toolGroup : null;
             const steps = group ? [...group.steps, step] : [step];
             const labels = group ? [...group.labels, turn] : [turn];
-            const calls = steps.flatMap(item => [...item.executions, ...item.codeExecutions]);
+            const calls = steps.flatMap(item => item.calls);
             const running = calls.some(call => call.status === 'running');
             const awaiting = calls.some(call => call.status === 'awaiting_approval');
             // What the agent said it was doing (unless that is the next table's instruction), else
             // what its latest call did.
-            const label = (instructionFollows ? undefined : labels.map(item => item.content).find(Boolean))
-                || [...calls].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0)).at(-1)?.purpose
-                || t('dataThread.toolActivity', { defaultValue: 'Tool activity' });
+            const current = calls.find(call => call.status === 'running' || call.status === 'awaiting_approval');
+            const label = (!instructionFollows && !separateActivity && labels.map(item => item.content).find(Boolean))
+                || activityLabel(current || (settled && !calls.some(failedCall) ? calls[0] : calls[calls.length - 1]), t);
             const liveOf = (): LiveStatus | undefined => awaiting ? 'waiting' : running ? 'running' : undefined;
             const lastId = steps[steps.length - 1].nodeId;
             const element = <ToolActivityRow key={steps[0].nodeId} steps={steps} active={running} label={label}
-                onSelect={openToolActivity}
-                onDelete={threadGraph.childrenOf(lastId).length ? undefined
+                stopped={stopped} onSelect={openToolActivity}
+                onDelete={(separateActivity && ownMessage) || isWidget || threadGraph.childrenOf(lastId).length ? undefined
                     : () => [...steps].reverse().forEach(item => dispatch(dfActions.removeTextTurn(item.nodeId)))} />;
             if (group) {
                 Object.assign(group.item, { element, isRunning: running, live: liveOf(), highlighted: group.item.highlighted || highlighted });
@@ -1299,7 +1304,7 @@ let SingleThreadGroupView: FC<{
             if (hasToolCalls && !callsInMessage) activityRow(`textturn-${turn.id}-activity`);
             // The instruction is what the agent wrote (or, settled, what its step did); the table's own
             // title is on its card.
-            const instruction = callsInMessage ? stepLabel : turn.content;
+            const instruction = callsInMessage ? stepLabel : separateActivity && !ownMessage ? '' : turn.content;
             if (!instruction) {
                 if (settled) return;
                 const thinking = (turn.progressSteps || []).filter(step => step.kind !== 'tool' && step.kind !== 'chart');
@@ -1323,7 +1328,10 @@ let SingleThreadGroupView: FC<{
             });
             return;
         }
-        if (hasToolCalls && !isWidget) {
+        if (hasToolCalls && (separateActivity || isWidget)) {
+            activityRow(`textturn-${turn.id}-activity`, !isWidget && !ownMessage);
+            if (!isWidget && !ownMessage) return;
+        } else if (hasToolCalls) {
             if (callsInMessage) timelineItems.push(buildTextTurnTimelineItem({ ...turn, content: stepLabel }, highlighted,
                 { onSelect: openCalls, selected: callsOpen }));
             else activityRow(`textturn-${turn.id}`, true);
@@ -1354,9 +1362,31 @@ let SingleThreadGroupView: FC<{
         timelineItems.push(buildTextTurnTimelineItem(turn, highlighted));
     };
 
+    // Older runs may have only the progress label, without a call record to open.
+    const pushPartialSteps = (work: ReturnType<typeof draftWork>, highlighted: boolean) => {
+        for (const entry of workEntriesOf(work)) {
+            if (entry.kind === 'step') timelineItems.push({
+                key: `textturn-${work.id}-partial-${entry.key}`, type: 'trigger', highlighted, secondaryActivity: true,
+                element: <StepRow entry={entry} />,
+            });
+        }
+    };
+
     /** The open end of a run: live thinking while it runs, or why it stopped. */
     const pushDraft = (draft: DraftNode, highlighted: boolean) => {
         const status = draft.derive.status;
+        if (status === 'interrupted') pushPartialSteps(draftWork(draft), highlighted);
+        const draftCalls = draft.derive.toolCalls || [];
+        const runningCall = draftCalls.find(call => call.status === 'running');
+        const latest = runningCall || draftCalls.at(-1);
+        if (latest) {
+            timelineItems.push({
+                key: `draft-activity-${draft.id}`, type: 'trigger', highlighted, secondaryActivity: true,
+                isRunning: !!runningCall, live: runningCall ? 'running' : undefined,
+                element: <ToolActivityRow steps={[{ nodeId: draft.id, calls: draftCalls }]} active={!!runningCall}
+                    stopped={status === 'interrupted'} label={activityLabel(latest, t)} onSelect={openToolActivity} />,
+            });
+        }
         if (status === 'running' || status === 'clarifying') {
             // A report being written shows its own live card.
             const parent = threadGraph.parentOf(draft.id);
@@ -1375,13 +1405,15 @@ let SingleThreadGroupView: FC<{
             // Steps and calls the message before the draft already lists are not repeated here, and nothing
             // older than the latest of them is current (a failed call's warning gives way to the calls after it).
             const parentTurn = turnById.get(parent || '');
-            const parentCalls = [...(parentTurn?.executions || []), ...codeCallsOf(parentTurn)];
+            const parentCalls = parentTurn ? activityCallsOf(parentTurn) : [];
             const parentStepIds = new Set((parentTurn?.progressSteps || []).map(step => step.id));
             const shownOnParent = (step: ProgressStep | string) => typeof step !== 'string' && (parentStepIds.has(step.id)
                 || (!!step.executionId && parentCalls.some(call => call.id === step.executionId)));
             let latestOnParent = steps.length - 1;
             while (latestOnParent >= 0 && !shownOnParent(steps[latestOnParent])) latestOnParent--;
-            const planLines = steps.slice(latestOnParent + 1);
+            const latestCallIndex = steps.findLastIndex(step => typeof step !== 'string'
+                && step.toolCallId && draftCalls.some(call => call.id === step.toolCallId));
+            const planLines = steps.slice(Math.max(latestOnParent, latestCallIndex) + 1);
             const animated = status === 'running';
             const live: LiveStatus = status === 'clarifying' ? 'waiting' : 'running';
             // A run with a plan shows it here as its one live row (like a workflow run's card):
@@ -1398,7 +1430,7 @@ let SingleThreadGroupView: FC<{
             }
             if (!planLines.length) {
                 // A call still spinning on that message already shows the run is working.
-                if (parentCalls.some(call => call.status === 'running')) return;
+                if (runningCall || parentCalls.some(call => call.status === 'running')) return;
                 planLines.push(t('dataThread.thinking'));
             }
             timelineItems.push({
@@ -1431,7 +1463,8 @@ let SingleThreadGroupView: FC<{
     const conversationTargetId = thread.key;
     const openThreadConversation = () => {
         dispatch(dfActions.setFocused({ type: 'conversation', tableId: conversationTargetId,
-            nodeIds: thread.nodeIds.flatMap(id => [id, ...threadGraph.membersOf(id)]), ...(threadName ? { label: threadName } : {}) }));
+            nodeIds: threadChatNodeIds(threadGraph, thread),
+            ...(threadName ? { label: threadName } : {}) }));
     };
 
     /** Render one edge: a run of messages between items. Each user message starts a round. */

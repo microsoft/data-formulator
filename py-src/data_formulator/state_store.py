@@ -19,6 +19,7 @@ stored version still matches, and the default writes unconditionally. A lost rac
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import tempfile
 import threading
@@ -26,7 +27,7 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable
 
 from filelock import FileLock
 
@@ -94,6 +95,8 @@ class LocalStateStore(StateStore):
         target = self.root / _clean(path)
         if target.is_symlink():
             raise ValueError(f"{PurePosixPath(path).name} cannot be a symlink.")
+        if self.root.exists() and not target.parent.resolve().is_relative_to(self.root.resolve()):
+            raise ValueError("Invalid state path.")
         return target
 
     @staticmethod
@@ -250,3 +253,142 @@ def get_state_store() -> StateStore:
                 cfg["azure_blob_container"] = container
             _remote[(container, prefix)] = AzureBlobStateStore(_build_azure_container_client(cfg), prefix)
         return _remote[(container, prefix)]
+
+
+# -- User homes ----------------------------------------------------------------------------------------------------
+
+# What a user's home holds that must outlive the server's disk (design-docs/83). Workspaces have their own backend;
+# catalog_cache/ is rebuilt from the sources; lock and temporary files are the process's own.
+_HOME_FILES = ("model_endpoints.json", "connector_preferences.json", "workflow_last_runs.json")
+_HOME_FOLDERS = {"workflows": (".yaml", ".yml"), "themes": (".json",), "connectors": (".json",)}
+_IMPORTED = ".imported"
+_imported: set[str] = set()
+_imported_lock = threading.Lock()
+
+
+def _remote_home(folder: Path) -> tuple[str, str] | None:
+    """(the folder's path in the store, its user home's path) when a remote store keeps it, else None.
+
+    A remote store keeps the homes of signed-in users (and the local owner) under ``DATA_FORMULATOR_HOME``; an
+    anonymous visitor's home (``browser:`` identities) stays on local disk, like its ephemeral workspaces.
+    """
+    if state_backend() == "local":
+        return None
+    from data_formulator.datalake.workspace import get_data_formulator_home
+
+    try:
+        relative = PurePosixPath(Path(folder).relative_to(get_data_formulator_home()).as_posix())
+    except ValueError:
+        return None
+    parts = relative.parts
+    if "users" not in parts:
+        return None
+    index = parts.index("users")
+    if index + 1 >= len(parts) or parts[index + 1].startswith("browser"):
+        return None
+    return relative.as_posix(), "/".join(parts[:index + 2])
+
+
+def _import_local_home(store: StateStore, home: str) -> None:
+    """Copy a user home's files that exist only on local disk into the remote store, once (create-only, so a
+    stored copy is never replaced). After that the local copies are no longer read."""
+    with _imported_lock:
+        if home in _imported:
+            return
+    if store.read(f"{home}/{_IMPORTED}") is None:
+        local = LocalStateStore()
+        names = [f"{home}/{name}" for name in _HOME_FILES]
+        for folder, suffixes in _HOME_FOLDERS.items():
+            names += [path for path in local.list(f"{home}/{folder}")
+                      if path.endswith(suffixes) and "/" not in path[len(f"{home}/{folder}/"):]]
+        for name in names:
+            try:
+                record = local.read(name)
+            except ValueError:
+                continue
+            if record is not None:
+                try:
+                    store.write(name, record.data, expected=None)
+                except StateConflict:
+                    pass
+        try:
+            store.write(f"{home}/{_IMPORTED}", b"", expected=None)
+        except StateConflict:
+            pass
+    with _imported_lock:
+        _imported.add(home)
+
+
+class HomeFiles:
+    """A folder in a user's home, read and written through the state store.
+
+    Locally (and for anonymous visitors, or a folder outside ``DATA_FORMULATOR_HOME``) it is the folder on disk, as
+    always. With ``DF_STATE_STORE=azure_blob`` a signed-in user's home lives in the store at the same path under
+    ``DATA_FORMULATOR_HOME``, so it survives redeploys and is shared by replicas. Names are plain file names.
+    """
+
+    # A remote read may be answered from this process's copy this recent; this process's own writes show at once.
+    MAX_AGE = 5.0
+
+    def __init__(self, folder: Path | str):
+        remote = _remote_home(Path(folder))
+        if remote is None:
+            self._store, self._prefix, self._max_age = LocalStateStore(Path(folder)), "", 0.0
+        else:
+            self._store, self._prefix, self._max_age = get_state_store(), remote[0] + "/", self.MAX_AGE
+            _import_local_home(self._store, remote[1])
+
+    def _path(self, name: str) -> str:
+        name = _clean(name)
+        if "/" in name:
+            raise ValueError("Invalid file name.")
+        return self._prefix + name
+
+    def read(self, name: str, *, fresh: bool = False) -> Record | None:
+        return self._store.read(self._path(name), max_age=0 if fresh else self._max_age)
+
+    def read_text(self, name: str) -> str | None:
+        record = self.read(name)
+        return record.data.decode("utf-8") if record else None
+
+    def write_text(self, name: str, text: str, *, expected: str | None = ANY) -> str:
+        """Write *name*; with *expected* (a version from :meth:`read`, or None for "must not exist") only if unchanged,
+        else :class:`StateConflict`."""
+        return self._store.write(self._path(name), text.encode("utf-8"), expected=expected)
+
+    def delete(self, name: str) -> None:
+        self._store.delete(self._path(name))
+
+    def exists(self, name: str) -> bool:
+        return self.read_text(name) is not None
+
+    def names(self, suffixes: tuple[str, ...]) -> list[str]:
+        """File names directly in this folder that end with one of *suffixes*."""
+        folder = self._prefix.rstrip("/") if self._prefix else ""
+        if not folder:
+            root = self._store.root
+            if not root.is_dir():
+                return []
+            return sorted(item.name for item in root.iterdir()
+                          if item.is_file() and not item.is_symlink() and item.name.endswith(suffixes))
+        return sorted(path[len(folder) + 1:] for path in self._store.list(folder)
+                      if "/" not in path[len(folder) + 1:] and path.endswith(suffixes))
+
+    def update_json(self, name: str, change: Callable[[Any], Any], default: Any) -> Any:
+        """Read-modify-write a JSON file; *change* gets the current value (or *default*) and returns the new one.
+        The write lands only if no one else wrote the file meanwhile; otherwise it is redone on the newer value."""
+        path = self._path(name)
+        for _ in range(5):
+            record = self._store.read(path)
+            try:
+                current = json.loads(record.data.decode("utf-8")) if record else default
+            except ValueError:
+                current = default
+            value = change(current)
+            data = json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8") + b"\n"
+            try:
+                self._store.write(path, data, expected=record.version if record else None)
+                return value
+            except StateConflict:
+                continue
+        raise StateConflict(f"{name} kept changing; try again.")

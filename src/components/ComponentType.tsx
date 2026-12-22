@@ -232,6 +232,7 @@ export interface DraftNode {
         status: DeriveStatus;
         runningPlan?: string; // live agent thought text while running
         progressSteps?: ProgressStep[];
+        toolCalls?: ToolCall[]; // Calls not yet attached to a message.
         /** The artifact (an app or map) the run is writing right now: the draft shows it until it lands (design-docs/58). */
         writing?: DraftWriting;
         code?: string;
@@ -322,7 +323,7 @@ export interface CodeExecution {
 export interface WorkflowDefinition {
     name: string; overview: string; prompt?: string; source?: unknown; deliverables: string[];
     /** When it runs unattended; a proposal may leave out the machine's values (timezone, model). */
-    schedule?: Partial<ScheduleConfig> & Pick<ScheduleConfig, 'time' | 'weekdays'>;
+    schedule?: Partial<ScheduleConfig>;
     parameters?: { name: string; label: string; type?: 'text' | 'number' | 'boolean' | 'select'; description?: string;
         required?: boolean; default?: string | number | boolean; options?: string[]; allow_custom?: boolean }[];
     steps?: { id: string; instructions: string; description?: string; next?: string;
@@ -511,7 +512,9 @@ export interface ConnectorFormArtifact extends SetupFormBase {
 
 /** A workflow's `schedule:` block (design-docs/78): when and how the local scheduler runs it unattended. */
 export interface ScheduleConfig {
-    model_id: string; time: string; timezone: string; weekdays: number[];
+    model_id: string; timezone: string;
+    time?: string; weekdays?: number[]; day_of_month?: number;
+    every?: number; unit?: 'hours' | 'minutes'; start_time?: string; end_time?: string;
     enabled?: boolean; auto_approve?: boolean; max_retries?: number;
     /** Each scheduled run continues the previous run's session, until it holds `max_runs_per_session` runs (design-docs/79). */
     continue_session?: boolean; max_runs_per_session?: number;

@@ -425,6 +425,25 @@ describe('DF app runtime', () => {
         await expect(pending).rejects.toThrow('boom');
     });
 
+    it('limits thumbnails to the initial viewport and skips them after interaction without limiting agent captures', () => {
+        const { deliver } = load();
+        const toSvg = vi.fn(() => new Promise<string>(() => {}));
+        vi.stubGlobal('htmlToImage', { toPng: vi.fn(), toSvg });
+        try {
+            vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600);
+            vi.spyOn(document.body, 'scrollHeight', 'get').mockReturnValue(1800);
+            deliver({ dfApp: 'chan', type: 'capture', id: 'first', thumbnail: true });
+            window.dispatchEvent(new Event('pointerdown'));
+            deliver({ dfApp: 'chan', type: 'capture', id: 'later', thumbnail: true });
+            deliver({ dfApp: 'chan', type: 'capture', id: 'agent' });
+            expect(toSvg).toHaveBeenCalledTimes(2);
+            expect(toSvg).toHaveBeenNthCalledWith(1, document.body, expect.objectContaining({ height: 600 }));
+            expect(toSvg).toHaveBeenNthCalledWith(2, document.body, expect.objectContaining({ height: 1800 }));
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('never runs code sent in a capture request; the capture library comes with the document', () => {
         const { posted, deliver } = load();
         deliver({ dfApp: 'chan', type: 'capture', id: 'shot', script: 'window.__ranFromMessage = true' });

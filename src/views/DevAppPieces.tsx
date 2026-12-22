@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { Box, ToggleButton, ToggleButtonGroup } from '@mui/material';
 
 import { ReactAppPreview } from './ReactAppPreview';
+import captureScript from '../../node_modules/html-to-image/dist/html-to-image.js?raw';
 import { ArtifactDraftView } from './ArtifactDraft';
 import { maskAppCode } from '../app/appDraft';
 import type { Density } from '../app/reactApp/runtime/density';
@@ -145,7 +146,7 @@ const GALLERY = `// @df-app {"version": 2, "title": "Components", "tables": []}\
 const toggleSx = { textTransform: 'none', py: 0.25, fontSize: 11 } as const;
 
 /** Every @df/chart component, scattered, with plain MUI defaults (no AppTheme). */
-export function AppComponentsGallery() {
+export function AppComponentsGallery({ onThumbnail }: { onThumbnail: (image: string) => void }) {
     const [density, setDensity] = useState<Density>('compact');
     return <Box sx={{ width: '100%' }}>
         <ToggleButtonGroup size="small" exclusive value={density} aria-label="Density" sx={{ mb: 1 }}
@@ -154,7 +155,10 @@ export function AppComponentsGallery() {
             <ToggleButton value="normal" sx={toggleSx}>normal</ToggleButton>
         </ToggleButtonGroup>
         <Box data-app-frame sx={{ height: 1060, position: 'relative', border: 1, borderColor: 'divider', overflow: 'hidden', bgcolor: 'background.paper' }}>
-            <ReactAppPreview source={GALLERY} title="Components" density={density} />
+            <ReactAppPreview source={GALLERY} title="Components" density={density} capture={{
+                script: captureScript, thumbnail: true, onImage: onThumbnail,
+                onError: error => console.warn('Gallery thumbnail unavailable:', error),
+            }} />
         </Box>
     </Box>;
 }

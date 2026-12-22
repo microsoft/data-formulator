@@ -12,12 +12,12 @@ import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
 import { isBlank } from '../data/types';
 import { areaMembership, stateAbbr, toPlanar, type GeoSet } from './geography';
-import { currentWorldBoundaries } from './worldBoundaries';
+import { viewProjection } from './view';
 import { featureAnchor } from './model';
 import { frameBackground, viewStyle, type MapStyle } from './styles';
 import type { LayerModel, LonLat, Mark } from './model';
 import { arrowPath, CATEGORICAL_SCHEMES, DIVERGING_SCHEMES, SEQUENTIAL_SCHEMES, formatter, rampOnSurface, toNumber, type LegendModel } from './scales';
-import { areaOutside, isGeoFile, isUsArea, streetTiles, type Layer, type MapView, type ProjectionName } from './spec';
+import { areaOutside, isGeoFile, streetTiles, type Layer, type MapView, type ProjectionName } from './spec';
 import { localizeLabels, paintDarkStreets, paintLineStreets, quietPlaceNames, vectorAvailable, waterNamesWhenNear, vectorCamera, vectorStyleUrl } from './vectorTiles';
 
 export interface Hit {
@@ -366,23 +366,6 @@ export function makeProjection(name: ProjectionName): d3.GeoProjection {
     }
 }
 
-/**
- * The projection a view uses: Web Mercator on a street map; on a drawn map its own, else Albers USA for a US area,
- * Mercator for a few places or a workspace file (flat, as web maps draw a country, city or region), and for the world
- * the projection of the space's own boundaries (the UN's Eckert IV) or Equal Earth.
- */
-export function viewProjection(view: MapView): ProjectionName {
-    if (view.projection === 'planar') return 'planar';
-    if (streetTiles(view)) return 'mercator';
-    if (view.projection) return view.projection;
-    if (isUsArea(view.area)) return 'albersUsa';
-    if (isGeoFile(view.area) || Array.isArray(view.area)) return 'mercator';
-    return defaultWorldProjection();
-}
-
-/** A flat world map's projection when its spec names none. */
-export const defaultWorldProjection = (): ProjectionName => currentWorldBoundaries()?.projection ?? 'equalEarth';
-
 const SPHERE = { type: 'Sphere' } as unknown as d3.GeoPermissibleObjects;
 /** The side (px) of the blank image that stands for a mark's room on the street map. */
 const OBSTACLE_IMAGE = 8;
@@ -393,6 +376,8 @@ const PIN_ZOOM = 8;
 /** Data narrower than this (degrees, about 300 m) is a point; it frames POINT_FRAME round it (about 700 m). */
 const POINT_SPAN = 0.003;
 const POINT_FRAME = 0.006;
+/** Prefer the whole outline if it costs at most a fifth of the data's fitted scale. */
+const WHOLE_MAP_MIN_SCALE = 0.8;
 /** Land outside a drawn map's area, faded for context. */
 const OUTSIDE_FADE = 0.35;
 /** The rotation of a Pacific-centred world map (Datawrapper's "World (Pacific)"): centred on 160°E, edge near 20°W. */
@@ -735,7 +720,7 @@ const PLACE_MOVE_COST = 0.25;
 /** Data cropped past the panel's edge, per share of it, against data under a panel (1). */
 const PLACE_CROP_COST = 3;
 
-interface FitShape { outline: [number, number][]; bounds: [number, number, number, number]; scale: number; translate: [number, number] }
+interface FitShape { outline: [number, number][]; bounds: [number, number, number, number]; scale: number; translate: [number, number]; keepWhole: boolean }
 
 /** Text the renderer draws (legends, tooltips), translated by the host. */
 export interface RendererStrings {
@@ -1274,10 +1259,10 @@ export class MapRenderer {
             if (name !== 'albersUsa') projection.rotate(this.base.rotate);
             return projection;
         }
-        const { projection, fitted, collision } = this.prepareFit();
+        const { projection, fitted, collision, keepWhole } = this.prepareFit();
         this.fitted = fitted;
         const tiled = name === 'mercator' && !!streetTiles(view);
-        const shape = fitted && collision && (obstacles.length || tiled) ? this.fitShape(projection, fitted, collision) : null;
+        const shape = fitted && collision && (obstacles.length || tiled) ? this.fitShape(projection, fitted, collision, keepWhole) : null;
         const placed = shape && this.placeAround(shape, obstacles, tiled, scene.title);
         if (placed) projection.scale(placed.scale).translate([placed.tx, placed.ty]);
         else if (fitted && tiled) this.snapFitToTileLevel(projection, fitted);
@@ -1313,10 +1298,10 @@ export class MapRenderer {
         this.width = width;
         this.height = height;
         try {
-            const { projection, fitted, collision } = this.prepareFit();
+            const { projection, fitted, collision, keepWhole } = this.prepareFit();
             const scale0 = projection.scale();
             const [tx0, ty0] = projection.translate();
-            const shape = fitted && collision ? this.fitShape(projection, fitted, collision) : null;
+            const shape = fitted && collision ? this.fitShape(projection, fitted, collision, keepWhole) : null;
             const places = this.dataPlaces(projection);
             return arrangements.map(boxes => {
                 const tiled = viewProjection(scene.view) === 'mercator' && !!streetTiles(scene.view);
@@ -1370,7 +1355,7 @@ export class MapRenderer {
      * The projection fitted to the whole panel, before the floating panels: what it frames (null for a set centre
      * and zoom, which stays put), and the data to consider when nudging around panels.
      */
-    private prepareFit(): { projection: d3.GeoProjection; fitted: d3.GeoPermissibleObjects | null; collision: [number, number][] | null } {
+    private prepareFit() {
         const scene = this.scene!;
         const view = scene.view;
         const name = viewProjection(view);
@@ -1380,6 +1365,7 @@ export class MapRenderer {
         const extent: [[number, number], [number, number]] = [[pad, pad], [Math.max(pad + 1, this.width - pad), Math.max(pad + 1, this.height - pad)]];
         const middle: [number, number] = [this.width / 2, this.height / 2];
         let fitted: d3.GeoPermissibleObjects | null = null;
+        let keepWhole = false;
         // A plan's centre is in its own x/y.
         const planar = name === 'planar' ? scene.geography?.planar : undefined;
         const center = view.center && planar ? toPlanar(planar, view.center[0], view.center[1]) : view.center;
@@ -1418,11 +1404,26 @@ export class MapRenderer {
                     { type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: bulge } } as Feature] } as unknown as d3.GeoPermissibleObjects;
                 projection.fitExtent(extent, target);
             }
+            // Compare at this panel's aspect ratio, in projected pixels. Include the marks and flow arcs
+            // in the wider fit too: some can lie beyond the coastline.
+            if (this.fittedToData && 'features' in target && scene.geography?.outline
+                && !view.area && !view.center && !view.zoom && !streetTiles(view)) {
+                const land = scene.geography.name.startsWith('countries') ? this.worldLand() : scene.geography.outline;
+                const whole: d3.GeoPermissibleObjects = { type: 'FeatureCollection', features: [
+                    ...target.features, ...(land.type === 'FeatureCollection' ? land.features : [land]),
+                ] };
+                const scale = projection.scale();
+                const translate = projection.translate();
+                projection.fitExtent(extent, whole);
+                if (projection.scale() >= scale * WHOLE_MAP_MIN_SCALE) {
+                    target = whole;
+                    keepWhole = true;
+                } else projection.scale(scale).translate(translate);
+            }
             if (view.zoom && view.zoom !== 1) projection.scale(projection.scale() * view.zoom);
             else fitted = target;
         }
-        if (!fitted) return { projection, fitted: null, collision: null };
-        return { projection, fitted, collision: this.dataOutline(projection) };
+        return { projection, fitted, collision: fitted ? this.dataOutline(projection) : null, keepWhole };
     }
 
     /**
@@ -1498,7 +1499,7 @@ export class MapRenderer {
      * The fitted map's outline (where panels collide) and bounds, in units of the projection's scale from its
      * translate: candidate fits differ only in scale and offset, so the outline is projected once and moved linearly.
      */
-    private fitShape(projection: d3.GeoProjection, target: d3.GeoPermissibleObjects, collision: [number, number][]): FitShape | null {
+    private fitShape(projection: d3.GeoProjection, target: d3.GeoPermissibleObjects, collision: [number, number][], keepWhole: boolean): FitShape | null {
         const scale0 = projection.scale();
         const [tx0, ty0] = projection.translate();
         const toUnit = ([x, y]: [number, number]): [number, number] => [(x - tx0) / scale0, (y - ty0) / scale0];
@@ -1507,7 +1508,7 @@ export class MapRenderer {
         const outline = step > 1 ? points.filter((_, index) => index % step === 0) : points;
         const [[bx0, by0], [bx1, by1]] = d3.geoPath(projection).bounds(target).map(point => toUnit(point as [number, number]));
         if (![bx0, by0, bx1, by1].every(Number.isFinite) || bx1 <= bx0 || by1 <= by0) return null;
-        return { outline, bounds: [bx0, by0, bx1, by1], scale: scale0, translate: [tx0, ty0] };
+        return { outline, bounds: [bx0, by0, bx1, by1], scale: scale0, translate: [tx0, ty0], keepWhole };
     }
 
     /**
@@ -1556,6 +1557,8 @@ export class MapRenderer {
                 for (const y of shifts) {
                     const dx = x * this.width;
                     const dy = y * this.height;
+                    if (shape.keepWhole && (Math.abs(dx) + (bx1 - bx0) * scale * factor / 2 > this.width / 2
+                        || Math.abs(dy) + (by1 - by0) * scale * factor / 2 > this.height / 2)) continue;
                     const cost = hidden(factor, dx, dy) + PLACE_SHRINK_COST * Math.max(0, 1 - factor) + PLACE_MOVE_COST * Math.hypot(x, y);
                     if (cost < bestCost - 1e-9) {
                         bestCost = cost;
@@ -1725,14 +1728,14 @@ export class MapRenderer {
     }
 
     /** The world's land as one target, Antarctica only when the data includes it. */
-    private worldLandCache: { key: string; target: d3.GeoPermissibleObjects } | null = null;
-    private worldLand(): d3.GeoPermissibleObjects {
+    private worldLandCache: { key: string; target: FeatureCollection } | null = null;
+    private worldLand(): FeatureCollection {
         const scene = this.scene!;
         const withAntarctica = this.showsAntarctica();
         const key = `${scene.geography!.name}:${withAntarctica}`;
         if (this.worldLandCache?.key !== key) {
             const features = [...this.antarctica(), ...scene.geography!.features.filter(item => withAntarctica || item.properties.id !== 'ATA')];
-            this.worldLandCache = { key, target: { type: 'FeatureCollection', features } as d3.GeoPermissibleObjects };
+            this.worldLandCache = { key, target: { type: 'FeatureCollection', features } };
         }
         return this.worldLandCache.target;
     }

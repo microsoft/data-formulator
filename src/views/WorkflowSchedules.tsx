@@ -119,11 +119,19 @@ export const RunInputs: React.FC<{ parameters: WorkflowParameter[]; values: Work
 // 0 = Monday; 2024-01-01 was a Monday.
 const weekdayName = (day: number) => new Date(2024, 0, 1 + day).toLocaleDateString(i18n.language, { weekday: 'short' });
 
-export const scheduleCadence = (config: Pick<ScheduleConfig, 'weekdays' | 'time'>) => {
-    const days = [...config.weekdays].sort();
-    const cadence = days.length === 7 ? i18n.t('schedule.daily') : days.join() === '0,1,2,3,4' ? i18n.t('schedule.weekdays')
+const allDays = [0, 1, 2, 3, 4, 5, 6];
+
+export const scheduleCadence = (config: Partial<ScheduleConfig>) => {
+    const days = [...(config.weekdays ?? allDays)].sort();
+    const cadence = config.day_of_month != null ? i18n.t('schedule.monthlyDay', { day: config.day_of_month })
+        : days.length === 7 ? i18n.t('schedule.daily') : days.join() === '0,1,2,3,4' ? i18n.t('schedule.weekdays')
         : days.map(weekdayName).join(', ');
-    return i18n.t('schedule.cadenceAt', { cadence, time: clockTime(config.time) });
+    if (config.every != null && config.unit) {
+        const interval = new Intl.NumberFormat(i18n.language, { style: 'unit', unit: config.unit.slice(0, -1), unitDisplay: 'long' }).format(config.every);
+        return [i18n.t('schedule.everyInterval', { interval }), days.length < 7 && cadence,
+            config.start_time && config.end_time && `${clockTime(config.start_time)} – ${clockTime(config.end_time)}`].filter(Boolean).join(' · ');
+    }
+    return config.time ? i18n.t('schedule.cadenceAt', { cadence, time: clockTime(config.time) }) : i18n.t('schedule.notScheduled');
 };
 
 /** A schedule's `HH:MM` on the user's clock, as run times are shown: 13:55 is "1:55 PM" in English. */
@@ -228,10 +236,26 @@ export interface ScheduleDraft { on: boolean; config: ScheduleConfig; dirty: boo
 /** The draft for a workflow's `schedule:` block, or for a new schedule: 09:00 daily, the default model, approvals on. A block
  *  without `auto_approve` declines, as the scheduler reads it. */
 export const scheduleDraftOf = (schedule: ScheduleConfig | undefined, models: { id: string }[], selectedModelId?: string): ScheduleDraft => {
-    const config = { ...defaultScheduleConfig(models, selectedModelId), ...schedule, ...(schedule ? { auto_approve: schedule.auto_approve === true } : {}) };
+    const config = mergeSchedule(defaultScheduleConfig(models, selectedModelId),
+        schedule && { ...schedule, auto_approve: schedule.auto_approve === true });
     return { on: !!schedule && schedule.enabled !== false, dirty: false,
         config: { ...config, model_id: availableModel(config.model_id, models, selectedModelId) } };
 };
+
+/** A proposal replaces the whole cadence, not the timezone, model or other run settings. */
+export function mergeSchedule(base: ScheduleConfig, timing?: Partial<ScheduleConfig>): ScheduleConfig {
+    if (!timing) return base;
+    const { time, weekdays, every, unit, start_time, end_time, day_of_month, ...settings } = base;
+    return { ...settings, ...timing };
+}
+
+export function scheduleReady(config: ScheduleConfig): boolean {
+    if (!config.model_id || config.weekdays?.length === 0) return false;
+    if (config.every != null) return !!config.unit && Number.isInteger(config.every) && config.every > 0
+        && config.every <= (config.unit === 'hours' ? 24 : 1440)
+        && (config.start_time == null && config.end_time == null || !!config.start_time && !!config.end_time && config.start_time < config.end_time);
+    return !!config.time && (config.day_of_month != null || !!config.weekdays?.length);
+}
 
 /** What saving a draft writes: the schedule running, in the app's language; off pauses it (kept), or leaves none. */
 export const scheduleDraftToSave = (draft: ScheduleDraft, current?: ScheduleConfig): ScheduleConfig | null | undefined =>
@@ -296,6 +320,9 @@ export const ScheduleSettings: React.FC<{ draft: ScheduleDraft; onChange: (draft
     const [timeText, setTimeText] = useState<string | null>(null);
     const [runsText, setRunsText] = useState<string | null>(null);
     const config = draft.config;
+    const days = config.weekdays ?? allDays;
+    const interval = config.every != null;
+    const monthly = config.day_of_month != null;
     const continuing = config.continue_session === true;
     const set = (patch: Partial<ScheduleConfig>) => onChange({ ...draft, dirty: true, config: { ...config, ...patch } });
     const commitTime = (text: string) => {
@@ -304,15 +331,15 @@ export const ScheduleSettings: React.FC<{ draft: ScheduleDraft; onChange: (draft
         setTimeText(null);
     };
     const timeField = <Autocomplete freeSolo disableClearable forcePopupIcon openOnFocus size="small" options={scheduleTimes} disabled={disabled}
-        value={config.time} inputValue={timeText ?? clockTime(config.time)} getOptionLabel={clockTime}
+        value={config.time ?? ''} inputValue={timeText ?? clockTime(config.time ?? '')} getOptionLabel={clockTime}
         sx={{ width: 130, '& .MuiAutocomplete-inputRoot.MuiInputBase-sizeSmall': { py: '2px' } }}
         onInputChange={(_, text, reason) => { if (reason === 'input') setTimeText(text); }}
         onChange={(_, text) => commitTime(text)} onBlur={() => timeText !== null && commitTime(timeText)}
         slotProps={{ listbox: { sx: { maxHeight: 220, fontSize: textVar.sm } } }}
         renderInput={params => <TextField {...params} sx={controlSx}
             slotProps={{ htmlInput: { ...params.inputProps, 'aria-label': t('schedule.time') } }} />} />;
-    const repeat = customDays ? 'custom' : config.weekdays.length === 7 ? 'daily'
-        : config.weekdays.length === 5 && [0, 1, 2, 3, 4].every(day => config.weekdays.includes(day)) ? 'weekdays' : 'custom';
+    const repeat = interval ? 'interval' : monthly ? 'monthly' : customDays ? 'custom' : days.length === 7 ? 'daily'
+        : days.length === 5 && [0, 1, 2, 3, 4].every(day => days.includes(day)) ? 'weekdays' : 'custom';
     // Running, the rows below say when and the caption says when next; paused, the rows fold away and the caption says when.
     const paused = !!current && current.enabled === false;
     const status = !current ? t('schedule.notScheduled')
@@ -330,22 +357,55 @@ export const ScheduleSettings: React.FC<{ draft: ScheduleDraft; onChange: (draft
             <SettingRow label={t('schedule.when')}>
                 <Select size="small" value={repeat} disabled={disabled} sx={{ ...controlSx, minWidth: 130 }} inputProps={{ 'aria-label': t('schedule.repeat') }}
                     onChange={event => {
-                        setCustomDays(event.target.value === 'custom');
-                        if (event.target.value !== 'custom') set({ weekdays: event.target.value === 'daily' ? [0, 1, 2, 3, 4, 5, 6] : [0, 1, 2, 3, 4] });
+                        const mode = event.target.value;
+                        setCustomDays(mode === 'custom');
+                        setTimeText(null);
+                        const time = config.time ?? '09:00';
+                        const timing: Partial<ScheduleConfig> = mode === 'interval' ? { every: 1, unit: 'hours', weekdays: days }
+                            : mode === 'monthly' ? { time, day_of_month: 1 }
+                            : { time, weekdays: mode === 'daily' ? allDays : mode === 'weekdays' ? [0, 1, 2, 3, 4] : days };
+                        onChange({ ...draft, dirty: true, config: mergeSchedule(config, timing) });
                     }}>
                     <MenuItem value="daily" sx={controlSx}>{t('schedule.everyDay')}</MenuItem>
                     <MenuItem value="weekdays" sx={controlSx}>{t('schedule.weekdays')}</MenuItem>
                     <MenuItem value="custom" sx={controlSx}>{t('schedule.customDays')}</MenuItem>
+                    <MenuItem value="interval" sx={controlSx}>{t('schedule.interval')}</MenuItem>
+                    <MenuItem value="monthly" sx={controlSx}>{t('schedule.monthly')}</MenuItem>
                 </Select>
-                {timeField}
+                {monthly && <Select size="small" value={config.day_of_month} disabled={disabled} sx={controlSx}
+                    inputProps={{ 'aria-label': t('schedule.dayOfMonth') }} onChange={event => set({ day_of_month: Number(event.target.value) })}>
+                    {Array.from({ length: 31 }, (_, i) => <MenuItem key={i} value={i + 1} sx={controlSx}>{i + 1}</MenuItem>)}
+                </Select>}
+                {interval ? <>
+                    <TextField type="number" size="small" value={config.every || ''} disabled={disabled} sx={{ ...controlSx, width: 85 }}
+                        error={!config.every || !Number.isInteger(config.every) || config.every > (config.unit === 'hours' ? 24 : 1440) || config.every < 1}
+                        slotProps={{ htmlInput: { min: 1, max: config.unit === 'hours' ? 24 : 1440, 'aria-label': t('schedule.interval') } }}
+                        onChange={event => set({ every: Number(event.target.value) })} />
+                    <Select size="small" value={config.unit} disabled={disabled} sx={controlSx} inputProps={{ 'aria-label': t('schedule.unit') }}
+                        onChange={event => set({ unit: event.target.value === 'minutes' ? 'minutes' : 'hours' })}>
+                        <MenuItem value="minutes" sx={controlSx}>{t('schedule.minutes')}</MenuItem>
+                        <MenuItem value="hours" sx={controlSx}>{t('schedule.hours')}</MenuItem>
+                    </Select>
+                </> : timeField}
                 {otherZone(config.timezone) && <Typography sx={captionSx}>{config.timezone}</Typography>}
             </SettingRow>
-            {repeat === 'custom' && <SettingRow label="">
+            {interval && <SettingRow label={t('schedule.window')}>
+                <Switch size="small" disabled={disabled} checked={config.start_time != null}
+                    slotProps={{ input: { 'aria-label': t('schedule.window') } }}
+                    onChange={event => set(event.target.checked ? { start_time: '09:00', end_time: '17:00' }
+                        : { start_time: undefined, end_time: undefined })} />
+                {config.start_time != null && (['start_time', 'end_time'] as const).map(key =>
+                    <TextField key={key} type="time" size="small" sx={controlSx} disabled={disabled} value={config[key]}
+                        error={!config[key] || (key === 'end_time' && config.start_time! >= config.end_time!)}
+                        slotProps={{ htmlInput: { 'aria-label': t(key === 'start_time' ? 'schedule.startTime' : 'schedule.endTime') } }}
+                        onChange={event => set({ [key]: event.target.value })} />)}
+            </SettingRow>}
+            {(repeat === 'custom' || interval) && <SettingRow label="">
                 <Box role="group" aria-label={t('schedule.weekdays')} sx={{ display: 'flex', flexWrap: 'wrap',
                     '& .MuiFormControlLabel-root': { m: 0, mr: 1 }, '& .MuiFormControlLabel-label': { fontSize: textVar.sm }, '& .MuiCheckbox-root': { p: 0.5 } }}>
                     {[0, 1, 2, 3, 4, 5, 6].map(index => <FormControlLabel key={index} label={weekdayName(index)}
-                        control={<Checkbox size="small" checked={config.weekdays.includes(index)} disabled={disabled} onChange={event => set({
-                            weekdays: event.target.checked ? [...config.weekdays, index].sort() : config.weekdays.filter(day => day !== index) })} />} />)}
+                        control={<Checkbox size="small" checked={days.includes(index)} disabled={disabled} onChange={event => set({
+                            weekdays: event.target.checked ? [...days, index].sort() : days.filter(day => day !== index) })} />} />)}
                 </Box>
             </SettingRow>}
             <SettingRow label={t('schedule.model')}>

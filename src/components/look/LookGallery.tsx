@@ -12,14 +12,6 @@ import React from 'react';
 import { useSelector } from 'react-redux';
 import { Box, Button, Chip, MenuItem, MenuList, Paper, TextField, Tooltip, Typography } from '@mui/material';
 import { ThemeProvider, useTheme } from '@mui/material/styles';
-import AppsOutlinedIcon from '@mui/icons-material/AppsOutlined';
-import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
-import BarChartIcon from '@mui/icons-material/BarChart';
-import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
-import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
-import MapOutlinedIcon from '@mui/icons-material/MapOutlined';
-import PersonOutlineIcon from '@mui/icons-material/PersonOutline';
-import TableChartOutlinedIcon from '@mui/icons-material/TableChartOutlined';
 
 import type { DataFormulatorState } from '../../app/dfSlice';
 import { textVar } from '../../app/layout';
@@ -31,7 +23,7 @@ import type { InteractionEntry } from '../ComponentType';
 import { InteractionEntryCard } from '../../views/InteractionEntryCard';
 import { ThreadArtifactCard } from '../../views/DataThreadCards';
 import { StepMarker } from './StepMarker';
-import type { GlyphKind } from './SharpGlyphs';
+import { DomainIcon, type GlyphKind } from './SharpGlyphs';
 
 const scopedVariables = (look: Look): React.CSSProperties =>
     Object.fromEntries(Object.entries(LOOKS[look].vars).map(([name, value]) => [name, value ?? 'initial'])) as React.CSSProperties;
@@ -43,12 +35,7 @@ const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title
         {children}
     </Box>;
 
-const MARKERS: [GlyphKind, React.ReactNode][] = [
-    ['user', <PersonOutlineIcon key="user" />], ['agent', <ChatBubbleOutlineIcon key="agent" />],
-    ['table', <TableChartOutlinedIcon key="table" />], ['chart', <BarChartIcon key="chart" />],
-    ['report', <ArticleOutlinedIcon key="report" />], ['app', <AppsOutlinedIcon key="app" />],
-    ['map', <MapOutlinedIcon key="map" />], ['file', <InsertDriveFileOutlinedIcon key="file" />],
-];
+const MARKERS: GlyphKind[] = ['user', 'agent', 'table', 'chart', 'report', 'app', 'map', 'file'];
 
 const prompt = (content: string): InteractionEntry => ({ from: 'user', to: 'data-agent', role: 'prompt', content } as InteractionEntry);
 
@@ -84,7 +71,7 @@ const LookColumn: React.FC = () => {
         <Section title="Step markers: on chain · off chain">
             {[true, false].map(on =>
                 <Box key={String(on)} sx={{ display: 'flex', gap: 1.5, alignItems: 'center', color: 'text.secondary', '& svg': { fontSize: 16 } }}>
-                    {MARKERS.map(([kind, icon]) => <StepMarker key={kind} kind={kind} icon={icon} on={on} chartType="bar" />)}
+                    {MARKERS.map(kind => <StepMarker key={kind} kind={kind} icon={<DomainIcon kind={kind} />} on={on} chartType="bar" />)}
                 </Box>)}
         </Section>
         <Section title="Section frame · corners in theme units (1 · 1.5 · 2 · 3)">

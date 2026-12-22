@@ -8,7 +8,7 @@
 
 import React from 'react';
 import { Box, Button, Typography } from '@mui/material';
-import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import { McpIcon } from './look/SharpGlyphs';
 import CheckIcon from '@mui/icons-material/Check';
 import { useTranslation } from 'react-i18next';
 import { textVar } from '../app/layout';
@@ -24,7 +24,7 @@ export const McpFormSummary = ({ form }: { turn: TextTurn; form: McpFormArtifact
     const { t } = useTranslation();
     const done = mcpFormDone(form.mcp);
     return <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 2, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-        <ExtensionOutlinedIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
+        <McpIcon sx={{ fontSize: 18, color: 'text.secondary' }} />
         <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography sx={{ fontSize: textVar.sm, fontWeight: weight(600), overflowWrap: 'anywhere' }}>{form.title}</Typography>
             <Typography sx={{ fontSize: textVar.xs, color: 'text.secondary', display: 'flex', alignItems: 'center', gap: 0.5 }}>

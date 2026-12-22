@@ -34,8 +34,6 @@ import CheckRoundedIcon from '@mui/icons-material/CheckRounded';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import ErrorOutlineRoundedIcon from '@mui/icons-material/ErrorOutlineRounded';
 import ReplayRoundedIcon from '@mui/icons-material/ReplayRounded';
-import CodeIcon from '@mui/icons-material/Code';
-import TerminalIcon from '@mui/icons-material/Terminal';
 import ChevronLeftIcon from '@mui/icons-material/ChevronLeft';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import OpenInFullIcon from '@mui/icons-material/OpenInFull';
@@ -54,7 +52,7 @@ import { iconVar, textVar } from '../app/layout';
 import { DataOperationCard } from '../components/DataOperationCard';
 import type { DataOperation } from '../dataOperations/models';
 import { ExecutionCodeBlock, TerminalExecutionView, TerminalMessageContent } from '../components/TerminalApprovalDialog';
-import type { TerminalExecution, CodeExecution } from '../components/ComponentType';
+import { activityIcon, activityLabel, CallDetails, type ActivityCall } from './ConversationWorkLog';
 import { weight } from '../app/tokens';
 
 // ---------------------------------------------------------------------------
@@ -915,12 +913,10 @@ interface ExplanationPanelProps {
  * but carries no inputs or actions — it's purely "here's what I said",
  * dismissible by the header's delete button or by focusing another item.
  */
-export const StepToolCall: FC<{ execution: TerminalExecution | CodeExecution }> = ({ execution }) => {
+export const StepToolCall: FC<{ execution: ActivityCall }> = ({ execution }) => {
     const { t } = useTranslation();
     const isCode = 'code' in execution;
-    const purpose = execution.purpose || t(isCode ? 'tool.pythonCode' : 'terminal.command', {
-        defaultValue: isCode ? 'Python code' : 'Command',
-    });
+    const purpose = activityLabel(execution, t);
     // Expanded code and output read at the panel's body size, like an explanation.
     return <Box sx={{ minWidth: 0, pb: 1, '& pre': { fontSize: textVar.sm } }}>
         <Typography sx={{ fontSize: textVar.sm, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{purpose}</Typography>
@@ -931,20 +927,21 @@ export const StepToolCall: FC<{ execution: TerminalExecution | CodeExecution }> 
             label={t('tool.pythonCode', { defaultValue: 'Python code' })}
             copyLabel={t('tool.copyCode', { defaultValue: 'Copy code' })}
             result={{ output: execution.output, error: execution.error }} />
-            : <TerminalExecutionView execution={execution} detailsOnly />}
+            : 'argv' in execution ? <TerminalExecutionView execution={execution} detailsOnly />
+            : <CallDetails call={execution} />}
     </Box>;
 };
 
-/** One tool call's code or command and result; steps through the other calls of its step. */
+/** One tool call's input and result; steps through the other calls of its step. */
 export const ToolActivityPanel: FC<{
-    execution: TerminalExecution | CodeExecution;
-    calls?: (TerminalExecution | CodeExecution)[];
-    onSelect?: (execution: TerminalExecution | CodeExecution) => void;
+    execution: ActivityCall;
+    calls?: ActivityCall[];
+    onSelect?: (execution: ActivityCall) => void;
     onClose: () => void;
 }> = ({ execution, calls = [], onSelect, onClose }) => {
     const theme = useTheme();
     const { t } = useTranslation();
-    const isCode = 'code' in execution;
+    const Icon = activityIcon(execution);
     const position = calls.findIndex(call => call.id === execution.id);
     const step = (offset: number) => calls[position + offset] && onSelect?.(calls[position + offset]);
     const navSx = { p: 0, width: 16, height: 16, color: theme.palette.text.secondary, '&:hover': { color: theme.palette.primary.main } };
@@ -963,10 +960,11 @@ export const ToolActivityPanel: FC<{
     </Box> : undefined;
 
     return <AgentPauseShell
-        icon={isCode ? <CodeIcon sx={{ fontSize: textVar.xl, color: theme.palette.primary.main }} />
-            : <TerminalIcon sx={{ fontSize: textVar.xl, color: theme.palette.primary.main }} />}
+        icon={<Icon sx={{ fontSize: textVar.xl, color: theme.palette.primary.main }} />}
         accentColor={theme.palette.primary.main}
-        title={t(isCode ? 'tool.pythonCode' : 'terminal.command', { defaultValue: isCode ? 'Python code' : 'Command' })}
+        title={'args' in execution ? t('dataThread.toolActivity', { defaultValue: 'Tool activity' })
+            : 'code' in execution ? t('tool.pythonCode', { defaultValue: 'Python code' })
+            : t('terminal.command', { defaultValue: 'Command' })}
         closeTooltip={t('chartRec.pauseClose')}
         onClose={onClose}
         headerActions={headerActions}

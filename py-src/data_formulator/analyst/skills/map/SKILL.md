@@ -315,7 +315,9 @@ A map says **where** it is (`area`) and is one of two kinds:
   ISO 3166-2 (`["US-WA", "US-OR"]`), `["USA"]` for the United States. A
   workspace GeoJSON/TopoJSON file (`files/….geojson`) is a place of its own
   (Custom geography, below). It is never a point: to centre on one, leave
-  `area` unset (the map frames the data) or set `center` and `zoom`. The
+  `area` unset (the map frames the data) or set `center` and `zoom`. A
+  drawn map shows the full outline when doing so costs at most 20% of
+  the data-fitted scale. The
   area decides the boundaries drawn and
   joined by default: a US area draws states (counties when a layer joins
   counties), a file its own shapes, anything else the world's countries.
@@ -338,6 +340,10 @@ A map says **where** it is (`area`) and is one of two kinds:
   touched), `albersUsa` (default for a US area; insets Alaska and Hawaii),
   `albers`, `conicEqualArea`, `azimuthalEqualArea`, `stereographic`,
   `transverseMercator`, `planar` (a plan's own x/y; Plans, below).
+- `boundaries`: with `area` unset, `"us-states"` or `"us-counties"` draws US
+  boundaries but fits the data (e.g. hikes in Washington). The default
+  projection is Albers USA. An explicit `area` supplies its own geography;
+  use `area: ["USA"]` for the entire country.
 - `borders: false` leaves the boundaries off (data alone on the page).
 - `center` `[lon, lat]` with `zoom` sets an explicit view: `zoom` 1 fits the
   whole world in the panel (whatever the `area`), and `zoom` multiplies that

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import hashlib
 import re
 from copy import deepcopy
 from pathlib import Path
@@ -52,11 +53,26 @@ WORKFLOW_PARAMETER_SCHEMA = {
 # A workflow's schedule (design-docs/78): when and how the local scheduler runs it unattended. Kept in the
 # workflow file; the scheduler's index (scheduling.ScheduleStore) is built from it.
 DEFAULT_MAX_RUNS_PER_SESSION = 30
+SCHEDULE_TIME = {"type": "string", "pattern": r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$", "description": "24-hour HH:MM."}
 SCHEDULE_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["time", "weekdays", "timezone", "model_id"],
+    "required": ["timezone", "model_id"],
+    "oneOf": [
+        {"required": ["time", "weekdays"], "not": {"required": ["every"]}},
+        {"required": ["time", "day_of_month"], "not": {"required": ["every"]}},
+        {"required": ["every", "unit"], "not": {"anyOf": [{"required": ["time"]}, {"required": ["day_of_month"]}]}},
+    ],
+    "dependentRequired": {"every": ["unit"], "unit": ["every"], "start_time": ["every", "end_time"],
+                          "end_time": ["every", "start_time"]},
+    "allOf": [{"if": {"properties": {"unit": {"const": "hours"}}, "required": ["unit"]},
+               "then": {"properties": {"every": {"maximum": 24}}}}],
     "properties": {
-        "time": {"type": "string", "pattern": r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$", "description": "24-hour HH:MM."},
+        "time": SCHEDULE_TIME,
+        "day_of_month": {"type": "integer", "minimum": 1, "maximum": 31, "description": "Skip months without this day."},
+        "every": {"type": "integer", "minimum": 1, "maximum": 1440},
+        "unit": {"enum": ["minutes", "hours"]},
+        "start_time": SCHEDULE_TIME,
+        "end_time": SCHEDULE_TIME,
         "weekdays": {"type": "array", "minItems": 1, "uniqueItems": True, "description": "0 = Monday ... 6 = Sunday.",
                      "items": {"type": "integer", "minimum": 0, "maximum": 6}},
         "timezone": {"type": "string", "minLength": 1, "description": "IANA timezone."},
@@ -78,8 +94,6 @@ SCHEDULE_SCHEMA = {
 }
 # Keys schedules once had and no longer use (a late run now always catches up); reading or writing a workflow drops them.
 RETIRED_SCHEDULE_KEYS = ("catch_up",)
-# An agent's proposal may leave the machine's values out; the form fills them in before the file is saved.
-AUTHORED_SCHEDULE_REQUIRED = ["time", "weekdays"]
 
 WORKFLOW_DEFINITION_SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -166,7 +180,7 @@ def authored_definition_schema() -> dict:
     ``model_id``), which the proposal form fills in before the file is saved."""
     schema = deepcopy(WORKFLOW_DEFINITION_SCHEMA)
     schedule = schema["properties"]["schedule"]
-    schedule["required"] = AUTHORED_SCHEDULE_REQUIRED
+    schedule.pop("required")
     schedule["properties"]["timezone"]["description"] = "IANA timezone. Omit to use the user's."
     schedule["properties"]["model_id"]["description"] = ("Server model connection ID. Omit unless the user names one "
                                                          "(keep an existing schedule's value); the form fills it in.")
@@ -188,7 +202,13 @@ def validate_workflow_definition(workflow: Any, *, authored: bool = False) -> di
     error = next(Draft202012Validator(schema).iter_errors(base), None)
     if error:
         location = ".".join(str(part) for part in error.absolute_path) or "definition"
+        if authored and location == "schedule" and error.validator in {"oneOf", "additionalProperties", "dependentRequired"}:
+            raise ValueError(f"Invalid workflow schedule: {error.message}. For intervals use one schedule, "
+                             "e.g. schedule: {every: 1, unit: hours} for hourly. Replace time and day_of_month; "
+                             "omit model_id to use the selected model.")
         raise ValueError(f"Invalid workflow {location}: {error.message}")
+    if "schedule" in workflow:
+        validate_schedule_window(workflow["schedule"])
     resolve_setup(workflow, require_values=False)
     step_ids = [step["id"] for step in workflow["steps"]]
     if len(set(step_ids)) != len(step_ids):
@@ -211,6 +231,11 @@ def validate_workflow_definition(workflow: Any, *, authored: bool = False) -> di
         if problem:
             raise ValueError(f"Invalid workflow schedule: {problem}")
     return workflow
+
+
+def validate_schedule_window(schedule: dict) -> None:
+    if "start_time" in schedule and schedule["start_time"] >= schedule["end_time"]:
+        raise ValueError("Schedule end_time must be later than start_time on the same day.")
 
 
 def schedule_problems(workflow: dict) -> list[str]:
@@ -321,8 +346,9 @@ def load_workflow_yaml(content: str) -> Any:
     if isinstance(schedule, dict):
         for key in RETIRED_SCHEDULE_KEYS:
             schedule.pop(key, None)
-        if type(schedule.get("time")) is int and 0 <= schedule["time"] < 24 * 60:
-            schedule["time"] = f"{schedule['time'] // 60:02d}:{schedule['time'] % 60:02d}"
+        for key in ("time", "start_time", "end_time"):
+            if type(schedule.get(key)) is int and 0 <= schedule[key] < 24 * 60:
+                schedule[key] = f"{schedule[key] // 60:02d}:{schedule[key] % 60:02d}"
     return workflow
 
 
@@ -351,7 +377,9 @@ def initial_steps() -> list[dict]:
 
 class WorkflowStore:
     def __init__(self, user_home: Path):
-        self.files = ConfinedDir(Path(user_home) / "workflows", mkdir=True)
+        from data_formulator.state_store import HomeFiles
+        self.folder = Path(user_home) / "workflows"
+        self.files = HomeFiles(self.folder)
 
     def read(self, name: str) -> str:
         if isinstance(name, str) and name.startswith(('demo/', 'server/')):
@@ -365,7 +393,10 @@ class WorkflowStore:
                 raise ValueError('Workflow is not published.')
             return workflow_content(name, options)
         self.validate_name(name)
-        return self.files.read_text(name)
+        content = self.files.read_text(name)
+        if content is None:
+            raise FileNotFoundError(name)
+        return content
 
     @staticmethod
     def validate_name(name: str) -> None:
@@ -378,15 +409,34 @@ class WorkflowStore:
         parse_definition(content)
         self.files.write_text(name, content)
 
+    def save_if_unchanged(self, name: str, content: str, content_hash: str | None, check=None) -> str | None:
+        """Save *name* only if its current text hashes to *content_hash* (None: it must not exist yet); returns the
+        text it replaced. *check*, given that text, may refuse the save by raising. Raises ``ValueError`` when the
+        file changed meanwhile."""
+        from data_formulator.state_store import StateConflict
+        self.validate_name(name)
+        parse_definition(content)
+        record = self.files.read(name, fresh=True)
+        existing = record.data.decode("utf-8") if record else None
+        if (hashlib.sha256(existing.encode("utf-8")).hexdigest() if existing is not None else None) != content_hash:
+            raise ValueError("Workflow changed or already exists; read it again before saving.")
+        if check is not None:
+            check(existing)
+        try:
+            self.files.write_text(name, content, expected=record.version if record else None)
+        except StateConflict as exc:
+            raise ValueError("Workflow changed or already exists; read it again before saving.") from exc
+        return existing
+
     def delete(self, name: str) -> None:
         self.validate_name(name)
-        if (self.files.root / name).is_symlink():
-            raise ValueError("Workflow files cannot be symlinks.")
-        self.files.unlink(name)
+        if not self.files.exists(name):
+            raise FileNotFoundError(name)
+        self.files.delete(name)
 
     def list_all(self, language: str = "en") -> list[dict]:
         items = []
-        sources = [(path, path.name, "user") for pattern in ("*.yaml", "*.yml") for path in sorted(self.files.rglob(pattern))]
+        sources = [(Path(name), name, "user") for name in self.files.names((".yaml", ".yml"))]
         from data_formulator.spaces import current_space_workflows
         # A space offers its visitors' own workflows and the server workflows it lists; Data Formulator's example
         # workflows are the standard app's.

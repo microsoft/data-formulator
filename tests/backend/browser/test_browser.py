@@ -252,6 +252,19 @@ def test_open_asks_for_sites_the_user_has_not_allowed(tmp_path, mode, allowed, a
         assert "Tab t1" in observation and events[1]["result"]["tab"] == "t1"
 
 
+def test_script_progress_uses_specific_purpose_without_passing_it_to_the_browser(tmp_path):
+    from data_formulator.analyst.skills.browser.skill import BrowserSkill
+
+    save(browser_enabled=True, terminal_mode="auto")
+    service = use_driver(FakeDriver())
+    tab = service.open("https://example.com/gdp")["tab"]
+    spec = {"tab": tab, "script": "return 1", "purpose": "Checking for a next page"}
+    events, _ = run_action(BrowserSkill(), "browser_eval", spec, tmp_path, flask.Flask(__name__))
+    request = events[0]["request"]
+    assert request["purpose"] == spec["purpose"]
+    assert request["arguments"] == {"tab": tab, "script": "return 1"}
+
+
 def test_the_browser_is_refused_when_off(tmp_path):
     from data_formulator.analyst.skills.browser.skill import BrowserSkill
 

@@ -6,11 +6,12 @@ import { useTheme } from '@mui/material/styles';
 
 import { lookOf } from '../../app/look';
 import { iconTone } from '../../app/tokens';
-import { SharpGlyph, type GlyphKind } from './SharpGlyphs';
+import { DomainIcon, type GlyphKind } from './SharpGlyphs';
+import { chartFamilyIcon } from '../../icons';
 
 /** A kind's colour on the focused chain, as its cards are drawn: the user's in the user colour, what the agent authors
  *  (reports, apps, maps) in secondary, the rest (agent messages, tables, charts, files) in primary. */
-const kindColor = (palette: any, kind: GlyphKind): string =>
+export const kindColor = (palette: any, kind: GlyphKind): string =>
     kind === 'user' ? palette.custom?.main ?? palette.primary.main
         : kind === 'report' || kind === 'app' || kind === 'map' ? palette.secondary.main
         : palette.primary.main;
@@ -26,9 +27,15 @@ export const StepMarker: React.FC<{ icon: React.ReactNode; on: boolean; kind?: G
     ({ icon, on, kind, chartType, live = false }) => {
         const theme = useTheme();
         if (live || !kind || lookOf(theme).thread.stepMarker !== 'glyph') return <>{icon}</>;
-        return <SharpGlyph kind={kind} chartType={chartType} sx={{
+        const sx = {
+            width: 12, height: 12, display: 'block',
             color: on ? kindColor(theme.palette, kind) : iconTone.muted, bgcolor: 'background.paper',
             // A margin of paper breaks the rail around the mark.
             boxShadow: `0 0 0 2px ${theme.palette.background.paper}`,
-        }} />;
+        };
+        if (kind === 'chart') {
+            const ChartIcon = chartFamilyIcon(chartType ?? '');
+            return <ChartIcon sx={sx} />;
+        }
+        return <DomainIcon kind={kind} sx={sx} />;
     };

@@ -1319,11 +1319,14 @@ function freshSessionState(
 const interruptProgressSteps = (steps?: ProgressStep[]): ProgressStep[] | undefined => steps?.map(step =>
     step.status === 'running' ? { ...step, status: 'interrupted' } : step);
 
+const interruptToolCalls = (calls?: ToolCall[]): ToolCall[] | undefined =>
+    calls?.map(call => call.status === 'running' ? { ...call, status: 'interrupted' } : call);
+
 const interruptTurnProgress = (turn: TextTurn): TextTurn => ({
     ...turn,
     progressSteps: interruptProgressSteps(turn.progressSteps),
     executions: turn.executions?.map(execution => execution.status === 'running' ? { ...execution, status: 'interrupted' } : execution),
-    toolCalls: turn.toolCalls?.map(call => call.status === 'running' ? { ...call, status: 'interrupted' } : call),
+    toolCalls: interruptToolCalls(turn.toolCalls),
 });
 
 /** A run cut off by the reload takes the focus, so its retry is at hand. */
@@ -1522,6 +1525,7 @@ export const dataFormulatorSlice = createSlice({
                                 status: 'interrupted' as const,
                                 writing: undefined,
                                 progressSteps: interruptProgressSteps(node.derive.progressSteps),
+                                toolCalls: interruptToolCalls(node.derive.toolCalls),
                                 trigger: {
                                     ...node.derive.trigger,
                                     interaction: [
@@ -2264,11 +2268,12 @@ export const dataFormulatorSlice = createSlice({
                 ];
             }
         },
-        updateDraftRunningPlan: (state, action: PayloadAction<{ draftId: string; plan: string; progressSteps?: ProgressStep[] }>) => {
+        updateDraftRunningPlan: (state, action: PayloadAction<{ draftId: string; plan: string; progressSteps?: ProgressStep[]; toolCalls?: ToolCall[] }>) => {
             const draft = state.draftNodes.find(d => d.id === action.payload.draftId);
             if (draft?.derive) {
                 draft.derive.runningPlan = action.payload.plan;
                 draft.derive.progressSteps = action.payload.progressSteps;
+                draft.derive.toolCalls = action.payload.toolCalls;
             }
         },
         updateDraftSources: (state, action: PayloadAction<{ draftId: string; source: string[]; inputSources?: ComputationInputSource[] }>) => {
@@ -2328,6 +2333,7 @@ export const dataFormulatorSlice = createSlice({
             draft.parentNodeId = action.payload.parentNodeId;
             draft.derive.runningPlan = undefined;
             draft.derive.progressSteps = [];
+            draft.derive.toolCalls = undefined;
         },
         /** Add or update one tool call on an agent message (tool calls are sub-items of the message, design-docs/58 rule 4). */
         upsertTurnExecution: (state, action: PayloadAction<{ turnId: string; execution?: TerminalExecution; toolCall?: ToolCall }>) => {
@@ -2767,6 +2773,7 @@ export const dataFormulatorSlice = createSlice({
                                 runningPlan: undefined,
                                 writing: undefined,
                                 progressSteps: interruptProgressSteps(node.derive.progressSteps),
+                                toolCalls: interruptToolCalls(node.derive.toolCalls),
                                 trigger: {
                                     ...node.derive.trigger,
                                     interaction: [

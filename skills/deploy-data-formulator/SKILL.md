@@ -139,7 +139,8 @@ restrictions.
 - Persist the installation home even with Blob-backed workspaces: configuration,
   workflow files, credentials, and sessions are not all stored in Blob. Or set
   `DF_STATE_STORE=azure_blob` (with `CREDENTIAL_VAULT_KEY`): installation
-  configuration, workflow files, share links and the credential vault then live
+  configuration, workflow files, share links, the credential vault and signed-in
+  users' saved models, workflows, themes and connector settings then live
   under `_server/` in the blob container, survive redeploys, and can be shared
   by instances (the multi-instance caveats below still apply to sessions and
   other local state). Workspace scratch folders, logs and caches stay local.

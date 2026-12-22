@@ -4,12 +4,11 @@
 import React from 'react';
 import { Box, ButtonBase, SxProps } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import ArticleOutlinedIcon from '@mui/icons-material/ArticleOutlined';
 import { useDispatch, useSelector } from 'react-redux';
 import { dfActions, dfSelectors, DataFormulatorState } from '../app/dfSlice';
 import { textVar } from '../app/layout';
 import { ThreadReference } from './ComponentType';
-import { chartFamilyIcon, FileTypeIcon, TableIcon } from '../icons';
+import { chartFamilyIcon, FileTypeIcon, ReportIcon, TableIcon } from '../icons';
 import { PreviewTooltip, TablePreview } from './AttachmentPreview';
 
 /** The icon of an item a request refers to: its chart family, a table, a report, or the file's type. */
@@ -23,7 +22,7 @@ export const ThreadReferenceIcon: React.FC<{ reference: ThreadReference; size?: 
         const Icon = chartFamilyIcon(chartType);
         return <Icon sx={iconSx} />;
     }
-    if (reference.kind === 'report') return <ArticleOutlinedIcon sx={iconSx} />;
+    if (reference.kind === 'report') return <ReportIcon sx={iconSx} />;
     if (reference.kind === 'file' && path) return <FileTypeIcon path={path} size={size} sx={sx} />;
     return <TableIcon sx={iconSx} />;
 };

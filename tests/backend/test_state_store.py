@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from azure.core import MatchConditions
@@ -232,3 +233,131 @@ def test_a_remote_vault_keeps_one_entry_per_credential_and_survives_a_redeploy(
     monkeypatch.setattr(state_store, "_remote", {})
     assert get_credential_vault().retrieve("user:bob@corp.com", "superset") == {"password": "s2"}
     assert not (tmp_path / ".vault_key").exists() and not (tmp_path / "credentials.db").exists()
+
+
+def _redeploy(monkeypatch):
+    """A new process on an empty disk: forget this process's store, cache and imports."""
+    monkeypatch.setattr(state_store, "_remote", {})
+    monkeypatch.setattr(state_store, "_imported", set())
+
+
+def test_a_signed_in_users_home_lives_in_the_remote_store(blob_state, monkeypatch, tmp_path) -> None:
+    from data_formulator.datalake.connector_preferences import connector_is_enabled, set_connector_enabled
+    from data_formulator.datalake.workspace import get_user_home, sanitize_identity_dirname
+    from data_formulator.routes import model_endpoints
+    from data_formulator.themes import ThemeStore
+    from data_formulator.workflows import continuity
+    from data_formulator.workflows.instances import WorkflowStore
+
+    identity = "user:alice@corp.com"
+    home = get_user_home(identity)
+    endpoint = model_endpoints._sanitize_entry({"endpoint": "openai", "model": "gpt-5"})
+    model_endpoints._write_history(model_endpoints._history_path(identity), [endpoint])
+    set_connector_enabled(home, "sales-db", False)
+    workflow = ("version: 1\nname: Weekly\noverview: Review data\ndeliverables: [Report]\n"
+                "steps:\n  - id: review\n    instructions: Review data\n")
+    WorkflowStore(home).save("weekly.yaml", workflow)
+    continuity.record_completed_run(identity, "weekly.yaml", "ws-1", "run-1")
+    themes = ThemeStore(home)
+    monkeypatch.setattr("data_formulator.themes.validate_theme", lambda theme, presets: theme)
+    themes.save({"id": "ocean", "name": "Ocean"}, [])
+
+    prefix = f"_server/users/{sanitize_identity_dirname(identity)}/"
+    assert {name.removeprefix(prefix) for name in blob_state.blobs if name.startswith(prefix)} >= {
+        "model_endpoints.json", "connector_preferences.json", "workflow_last_runs.json",
+        "workflows/weekly.yaml", "themes/ocean.json"}
+    assert not any(path.is_file() and not path.name.endswith(".lock") for path in tmp_path.rglob("*"))
+
+    _redeploy(monkeypatch)
+    assert model_endpoints._read_history(model_endpoints._history_path(identity)) == [endpoint]
+    assert not connector_is_enabled(home, "sales-db")
+    assert WorkflowStore(home).read("weekly.yaml") == workflow
+    assert continuity.last_completed_run(identity, "weekly.yaml")["workspace_id"] == "ws-1"
+    assert [theme["id"] for theme in ThemeStore(home).list()] == ["ocean"]
+
+
+def test_an_anonymous_visitors_home_and_a_space_home(blob_state, monkeypatch, tmp_path) -> None:
+    from data_formulator.datalake.connector_preferences import set_connector_enabled
+    from data_formulator.datalake.workspace import get_user_home
+
+    visitor = get_user_home("browser:550e8400-e29b-41d4-a716-446655440000")
+    set_connector_enabled(visitor, "sales-db", False)
+    assert (visitor / "connector_preferences.json").is_file()
+    assert not any("browser" in name for name in blob_state.blobs)
+
+    with patch("data_formulator.spaces.current_space", return_value="neurips"):
+        member = get_user_home("user:bob@corp.com")
+    set_connector_enabled(member, "sales-db", False)
+    assert any(name.startswith("_server/sites/neurips/users/") and name.endswith("connector_preferences.json")
+               for name in blob_state.blobs)
+
+
+def test_existing_local_files_are_imported_once_and_never_resurrected(blob_state, monkeypatch, tmp_path) -> None:
+    from data_formulator.datalake.workspace import get_user_home
+    from data_formulator.themes import ThemeStore
+
+    home = get_user_home("user:carol@corp.com")
+    (home / "themes").mkdir(parents=True)
+    (home / "themes" / "old.json").write_text(json.dumps({"id": "old", "name": "Old"}))
+    assert [theme["id"] for theme in ThemeStore(home).list()] == ["old"]
+    assert ThemeStore(home).delete("old")
+
+    _redeploy(monkeypatch)
+    # The local copy is still on this disk, but the store already imported this home: the deletion holds.
+    assert ThemeStore(home).list() == []
+
+
+def test_concurrent_updates_to_one_file_are_both_kept(blob_state, monkeypatch) -> None:
+    from data_formulator.datalake.connector_preferences import disabled_connector_ids, set_connector_enabled
+    from data_formulator.datalake.workspace import get_user_home
+
+    home = get_user_home("user:dan@corp.com")
+    real_write = AzureBlobStateStore.write
+    raced = False
+
+    def racing_write(self, path, data, *, expected=state_store.ANY):
+        nonlocal raced
+        if path.endswith("connector_preferences.json") and not raced:
+            raced = True
+            # Another replica disables a connector between this update's read and its write.
+            other = state_store.HomeFiles(home)
+            other._store = AzureBlobStateStore(blob_state)
+            other.update_json("connector_preferences.json",
+                              lambda current: {"disabled_connector_ids": ["crm"]}, {})
+        return real_write(self, path, data, expected=expected)
+
+    monkeypatch.setattr(AzureBlobStateStore, "write", racing_write)
+    set_connector_enabled(home, "sales-db", False)
+    _redeploy(monkeypatch)
+    assert disabled_connector_ids(home) == {"crm", "sales-db"}
+
+
+def test_a_completed_run_is_not_failed_by_its_run_history(blob_state, monkeypatch) -> None:
+    from data_formulator.workflows import continuity
+
+    def fail(*args, **kwargs):
+        raise StateConflict("busy")
+
+    monkeypatch.setattr(state_store.HomeFiles, "update_json", fail)
+    continuity.record_completed_run("user:erin@corp.com", "weekly.yaml", "ws-1", "run-1")
+
+
+def test_a_workflow_save_checks_and_writes_the_same_version(blob_state, monkeypatch) -> None:
+    from data_formulator.datalake.workspace import get_user_home
+    from data_formulator.workflows.instances import WorkflowStore
+    import hashlib
+
+    workflow = ("version: 1\nname: Weekly\noverview: Review data\ndeliverables: [Report]\n"
+                "steps:\n  - id: review\n    instructions: Review data\n")
+    store = WorkflowStore(get_user_home("user:frank@corp.com"))
+    store.save("weekly.yaml", workflow)
+    seen = []
+    stale = hashlib.sha256(workflow.encode()).hexdigest()
+    # Another replica changes the file; this replica's cached copy still shows the old text.
+    AzureBlobStateStore(blob_state).write(store.files._path("weekly.yaml"), workflow.replace("Weekly", "Daily").encode())
+    with pytest.raises(ValueError, match="changed"):
+        store.save_if_unchanged("weekly.yaml", workflow, stale, check=seen.append)
+    assert seen == []
+    fresh = hashlib.sha256(workflow.replace("Weekly", "Daily").encode()).hexdigest()
+    store.save_if_unchanged("weekly.yaml", workflow, fresh, check=seen.append)
+    assert seen == [workflow.replace("Weekly", "Daily")]

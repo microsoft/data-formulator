@@ -30,11 +30,12 @@ import { useTranslation } from 'react-i18next';
 
 import { colorUse, contextUses, sessionValueColors, solveCategoryColors, themeCategoryInk, type SessionCategoryColors } from '../app/categoryColors';
 import { resolvedChartTheme } from '../app/savedThemes';
-import { COUNTRY_DETAIL_SETS, countryDetail, loadGeoSet, type BoundaryNote, type GeoSet, type WorldBoundaries } from './geography';
+import { COUNTRY_DETAIL_SETS, countryDetail, geographySet, loadGeoSet, type BoundaryNote, type GeoSet, type WorldBoundaries } from './geography';
 import { legendExtent, MapLegend } from './MapLegend';
 import { packLegends } from './legendPack';
 import { readMapView, writeMapView } from './viewMemory';
-import { defaultWorldProjection, MapRenderer, textWidth, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
+import { MapRenderer, textWidth, TILE_STYLES, type Hit, type Scene } from './MapRenderer';
+import { defaultWorldProjection, viewProjection } from './view';
 import { VECTOR_ATTRIBUTION } from './vectorTiles';
 import { buildLayer, controlDomain, initialParams, type LayerModel, type Mark, type Params } from './model';
 import { formatter, toNumber, type LegendModel } from './scales';
@@ -392,8 +393,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         ? layers.map((layer, index) => layer.selectionFilter?.layer === selectionRows.layerId ? buildLayer(spec, layer, data, params, geoSets, selectionRows, context) : baseModels[index])
         : baseModels, [selectionRows, baseModels, layers, spec, data, params, geoSets, context]);
     const basemap = useMemo(() => {
-        const name = spec.boundaries;
-        return name === 'none' ? null : geoSets[name === 'world' ? 'countries' : name] ?? null;
+        const name = geographySet(spec.boundaries);
+        return name ? geoSets[name] ?? null : null;
     }, [spec.boundaries, geoSets]);
     // A space's own world boundaries (the UN's): their notes show while the regions they are about are on the map.
     const boundarySet = basemap?.boundaries ? basemap : models.find(model => model.geoSet?.boundaries)?.geoSet ?? null;

@@ -207,13 +207,15 @@ class BrowserSkill:
             site = _target(service, action, arguments)
         except BrowserError as exc:
             return f"[ERROR] {exc}{_setup_hint(exc)}"
+        purpose = spec.get("purpose") if action == "browser_eval" else None
         proposal = {
             "kind": "browser", "server_id": "browser", "server_name": service.driver.label, "tool": action,
             "title": _title(action, arguments, site), "site": site,
             "description": ("Uses your own browser, signed in as you." if service.driver.uses_user_profile
                             else "Uses Data Formulator's browser window."),
             "annotations": {"readOnly": action != "browser_eval"}, "arguments": arguments,
-            "purpose": (ctx.payload.get("action_narration") or "").strip()[:2000],
+            "purpose": (purpose.strip() if isinstance(purpose, str) else "")[:160]
+                       or (ctx.payload.get("action_narration") or "").strip()[:2000],
         }
         if browser_mode() == "ask" and not site_allowed(owner, approval_scope(conversation), site):
             try:
