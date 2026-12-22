@@ -120,12 +120,15 @@
     "colorTheme": "نسق الألوان",
     "defaultChartTheme": "النسق الافتراضي للمخططات",
     "defaultChartThemeHint": "النسق المستخدم للمخططات الجديدة. يمكنك تغييره لكل مخطط من شريط أدواته.",
+    "sectionCharts": "المخططات",
+    "sectionData": "البيانات والوكيل",
+    "defaultChartSize": "الحجم الافتراضي للمخططات",
     "displaySize": "حجم العرض",
     "displaySizeAuto": "تلقائي",
     "displaySizeSmall": "صغير",
     "displaySizeMedium": "متوسط",
     "displaySizeLarge": "كبير",
-    "displaySizeHint": "يتكيّف الحجم التلقائي مع عرض النافذة. اختر حجمًا محددًا لتثبيته.",
+    "displaySizeHint": "يختار الوضع التلقائي حجمًا مناسبًا لشاشتك. اضغط Ctrl/⌘ مع + أو − لمزيد من التكبير أو التصغير.",
     "contrast": "المظهر",
     "contrastSoft": "ناعم",
     "contrastSharp": "حاد",
@@ -154,7 +157,7 @@
     "demoBannerCta": "دليل التثبيت",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "للبدء",
-    "modelTip": "لأفضل تجربة مع Data Formulator، استخدم نماذج تتقن البرمجة وتدعم وسائط متعددة."
+    "modelTip": "تُعد نماذج مثل GPT Sol أو Claude Sonnet نقطة بداية جيدة توازن بين الجودة والسرعة."
   },
   "footer": {
     "privacyCookies": "الخصوصية وملفات تعريف الارتباط",
@@ -554,6 +557,8 @@
     "status": {
       "actionFailed": "فشلت المحاولة: {{reason}}",
       "chartFailed": "تعذّر إنشاء المخطط: {{reason}}",
+      "connectingSource": "جارٍ الاتصال بـ{{name}}…",
+      "indexingSource": "جارٍ قراءة فهرس {{name}}…",
       "stillWaiting": "لا نزال بانتظار النموذج ({{seconds}} ثانية)…",
       "designingChart": "جارٍ تصميم المخطط…",
       "writingCode": "جارٍ كتابة كود Python…",
@@ -738,6 +743,16 @@
     "tablePreviewSize": "الصفوف: {{rows}} · الأعمدة: {{columns}}",
     "addMoreData": "إضافة المزيد من البيانات إلى مساحة العمل",
     "mentionTable": "إضافة جدول إلى السياق (@)",
+    "mentionInContext": "ضمن السياق",
+    "mentionNoMatch": "لا توجد جداول مطابقة",
+    "mentionNoTables": "لا توجد جداول بعد",
+    "mentionGroup": {
+      "view": "معروض الآن",
+      "lineage": "مستخدم هنا",
+      "thread": "مسار المحادثة هذا",
+      "source": "مصدر",
+      "derived": "مشتق"
+    },
     "searchTables": "البحث في الجداول…",
     "noMoreTables": "لا توجد جداول إضافية",
     "getIdeaSuggestions": "اقتراح أفكار",
@@ -895,15 +910,7 @@
     "ssoErrorGeneric": "تعذّر الدخول الموحّد. أعد المحاولة أو تواصل مع المسؤول.",
     "sessionExpired": "انتهت صلاحية الجلسة. سجّل الدخول مجددًا.",
     "silentRenewFailed": "تعذّر تحديث الرمز في الخلفية. جارٍ تحويلك إلى صفحة تسجيل الدخول…",
-    "migration": {
-      "title": "هل تريد استيراد بياناتك السابقة؟",
-      "description": "لديك مساحات عمل تحتوي على بيانات من استخدامك السابق دون تسجيل الدخول (عددها {{count}}). هل تريد استيرادها إلى حسابك؟",
-      "importButton": "استيراد البيانات",
-      "freshButton": "البدء من جديد",
-      "importing": "جارٍ استيراد مساحات العمل…",
-      "success": "تم استيراد مساحات العمل بنجاح. العدد: {{count}}.",
-      "failed": "تعذّر الاستيراد: {{message}}"
-    }
+    "anonymousSessionsKept": "تم تسجيل دخولك. تبقى الجلسات التي أنشأتها قبل تسجيل الدخول في هذا المتصفح ولا تنتقل إلى حسابك. للاحتفاظ بإحداها، سجّل الخروج وصدّرها، ثم استوردها بعد تسجيل الدخول."
   },
   "supersetPanel": {
     "datasets": "مجموعات البيانات",
@@ -1389,6 +1396,17 @@
     "repeat": "التكرار",
     "everyDay": "كل يوم",
     "customDays": "أيام محددة",
+    "interval": "فاصل زمني",
+    "everyInterval": "كل {{interval}}",
+    "unit": "وحدة الفاصل الزمني",
+    "minutes": "دقائق",
+    "hours": "ساعات",
+    "window": "النطاق الزمني",
+    "startTime": "وقت البدء",
+    "endTime": "وقت الانتهاء",
+    "monthly": "شهريًا",
+    "dayOfMonth": "اليوم من الشهر",
+    "monthlyDay": "شهريًا في اليوم {{day}}",
     "time": "الوقت",
     "runOnSchedule": "تشغيل وفق جدول زمني",
     "notScheduled": "غير مجدول",
@@ -1740,7 +1758,7 @@
     "intro": "تتيح الأدوات للوكيل العمل خارج مساحة عملك، مثل تشغيل أوامر على هذا الجهاز وتصفّح الويب أو استدعاء خوادم MCP لجلب البيانات والمستندات.",
     "blocked": "تعطّل سياسة النشر اتصالات المستخدمين وأدواتهم.",
     "localOnly": "تتوفر الأدوات في التطبيق المحلي المخصص لمستخدم واحد.",
-    "modeLabel": "الموافقة",
+    "modeLabel": "الإذن",
     "mode": {
       "off": "متوقف",
       "ask": "السؤال في كل مرة",
@@ -1775,7 +1793,7 @@
     },
     "addTool": "+ إضافة أداة",
     "home": {
-      "yours": "أدواتك",
+      "signIns": "حسابات تسجيل الدخول",
       "more": "إضافة المزيد",
       "setUp": "+ إعداد وإضافة",
       "customAbout": "أي خادم MCP باستخدام إعداداته بصيغة JSON.",
