@@ -34,7 +34,7 @@ def test_profile_is_served_with_its_datasets_and_live_stories(tmp_path, monkeypa
 
     config = spaces.space_frontend_config("unesco")
     assert config["name"] == "UIS Data Explorer" and config["badge"] == "Beta" and config["disclaimer"]
-    assert any("{release}" in item for item in config["about"])
+    assert "{release}" in config["attribution"]
     assert config["suggestions"] == [] and config["chat_placeholder"]
     assert config["starters"] and not any(starter["available"] for starter in config["starters"])
 
@@ -227,7 +227,10 @@ def test_each_story_has_a_seed_that_holds_together(story_id):
             manifest = json.loads(content.decode().split("\n", 1)[0].removeprefix("// @df-app "))
             assert manifest["title"] == node["displayName"] and set(manifest["tables"]) <= tables
         else:
-            assert node["path"].endswith(".map.json") and json.loads(content)["data"]["table"] in tables
+            # A template reads one table; a layer spec names its sources.
+            data = json.loads(content)["data"]
+            sources = [data] if "table" in data else list(data.values())
+            assert node["path"].endswith(".map.json") and sources and {source["table"] for source in sources} <= tables
     lead = seed["fileNodes"][-1]
     assert seed["focusedId"] == {"type": "file", "fileName": lead["path"]}
     # Every map and app keeps a tab; the lead's is open.

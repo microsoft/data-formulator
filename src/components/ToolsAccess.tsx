@@ -9,10 +9,10 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Alert, Box, Button, ButtonBase, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
+import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
     LinearProgress, Radio, RadioGroup, TextField, Tooltip, Typography } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
-import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+import { McpIcon } from './look/SharpGlyphs';
 import TerminalIcon from '@mui/icons-material/Terminal';
 import LanguageIcon from '@mui/icons-material/Language';
 import BoltIcon from '@mui/icons-material/Bolt';
@@ -22,15 +22,14 @@ import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import { dfActions, type DataFormulatorState } from '../app/dfSlice';
 import { iconVar, textVar } from '../app/layout';
-import { metaText, ink, weight } from '../app/tokens';
+import { ink, weight } from '../app/tokens';
 import { loadToolsPolicy, onToolsDialogRequest, saveToolsPolicy, toolsConfig, type ToolsChange, type ToolsMode, type ToolsPolicy } from '../app/toolsSettings';
-import { AddServerForm, setupPanelSx, StatusLine, ToolPage, ToolSwitch, toolkitIcon, useMcpSettings, type McpServer } from './McpServers';
+import { AddServerForm, AddServerHelp, setupPanelSx, StatusLine, ToolPage, ToolSwitch, toolkitIcon, useMcpSettings, type McpServer } from './McpServers';
 import { ItemCard, itemCardGridSx } from './ItemCard';
 import { TerminalFilesystemSummary } from './TerminalApprovalDialog';
 import { BrowserDetails, BrowserStatusLabel } from './BrowserAccess';
 import { browserConfig, browserOn, checkBrowser, loadBrowserStatus, saveBrowserSettings, type BrowserChoice, type BrowserStatus } from '../app/browserSettings';
 import LoginIcon from '@mui/icons-material/Login';
-import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { accountsApi, type AccountState } from '../app/accounts';
 import { AccountSignIn } from './AccountSignIn';
 
@@ -131,40 +130,6 @@ const ToolCard = ({ icon, name, about, status, onOpen, toggle, available }: {
         ]} />
 </Box>;
 
-/**
- * Sign-ins as a plain list, not cards: they are credentials the tools use, not tools. Each row names the site,
- * says who is signed in (or what signing in gives), and opens its page.
- */
-const AccountList = ({ accounts, onOpen }: { accounts: AccountState[]; onOpen: (id: string) => void }) => {
-    const { t } = useTranslation();
-    return <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', border: 1, borderColor: 'divider', borderRadius: 1,
-        '& > li + li': { borderTop: 1, borderColor: 'divider' } }}>
-        {accounts.map(account => {
-            const detail = account.signed_in
-                ? [account.login ? t('accounts.signedInShort', { defaultValue: 'Signed in as @{{login}}', login: account.login })
-                    : t('accounts.keyShort', { defaultValue: 'Key {{hint}} saved', hint: account.secret_hint || '' }),
-                account.send_to.join(', ')].filter(Boolean).join(' · ')
-                : t(`accounts.about.${account.id}`, { defaultValue: ACCOUNT_ABOUT[account.id] ?? account.send_to.join(', ') });
-            return <li key={account.id}>
-                <ButtonBase onClick={() => onOpen(account.id)} sx={{ width: '100%', display: 'flex', alignItems: 'center', gap: 1.5,
-                    px: 1.5, py: 1, textAlign: 'left', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Typography variant="body2" sx={{ fontWeight: weight(600) }}>{account.name}</Typography>
-                        <Typography variant="caption" title={detail} sx={{ display: 'block', color: 'text.secondary',
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{detail}</Typography>
-                    </Box>
-                    <Typography component="span" variant="caption" sx={{ flexShrink: 0, fontWeight: weight(500),
-                        color: account.signed_in ? 'text.secondary' : 'primary.main' }}>
-                        {account.signed_in ? t('accounts.manage', { defaultValue: 'Manage' })
-                            : t('accounts.signIn', { defaultValue: 'Sign in' })}
-                    </Typography>
-                    <ChevronRightIcon sx={{ fontSize: 18, color: 'text.disabled', flexShrink: 0 }} />
-                </ButtonBase>
-            </li>;
-        })}
-    </Box>;
-};
-
 /** A home-page section's heading. */
 const HomeHeading = ({ children }: { children: React.ReactNode }) =>
     <Typography component="h3" variant="subtitle2" sx={{ mt: 0.5 }}>{children}</Typography>;
@@ -173,7 +138,7 @@ const HomeHeading = ({ children }: { children: React.ReactNode }) =>
  * The page the dialog shows instead of the home page: the terminal, a toolkit (added or not), a custom server, adding
  * a custom server, or an agent's suggestion to review.
  */
-type Page = 'terminal' | 'browser' | 'custom' | `pack:${string}` | `server:${string}` | `account:${string}`;
+type Page = 'terminal' | 'browser' | 'custom' | 'accounts' | `pack:${string}` | `server:${string}`;
 
 /** What signing in to each provider lets the agent do (design-docs/72). */
 const ACCOUNT_ABOUT: Record<string, string> = {
@@ -236,13 +201,13 @@ export const ToolsAccessButton = () => {
         return !!saved;
     };
     const go = (next?: Page) => { setPage(next); setDraft({}); mcp.setNotice(''); };
-    const show = () => {
-        setOpen(true); go(undefined);
+    const show = (target?: Page) => {
+        setOpen(true); go(target);
         void loadPolicy();
         if (config.BROWSER_AVAILABLE) void loadBrowserStatus().then(applyBrowser).catch(() => undefined);
         if (config.MCP_AVAILABLE) { void mcp.load(); void mcp.loadPacks(); void loadAccounts(); }
     };
-    useEffect(() => onToolsDialogRequest(() => show()), [config.MCP_AVAILABLE]);
+    useEffect(() => onToolsDialogRequest(show), [config.MCP_AVAILABLE, config.BROWSER_AVAILABLE]);
     useEffect(() => { if (page?.startsWith('pack:')) void mcp.loadPackTools(page.slice('pack:'.length)); }, [page]);
 
     // Tools are the deployment's, the same in a space as in the standard app (design-docs/77).
@@ -265,16 +230,16 @@ export const ToolsAccessButton = () => {
     const shownPack = page?.startsWith('pack:') ? packs.find(pack => `pack:${pack.id}` === page) : undefined;
     const shownServer = page?.startsWith('server:') ? servers.find(server => `server:${server.id}` === page)
         : shownPack ? packServer(shownPack.id) : undefined;
-    const shownAccount = page?.startsWith('account:') ? accounts?.find(account => `account:${account.id}` === page) : undefined;
+    const accountsTitle = t('tools.home.signIns', { defaultValue: 'Your sign-ins' });
     const shown = page === 'terminal' ? (policy?.available ? page : undefined)
         : page === 'browser' ? (browser?.available ? page : undefined)
         : page === 'custom' ? (canAdd ? page : undefined)
-        : shownAccount ? page
+        : page === 'accounts' && accounts?.length ? page
         : shownPack || shownServer ? page : undefined;
     const pageTitle = shown === 'terminal' ? t('tools.terminal.name', { defaultValue: 'Terminal' })
         : shown === 'browser' ? t('browser.name', { defaultValue: 'Browser' })
         : shown === 'custom' ? t('tools.add.custom', { defaultValue: 'Custom MCP server' })
-        : shownAccount ? shownAccount.name
+        : shown === 'accounts' ? accountsTitle
         : shownServer?.name ?? (shownPack ? t(`mcp.pack.${shownPack.id}.name`, { defaultValue: shownPack.name }) : undefined);
     const addPack = async () => { if (shownPack) await mcp.addPack(shownPack.id, draft); };
     const removeServer = async (server: McpServer) => { if (await mcp.remove(server)) go(undefined); };
@@ -320,23 +285,21 @@ export const ToolsAccessButton = () => {
                 {shown === 'terminal' && policy && <TerminalDetails policy={policy} busy={busy} onChange={change} />}
                 {shown === 'browser' && browser && <BrowserDetails status={browser} busy={busy} onChange={changeBrowser}
                     onCheck={async () => { await runBrowser(checkBrowser); }} />}
-                {shownAccount && <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-                    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.25 }}>
-                        <Box sx={{ display: 'flex', color: 'primary.main', pt: 0.5, '& svg': { fontSize: 22 } }}><LoginIcon /></Box>
-                        <Box>
-                            <Typography variant="subtitle1" sx={{ fontWeight: weight(600) }}>{shownAccount.name}</Typography>
-                            <Typography variant="body2">{t(`accounts.about.${shownAccount.id}`, {
-                                defaultValue: ACCOUNT_ABOUT[shownAccount.id] ?? shownAccount.instructions ?? '' })}</Typography>
-                            <Typography variant="body2" sx={{ color: 'text.secondary', mt: 0.5 }}>
-                                {t('accounts.aboutAll', { defaultValue: 'The agent fetches from it as you; your key stays in this app and goes only to the service.' })}
-                            </Typography>
+                {shown === 'accounts' && <Box component="ul" aria-label={accountsTitle}
+                    sx={{ m: 0, p: 0, listStyle: 'none', '& > li + li': { borderTop: 1, borderColor: 'divider' } }}>
+                    {accounts?.map(account => <Box key={account.id} component="li"
+                        sx={{ py: 1.5, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '9rem minmax(0, 1fr)' },
+                            gap: 0.75, overflowWrap: 'anywhere', fontSize: textVar.sm }}>
+                        <Typography component="h3" variant="subtitle2">{account.name}</Typography>
+                        <Box sx={{ minWidth: 0 }}>
+                            {ACCOUNT_ABOUT[account.id] && <Typography variant="body2" color="text.secondary" sx={{ mb: 0.75 }}>
+                                {t(`accounts.about.${account.id}`, { defaultValue: ACCOUNT_ABOUT[account.id] })}
+                            </Typography>}
+                            <AccountSignIn account={account} onChange={next => setAccounts(current =>
+                                // A service the agent set up is forgotten with its key.
+                                current?.flatMap(item => item.id !== next.id ? [item] : next.signed_in || next.verified ? [next] : []))} />
                         </Box>
-                    </Box>
-                    <Box component="section" aria-label={t('accounts.section', { defaultValue: 'Sign-in' })} sx={setupPanelSx}>
-                        <AccountSignIn account={shownAccount} onChange={next => setAccounts(current =>
-                            // A service the agent set up is forgotten with its key.
-                            current?.flatMap(account => account.id !== next.id ? [account] : next.signed_in || next.verified ? [next] : []))} />
-                    </Box>
+                    </Box>)}
                 </Box>}
                 {(shownPack || (shown?.startsWith('server:') && shownServer)) && <ToolPage key={shownPack ? `pack:${shownPack.id}` : shown}
                     server={shownServer} pack={shownPack} previewTools={shownPack ? mcp.packTools[shownPack.id] : undefined}
@@ -356,30 +319,37 @@ export const ToolsAccessButton = () => {
                         <Typography variant="subtitle2">{t('mcp.section.setup', { defaultValue: 'Setup' })}</Typography>
                         <AddServerForm busy={busy} text={customConfig} onTextChange={setCustomConfig} onSubmit={async () => { await addCustom(); return true; }} />
                     </Box>
+                    <AddServerHelp />
                 </Box>}
                 {!shown && <>
-                    <Typography variant="body2">
-                        {t('tools.intro', { defaultValue: 'Tools let the agent reach beyond your workspace: run commands on this computer, browse the web, or call MCP servers for data and documents.' })}
-                    </Typography>
                     {!available && <Alert severity="info">{config.IS_LOCAL_MODE && config.DISABLE_DATA_CONNECTORS
                         ? t('tools.blocked', { defaultValue: 'The deployment policy turns off user connections and tools.' })
                         : t('tools.localOnly', { defaultValue: 'Tools are available in the single-user local app.' })}</Alert>}
                     {available && <>
                         <Box>
-                            <RadioGroup row value={mode} aria-label={t('tools.modeLabel', { defaultValue: 'Approval' })}
-                                onChange={(_, value) => void change({ mode: value as ToolsMode })}>
-                                {modes.map(([value, label]) => <FormControlLabel key={value} value={value} control={<Radio size="small" />}
-                                    disabled={busy || !policy || policy.locked} label={t(`tools.mode.${value}`, { defaultValue: label })}
-                                    sx={{ '& .MuiFormControlLabel-label': { fontSize: '0.875rem' } }} />)}
-                            </RadioGroup>
-                            <Typography variant="body2" sx={{ mt: 0.25 }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2 }}>
+                                <Typography component="h3" variant="subtitle2" id="tools-permission">
+                                    {t('tools.modeLabel', { defaultValue: 'Permission' })}
+                                </Typography>
+                                <RadioGroup row value={mode} aria-labelledby="tools-permission"
+                                    onChange={(_, value) => void change({ mode: value as ToolsMode })}>
+                                    {modes.map(([value, label]) => <FormControlLabel key={value} value={value} control={<Radio size="small" />}
+                                        disabled={busy || !policy || policy.locked} label={t(`tools.mode.${value}`, { defaultValue: label })}
+                                        sx={{ '& .MuiFormControlLabel-label': { fontSize: '0.875rem' } }} />)}
+                                </RadioGroup>
+                            </Box>
+                            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>
                                 {policy?.locked ? t('tools.locked', { defaultValue: 'Set by the server environment variable DF_TERMINAL_MODE.' })
                                     : mode === 'auto' ? t('tools.modeHint.auto', { defaultValue: 'Sandboxed commands and read-only MCP tools run without asking; everything else asks first.' })
                                     : mode === 'ask' ? t('tools.modeHint.ask', { defaultValue: 'Every command and tool call asks first, except tools you always allow.' })
                                     : t('tools.modeHint.off', { defaultValue: 'The agent uses no tools.' })}
                             </Typography>
                         </Box>
-                        <HomeHeading>{t('tools.home.yours', { defaultValue: 'Your tools' })}</HomeHeading>
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                            <HomeHeading>{t('tools.title', { defaultValue: 'Tools' })}</HomeHeading>
+                            {!!accounts?.length && <Button size="small" startIcon={<LoginIcon />} sx={textButton}
+                                onClick={() => go('accounts')}>{accountsTitle}</Button>}
+                        </Box>
                         <Box sx={{ ...itemCardGridSx, opacity: mode === 'off' ? 0.6 : 1 }}>
                             {policy?.available && <ToolCard icon={<TerminalIcon />} name={t('tools.terminal.name', { defaultValue: 'Terminal' })}
                                 about={t('tools.terminal.caption', { defaultValue: 'Run commands on this computer with your CLI logins' })}
@@ -402,10 +372,7 @@ export const ToolsAccessButton = () => {
                                     toggle={<ToolSwitch checked={server.enabled} disabled={busy} onChange={enabled => void mcp.change(server, { enabled })}
                                         label={t('mcp.serverEnabled', { defaultValue: 'Use {{name}}', name: server.name })} />} />;
                             })}
-                        </Box>
-                        {canAdd && <>
-                            <HomeHeading>{t('tools.home.more', { defaultValue: 'Add more' })}</HomeHeading>
-                            <Box sx={itemCardGridSx}>
+                            {canAdd && <>
                                 {packs.filter(pack => !pack.server_id).map(pack => <ToolCard key={pack.id} available icon={toolkitIcon(pack.id)}
                                     name={t(`mcp.pack.${pack.id}.name`, { defaultValue: pack.name })}
                                     about={t(`mcp.pack.${pack.id}.description`, { defaultValue: pack.description })}
@@ -417,12 +384,8 @@ export const ToolsAccessButton = () => {
                                     status={<Typography component="span" variant="caption" sx={{ color: 'primary.main' }}>
                                         {t('tools.home.paste', { defaultValue: '+ Paste its configuration' })}</Typography>}
                                     onOpen={() => go('custom')} />
-                            </Box>
-                        </>}
-                        {!!accounts?.length && <>
-                            <HomeHeading>{t('tools.home.signIns', { defaultValue: 'Your sign-ins' })}</HomeHeading>
-                            <AccountList accounts={accounts} onOpen={id => go(`account:${id}`)} />
-                        </>}
+                            </>}
+                        </Box>
                     </>}
                 </>}
             </DialogContent>
@@ -445,16 +408,17 @@ export const ToolsChipFace = ({ count, mode }: { count: number; mode: ToolsMode 
     const { t } = useTranslation();
     const off = mode === 'off' || count === 0;
     const label = t('tools.count', { count, defaultValue_one: '{{count}} tool', defaultValue_other: '{{count}} tools' });
-    return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: textVar.xs, whiteSpace: 'nowrap',
+    return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: textVar.xxs, whiteSpace: 'nowrap',
+        fontWeight: weight(400), textTransform: 'none', letterSpacing: 'normal',
         lineHeight: 1, color: off ? 'text.disabled' : 'primary.main' }}>
         <Box component="span" sx={{ position: 'relative', display: 'inline-flex' }}>
-            <ExtensionOutlinedIcon sx={{ fontSize: iconVar.md }} />
+            <McpIcon sx={{ fontSize: iconVar.md }} />
             <Box component="span" aria-hidden sx={{ position: 'absolute', right: -4, bottom: -3, width: 11, height: 11, borderRadius: '50%',
                 bgcolor: 'background.paper', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                 {off ? <BlockIcon sx={{ fontSize: 9 }} />
                     : mode === 'auto' ? <BoltIcon sx={{ fontSize: 10 }} /> : <EditIcon sx={{ fontSize: 8 }} />}
             </Box>
         </Box>
-        <Box component="span" sx={metaText({ fontSize: textVar.xs })}>{label}</Box>
+        <span>{label}</span>
     </Box>;
 };

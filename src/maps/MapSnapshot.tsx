@@ -13,6 +13,7 @@ import { Box } from '@mui/material';
 import html2canvas from 'html2canvas';
 
 import { readWorkspaceTextFile } from '../app/workspaceService';
+import { saveThumbnail, useThumbnailKey } from '../app/artifactThumbnails';
 import { useMapInputs, useMapLook } from './MapPreview';
 import { MapView, type MapDrawn } from './MapView';
 import { parseMapSpec } from './spec';
@@ -63,6 +64,23 @@ async function inlineTiles(element: HTMLElement) {
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+/** Capture the already drawn canvas, never changing tiles or controls on the live map. */
+export async function captureMapThumbnail(view: HTMLElement, drawn: MapDrawn, key: string) {
+    drawn.drawNow();
+    await drawn.settled();
+    if (!view.isConnected || !view.clientWidth || !view.clientHeight) return;
+    const canvas = await html2canvas(view, {
+        scale: Math.min(320 / view.clientWidth, 200 / view.clientHeight, 1),
+        logging: false,
+        ignoreElements: element => element.tagName === 'IFRAME',
+        onclone: async (_document, clone) => {
+            clone.querySelectorAll('[data-map-obstacle], [data-map-legends], [data-map-side]').forEach(panel => panel.remove());
+            await inlineTiles(clone);
+        },
+    });
+    saveThumbnail(key, canvas);
+}
+
 export const MapSnapshot: FC<{
     /** The map's session path, `files/<name>.map.json`. */
     path: string;
@@ -77,7 +95,9 @@ export const MapSnapshot: FC<{
     fitHeight?: boolean;
 }> = ({ path, onImage, onError, scale = 2, width = MAP_EMBED_WIDTH, height = MAP_EMBED_HEIGHT, fitHeight = false }) => {
     const drawn = useRef<MapDrawn | null>(null);
-    const [source, setSource] = useState<string | null>(null);
+    const [file, setFile] = useState<{ content: string; content_hash: string } | null>(null);
+    const name = path.replace(/^files\//, '');
+    const thumbnailKey = useThumbnailKey(name, file?.content_hash);
     const done = useRef(false);
     const fail = (text: string) => {
         if (done.current) return;
@@ -86,13 +106,13 @@ export const MapSnapshot: FC<{
     };
     useEffect(() => {
         let cancelled = false;
-        readWorkspaceTextFile(path.replace(/^files\//, '')).then(
-            file => { if (!cancelled) setSource(file.content); },
+        readWorkspaceTextFile(name).then(
+            loaded => { if (!cancelled) setFile(loaded); },
             error => { if (!cancelled) fail(message(error)); });
         return () => { cancelled = true; };
-    }, [path]);
+    }, [name]);
 
-    const parsed = useMemo(() => source === null ? null : parseMapSpec(source), [source]);
+    const parsed = useMemo(() => file === null ? null : parseMapSpec(file.content), [file]);
     const spec = parsed?.spec ?? null;
     const inputs = useMapInputs(spec);
     const look = useMapLook(spec);
@@ -166,6 +186,10 @@ export const MapSnapshot: FC<{
             const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'));
             if (!blob) throw new Error('The map could not be captured.');
             onImage({ url: URL.createObjectURL(blob), width, height: Math.round(canvas.height * width / canvas.width) });
+            if (thumbnailKey) {
+                try { saveThumbnail(thumbnailKey, canvas); }
+                catch (error) { console.warn('Map thumbnail unavailable:', error); }
+            }
         } catch (error) {
             onError(message(error));
         }

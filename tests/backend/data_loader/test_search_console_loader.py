@@ -284,6 +284,7 @@ def test_default_range_uses_pacific_time_today():
 
 
 def test_service_account_file_gets_the_read_only_scope(monkeypatch):
+    monkeypatch.setattr("data_formulator.auth.identity.is_local_mode", lambda: True)
     seen = {}
 
     def from_file(path, scopes):

@@ -18,8 +18,8 @@ import type { MenuProps } from '@mui/material/Menu';
 import {
     DENSITY_SCALE,
     clampDensityForViewport,
+    densityForScreen,
     layoutFor,
-    densityForWidthClass,
     resolveHeightClass,
     resolveWidthClass,
     type Density,
@@ -48,7 +48,7 @@ export interface LayoutContextValue {
     height: number;
     widthClass: WidthClass;
     heightClass: HeightClass;
-    /** Effective density: the user's preference, else the width class default. */
+    /** Effective density: the user's preference, else what the screen suggests. */
     density: Density;
     /** Multiplier from the reference layout to the effective density. */
     scale: number;
@@ -74,10 +74,21 @@ const viewportSize = () => ({
     height: typeof window === 'undefined' ? 900 : window.innerHeight,
 });
 
+// `avail*` leaves out the dock/taskbar. Only changes when the window moves to
+// another display, so Auto never jumps on an ordinary resize or browser zoom.
+const screenSize = () => {
+    const screen = typeof window === 'undefined' ? undefined : window.screen;
+    return {
+        width: screen?.availWidth || screen?.width || 1440,
+        height: screen?.availHeight || screen?.height || 900,
+    };
+};
+
 const LayoutContext = createContext<LayoutContextValue | null>(null);
 
 export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [size, setSize] = useState(viewportSize);
+    const [screenDims, setScreenDims] = useState(screenSize);
     const [densityPreference, setDensityPreferenceState] = useState<DensityPreference>(readStoredDensity);
 
     useEffect(() => {
@@ -85,13 +96,22 @@ export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let frame = 0;
         const onResize = () => {
             cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => setSize(viewportSize()));
+            frame = requestAnimationFrame(() => {
+                setSize(viewportSize());
+                const next = screenSize();
+                setScreenDims(prev => (prev.width === next.width && prev.height === next.height ? prev : next));
+            });
         };
         window.addEventListener('resize', onResize);
+        // Moving to another display of the same window size fires no resize;
+        // Chromium reports it on the Screen object instead.
+        const screenEvents = window.screen as unknown as Partial<EventTarget> | undefined;
+        screenEvents?.addEventListener?.('change', onResize);
         onResize();
         return () => {
             cancelAnimationFrame(frame);
             window.removeEventListener('resize', onResize);
+            screenEvents?.removeEventListener?.('change', onResize);
         };
     }, []);
 
@@ -106,7 +126,9 @@ export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const value = useMemo<LayoutContextValue>(() => {
         const widthClass = resolveWidthClass(size.width);
         const heightClass = resolveHeightClass(size.height);
-        const requested = densityPreference === 'auto' ? densityForWidthClass(widthClass) : densityPreference;
+        const requested = densityPreference === 'auto'
+            ? densityForScreen(screenDims.width, screenDims.height)
+            : densityPreference;
         const density = clampDensityForViewport(requested, size.width, size.height);
         const scale = DENSITY_SCALE[density];
         const tokens = layoutFor(density);
@@ -123,7 +145,7 @@ export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             densityPreference,
             setDensityPreference,
         };
-    }, [size.width, size.height, densityPreference, setDensityPreference]);
+    }, [size.width, size.height, screenDims, densityPreference, setDensityPreference]);
 
     // Publish to CSS so `src/scss/*` can participate without reading the theme.
     useEffect(() => {

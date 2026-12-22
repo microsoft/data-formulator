@@ -3,11 +3,9 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 import uuid
 from pathlib import Path
 
-from filelock import FileLock
 from flask import current_app, has_app_context
 
 
@@ -29,18 +27,36 @@ class ConfigurationConflict(ValueError):
     pass
 
 
-def read_configuration() -> dict:
-    path = configuration_path()
-    if not path.exists():
-        return {'version': 1, 'revision': 0, 'overrides': {}}
-    if path.is_symlink():
-        raise ValueError('Configuration cannot be a symlink.')
-    document = json.loads(path.read_text(encoding='utf-8'))
+# Hosted (blob) state is re-read at most this often per process; a local file is read every time,
+# so a hand edit shows at once.
+_CONFIGURATION_MAX_AGE = 5.0
+
+
+def _empty_configuration() -> dict:
+    return {'version': 1, 'revision': 0, 'overrides': {}}
+
+
+def _store():
+    """Where the configuration and its workflow files live: beside ``configuration_path()`` locally (where they
+    have always been), or the remote state store (``DF_STATE_STORE``)."""
+    from data_formulator.state_store import LocalStateStore, get_state_store, state_backend
+    return LocalStateStore(configuration_path().parent) if state_backend() == 'local' else get_state_store()
+
+
+def _read_configuration_record(max_age: float = _CONFIGURATION_MAX_AGE) -> tuple[dict, str | None]:
+    record = _store().read('configuration.json', max_age=max_age)
+    if record is None:
+        return _empty_configuration(), None
+    document = json.loads(record.data.decode('utf-8'))
     if (not isinstance(document, dict) or document.get('version') != 1
             or type(document.get('revision')) is not int or document['revision'] < 0):
         raise ValueError('Unsupported application configuration.')
     validate_overrides(document.get('overrides'))
-    return document
+    return document, record.version
+
+
+def read_configuration() -> dict:
+    return _read_configuration_record()[0]
 
 
 def is_managed_mode() -> bool:
@@ -283,81 +299,90 @@ def workflow_content(identifier: str, options: dict) -> str:
         if reference is None:
             raise ValueError('Unknown server workflow.')
         path = workflow_file_path(reference)
-        with path.open(encoding='utf-8') as stream:
-            content = stream.read(48001)
+        if reference.startswith('builtin:'):
+            with path.open(encoding='utf-8') as stream:
+                content = stream.read(48001)
+        else:
+            record = _store().read(reference)
+            if record is None:
+                raise FileNotFoundError(reference)
+            content = record.data.decode('utf-8')[:48001]
     parse_workflow(content)
     return content
 
 
 def save_configuration(overrides: dict, revision: int) -> dict:
+    from data_formulator.state_store import StateConflict
     validate_overrides(overrides)
     for name, locked in (('disable_user_connectors', user_connectors_locked()),
                          ('disable_user_models', user_models_locked())):
         if locked and overrides.get(name) is False:
             raise ValueError(f'{name} is controlled by the deployment and cannot be disabled.')
-    path = configuration_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(path) + '.lock', timeout=10):
-        current = read_configuration()
-        if type(revision) is not int or revision != current['revision']:
-            raise ConfigurationConflict('Configuration changed. Reload before saving.')
-        if is_managed_mode() and current['revision'] == 0:
-            overrides = {'disable_user_connectors': True, 'disable_user_models': True, **overrides}
-        if 'connections' in overrides:
-            from data_formulator.auth.vault import get_credential_vault
-            overrides = inline_connection_settings(overrides)
-            vault = get_credential_vault()
-            for section, entries in overrides['connections'].items():
-                for identifier, entry in entries.items():
-                    stored = vault.retrieve('installation:configuration', entry['credential_ref'])
-                    if 'definition' in stored:
-                        definition = stored['definition']
-                        reference = uuid.uuid4().hex
-                        vault.store('installation:configuration', reference,
-                                    {'section': section, 'id': identifier, 'secrets': connection_secrets(section, definition)})
-                        entry['credential_ref'] = reference
-        if 'workflows' in overrides:
-            workflows = {identifier: dict(options) for identifier, options in overrides['workflows'].items()}
-            defaults = {}
-            contents = {}
-            for identifier, options in workflows.items():
-                if identifier.startswith('demo/'):
-                    try:
-                        defaults[identifier] = workflow_content(identifier, {})
-                    except FileNotFoundError:
-                        if identifier not in current['overrides'].get('workflows', {}):
-                            raise
-                        reference = 'builtin:' + identifier.split('/', 1)[1]
-                        if 'content' not in options and options.get('file', reference) == reference:
-                            continue
-                contents[identifier] = workflow_content(identifier, options)
-            for identifier, content in contents.items():
-                options = workflows[identifier]
-                if identifier in defaults and content == defaults[identifier]:
-                    options.pop('content', None)
-                    options['file'] = 'builtin:' + identifier.split('/', 1)[1]
-                elif 'content' in options:
-                    filename = f"{Path(identifier).stem[:80]}-{uuid.uuid4().hex}.yaml"
-                    reference = 'workflows/' + filename
-                    target = workflow_file_path(reference)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    with target.open('x', encoding='utf-8') as stream:
-                        stream.write(options.pop('content'))
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                    options['file'] = reference
-            overrides = {**overrides, 'workflows': workflows}
-        document = {'version': 1, 'revision': revision + 1, 'overrides': overrides}
-        descriptor, temporary = tempfile.mkstemp(prefix='.configuration-', dir=path.parent)
-        try:
-            with os.fdopen(descriptor, 'w', encoding='utf-8') as stream:
-                json.dump(document, stream, indent=2, ensure_ascii=False, allow_nan=False)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            Path(temporary).unlink(missing_ok=True)
-        return document
+    store = _store()
+    # The final write lands only if the stored configuration is still the version read here: a save that
+    # raced another (another request, or another replica) fails as a conflict instead of overwriting it.
+    current, version = _read_configuration_record(max_age=0)
+    if type(revision) is not int or revision != current['revision']:
+        raise ConfigurationConflict('Configuration changed. Reload before saving.')
+    if is_managed_mode() and current['revision'] == 0:
+        overrides = {'disable_user_connectors': True, 'disable_user_models': True, **overrides}
+    # What this save creates before its final write; removed again if that write loses a race.
+    created_credentials: list[str] = []
+    created_workflows: list[str] = []
+    vault = None
+    if 'connections' in overrides:
+        from data_formulator.auth.vault import get_credential_vault
+        overrides = inline_connection_settings(overrides)
+        vault = get_credential_vault()
+        for section, entries in overrides['connections'].items():
+            for identifier, entry in entries.items():
+                stored = vault.retrieve('installation:configuration', entry['credential_ref'])
+                if 'definition' in stored:
+                    definition = stored['definition']
+                    reference = uuid.uuid4().hex
+                    vault.store('installation:configuration', reference,
+                                {'section': section, 'id': identifier, 'secrets': connection_secrets(section, definition)})
+                    created_credentials.append(reference)
+                    entry['credential_ref'] = reference
+    if 'workflows' in overrides:
+        workflows = {identifier: dict(options) for identifier, options in overrides['workflows'].items()}
+        defaults = {}
+        contents = {}
+        for identifier, options in workflows.items():
+            if identifier.startswith('demo/'):
+                try:
+                    defaults[identifier] = workflow_content(identifier, {})
+                except FileNotFoundError:
+                    if identifier not in current['overrides'].get('workflows', {}):
+                        raise
+                    reference = 'builtin:' + identifier.split('/', 1)[1]
+                    if 'content' not in options and options.get('file', reference) == reference:
+                        continue
+            contents[identifier] = workflow_content(identifier, options)
+        for identifier, content in contents.items():
+            options = workflows[identifier]
+            if identifier in defaults and content == defaults[identifier]:
+                options.pop('content', None)
+                options['file'] = 'builtin:' + identifier.split('/', 1)[1]
+            elif 'content' in options:
+                filename = f"{Path(identifier).stem[:80]}-{uuid.uuid4().hex}.yaml"
+                reference = 'workflows/' + filename
+                workflow_file_path(reference)
+                store.write(reference, options.pop('content').encode('utf-8'), expected=None)
+                created_workflows.append(reference)
+                options['file'] = reference
+        overrides = {**overrides, 'workflows': workflows}
+    document = {'version': 1, 'revision': revision + 1, 'overrides': overrides}
+    data = json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False).encode('utf-8')
+    try:
+        store.write('configuration.json', data, expected=version)
+    except StateConflict as exc:
+        for reference in created_credentials:
+            vault.delete('installation:configuration', reference)
+        for reference in created_workflows:
+            store.delete(reference)
+        raise ConfigurationConflict('Configuration changed. Reload before saving.') from exc
+    return document
 
 
 def resource_options(section: str, identifier: str) -> dict:
@@ -366,7 +391,7 @@ def resource_options(section: str, identifier: str) -> dict:
 
 def public_connection_definition(section: str, definition: dict) -> dict:
     if section == 'models':
-        allowed = {'endpoint', 'model', 'small_model', 'api_base', 'api_version', 'auth_mode', 'managed_identity_client_id'}
+        allowed = {'endpoint', 'model', 'api_base', 'api_version', 'auth_mode', 'managed_identity_client_id'}
         if (not isinstance(definition.get('endpoint'), str) or not isinstance(definition.get('model'), str)
                 or not definition['endpoint'].strip() or not definition['model'].strip()
                 or any(not isinstance(value, str) for value in definition.values())):

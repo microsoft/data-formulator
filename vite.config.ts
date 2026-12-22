@@ -56,6 +56,14 @@ export default defineConfig({
       '/api/agent/analyst-streaming': {
         target: `http://localhost:${apiPort}`,
         changeOrigin: false,
+        configure(proxy) {
+          // A backend reload can cut off NDJSON after headers. Piping alone leaves the client waiting.
+          proxy.on('proxyRes', (upstream, _request, downstream) => {
+            upstream.once('close', () => {
+              if (!upstream.complete) downstream.destroy();
+            });
+          });
+        },
       },
       // MCP settings check that requests come from the app's own origin; OAuth also redirects back here.
       '/api/mcp': {

@@ -14,7 +14,7 @@ export const asCodeExecution = (call: ToolCall): CodeExecution => ({
     purpose: typeof call.args?.purpose === 'string' ? call.args.purpose : '',
 });
 
-/** The message's code calls, for views that show only code (the thread, the tool activity panel). */
+/** The message's code calls, for views that need only code. */
 export const codeCallsOf = (turn: Pick<TextTurn, 'toolCalls'> | undefined): CodeExecution[] =>
     (turn?.toolCalls || []).filter(isCodeCall).map(asCodeExecution);
 

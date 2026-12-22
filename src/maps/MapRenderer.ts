@@ -12,12 +12,12 @@ import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
 import { isBlank } from '../data/types';
 import { areaMembership, stateAbbr, toPlanar, type GeoSet } from './geography';
-import { currentWorldBoundaries } from './worldBoundaries';
+import { viewProjection } from './view';
 import { featureAnchor } from './model';
 import { frameBackground, viewStyle, type MapStyle } from './styles';
 import type { LayerModel, LonLat, Mark } from './model';
 import { arrowPath, CATEGORICAL_SCHEMES, DIVERGING_SCHEMES, SEQUENTIAL_SCHEMES, formatter, rampOnSurface, toNumber, type LegendModel } from './scales';
-import { areaOutside, isGeoFile, isUsArea, streetTiles, type Layer, type MapView, type ProjectionName } from './spec';
+import { areaOutside, isGeoFile, streetTiles, type Layer, type MapView, type ProjectionName } from './spec';
 import { localizeLabels, paintDarkStreets, paintLineStreets, quietPlaceNames, vectorAvailable, waterNamesWhenNear, vectorCamera, vectorStyleUrl } from './vectorTiles';
 
 export interface Hit {
@@ -41,7 +41,7 @@ export interface Scene {
     fitVersion?: number;
     /** Floating panels ([x0, y0, x1, y1] in pixels): the map may nudge aside, but stays naturally sized. */
     obstacles?: [number, number, number, number][];
-    /** The title and subtitle's box: unlike the panels it has no backing, so a street map's names must leave it clear. */
+    /** The title and subtitle's box: only a faint wash backs it, so the fit makes room for it and a street map's names leave it clear. */
     title?: [number, number, number, number];
     /**
      * Finer boundaries for the scale being drawn (`worldWidth`: the projected width of 360°): the same regions with
@@ -366,23 +366,6 @@ export function makeProjection(name: ProjectionName): d3.GeoProjection {
     }
 }
 
-/**
- * The projection a view uses: Web Mercator on a street map; on a drawn map its own, else Albers USA for a US area,
- * Mercator for a few places or a workspace file (flat, as web maps draw a country, city or region), and for the world
- * the projection of the space's own boundaries (the UN's Eckert IV) or Equal Earth.
- */
-export function viewProjection(view: MapView): ProjectionName {
-    if (view.projection === 'planar') return 'planar';
-    if (streetTiles(view)) return 'mercator';
-    if (view.projection) return view.projection;
-    if (isUsArea(view.area)) return 'albersUsa';
-    if (isGeoFile(view.area) || Array.isArray(view.area)) return 'mercator';
-    return defaultWorldProjection();
-}
-
-/** A flat world map's projection when its spec names none. */
-export const defaultWorldProjection = (): ProjectionName => currentWorldBoundaries()?.projection ?? 'equalEarth';
-
 const SPHERE = { type: 'Sphere' } as unknown as d3.GeoPermissibleObjects;
 /** The side (px) of the blank image that stands for a mark's room on the street map. */
 const OBSTACLE_IMAGE = 8;
@@ -393,6 +376,8 @@ const PIN_ZOOM = 8;
 /** Data narrower than this (degrees, about 300 m) is a point; it frames POINT_FRAME round it (about 700 m). */
 const POINT_SPAN = 0.003;
 const POINT_FRAME = 0.006;
+/** Prefer the whole outline if it costs at most a fifth of the data's fitted scale. */
+const WHOLE_MAP_MIN_SCALE = 0.8;
 /** Land outside a drawn map's area, faded for context. */
 const OUTSIDE_FADE = 0.35;
 /** The rotation of a Pacific-centred world map (Datawrapper's "World (Pacific)"): centred on 160°E, edge near 20°W. */
@@ -486,6 +471,52 @@ const MIN_HEAD = 0.6;
 const MIN_HEAD_PX = 3;
 /** How far a line runs into its head: a hair, so no seam shows, yet a translucent head does not show the line through it. */
 const INTO_HEAD = 0.5;
+/** Flow crowding is measured on a grid of this many px. */
+const CROWD_CELL = 24;
+
+/**
+ * How crowded each flow's run is: the mean, over the grid cells it crosses, of the line ink in the cell (the
+ * widths of every line through it, over the cell's size). 1 is a cell as full of line as it is wide.
+ */
+export function flowCrowding(runs: Map<string, ScreenPoint[]>, widthOf: (key: string) => number): Map<string, number> {
+    const cellsOf = new Map<string, Set<number>>();
+    const ink = new Map<number, number>();
+    for (const [key, points] of runs) {
+        const cells = new Set<number>();
+        for (let index = 1; index < points.length; index++) {
+            const [x0, y0] = points[index - 1];
+            const [x1, y1] = points[index];
+            const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (CROWD_CELL / 4)));
+            for (let step = 0; step <= steps; step++) {
+                const x = x0 + (x1 - x0) * step / steps;
+                const y = y0 + (y1 - y0) * step / steps;
+                cells.add(Math.floor(x / CROWD_CELL) * 100003 + Math.floor(y / CROWD_CELL));
+            }
+        }
+        cellsOf.set(key, cells);
+        const width = widthOf(key);
+        for (const cell of cells) ink.set(cell, (ink.get(cell) ?? 0) + width);
+    }
+    // A line's crowding is that of the busier stretches it runs through (its 80th percentile cell): a long line
+    // crossing a crowd and then open sea is still part of the crowd where it is seen with it.
+    return new Map(Array.from(cellsOf, ([key, cells]) => {
+        const values = Array.from(cells, cell => (ink.get(cell) ?? 0) / CROWD_CELL).sort((a, b) => a - b);
+        return [key, values.length ? values[Math.min(values.length - 1, Math.floor(values.length * 0.8))] : 0];
+    }));
+}
+
+/**
+ * A flow's opacity from its crowding: 0.92 where it runs nearly alone (0.5), down to 0.75 where its cells hold 2.5 times
+ * their width in line. A narrow range: it multiplies with a busy map's fade-in, and more turns lines washed out.
+ */
+export const crowdOpacity = (crowding: number) => 0.92 - 0.17 * Math.min(1, Math.max(0, (crowding - 0.5) / 2));
+
+/** Where a busy map's flows fade in from, as a share of their opacity: enough that a line stays a line at its origin. */
+const FADE_FROM = 0.4;
+
+/** A flow map with at most this many places names them, and marks where its flows start with hollow rings. */
+const NAMED_PLACES = 40;
+
 /** Lines (and their heads) thinner than this, in px, take no halo. */
 const HALO_MIN_WIDTH = 1.5;
 /** A place this many flows arrive at takes their heads on a ring round it. */
@@ -689,7 +720,7 @@ const PLACE_MOVE_COST = 0.25;
 /** Data cropped past the panel's edge, per share of it, against data under a panel (1). */
 const PLACE_CROP_COST = 3;
 
-interface FitShape { outline: [number, number][]; bounds: [number, number, number, number]; scale: number; translate: [number, number] }
+interface FitShape { outline: [number, number][]; bounds: [number, number, number, number]; scale: number; translate: [number, number]; keepWhole: boolean }
 
 /** Text the renderer draws (legends, tooltips), translated by the host. */
 export interface RendererStrings {
@@ -1216,7 +1247,7 @@ export class MapRenderer {
         const obstacles = scene.obstacles ?? [];
         const framing = JSON.stringify([name, view.center, view.zoom, view.rotate, view.area, view.streets, this.width, this.height,
             scene.geography?.name, scene.fitVersion ?? 0]);
-        const key = JSON.stringify([framing, obstacles]);
+        const key = JSON.stringify([framing, obstacles, scene.title]);
         // Panels that resize (a legend gaining a line as a slider steps) move a map the viewer has not touched; once
         // they have zoomed or panned, their view stays, and the panels' new places count at the next refit.
         // Moved by the viewer: away from where the fit itself left it (a tiled map opens zoomed in, which is not a move).
@@ -1228,11 +1259,11 @@ export class MapRenderer {
             if (name !== 'albersUsa') projection.rotate(this.base.rotate);
             return projection;
         }
-        const { projection, fitted, collision } = this.prepareFit();
+        const { projection, fitted, collision, keepWhole } = this.prepareFit();
         this.fitted = fitted;
         const tiled = name === 'mercator' && !!streetTiles(view);
-        const shape = fitted && collision && (obstacles.length || tiled) ? this.fitShape(projection, fitted, collision) : null;
-        const placed = shape && this.placeAround(shape, obstacles, tiled);
+        const shape = fitted && collision && (obstacles.length || tiled) ? this.fitShape(projection, fitted, collision, keepWhole) : null;
+        const placed = shape && this.placeAround(shape, obstacles, tiled, scene.title);
         if (placed) projection.scale(placed.scale).translate([placed.tx, placed.ty]);
         else if (fitted && tiled) this.snapFitToTileLevel(projection, fitted);
         this.base = {
@@ -1267,14 +1298,14 @@ export class MapRenderer {
         this.width = width;
         this.height = height;
         try {
-            const { projection, fitted, collision } = this.prepareFit();
+            const { projection, fitted, collision, keepWhole } = this.prepareFit();
             const scale0 = projection.scale();
             const [tx0, ty0] = projection.translate();
-            const shape = fitted && collision ? this.fitShape(projection, fitted, collision) : null;
+            const shape = fitted && collision ? this.fitShape(projection, fitted, collision, keepWhole) : null;
             const places = this.dataPlaces(projection);
             return arrangements.map(boxes => {
                 const tiled = viewProjection(scene.view) === 'mercator' && !!streetTiles(scene.view);
-                const placed = shape && (boxes.length || tiled) ? this.placeAround(shape, boxes, tiled) : null;
+                const placed = shape && (boxes.length || tiled) ? this.placeAround(shape, boxes, tiled, scene.title) : null;
                 const { scale, tx, ty } = placed ?? { scale: scale0, tx: tx0, ty: ty0 };
                 const k = scale / scale0;
                 const inside = ([x, y]: [number, number]) => {
@@ -1324,7 +1355,7 @@ export class MapRenderer {
      * The projection fitted to the whole panel, before the floating panels: what it frames (null for a set centre
      * and zoom, which stays put), and the data to consider when nudging around panels.
      */
-    private prepareFit(): { projection: d3.GeoProjection; fitted: d3.GeoPermissibleObjects | null; collision: [number, number][] | null } {
+    private prepareFit() {
         const scene = this.scene!;
         const view = scene.view;
         const name = viewProjection(view);
@@ -1334,6 +1365,7 @@ export class MapRenderer {
         const extent: [[number, number], [number, number]] = [[pad, pad], [Math.max(pad + 1, this.width - pad), Math.max(pad + 1, this.height - pad)]];
         const middle: [number, number] = [this.width / 2, this.height / 2];
         let fitted: d3.GeoPermissibleObjects | null = null;
+        let keepWhole = false;
         // A plan's centre is in its own x/y.
         const planar = name === 'planar' ? scene.geography?.planar : undefined;
         const center = view.center && planar ? toPlanar(planar, view.center[0], view.center[1]) : view.center;
@@ -1372,11 +1404,26 @@ export class MapRenderer {
                     { type: 'Feature', properties: {}, geometry: { type: 'MultiPoint', coordinates: bulge } } as Feature] } as unknown as d3.GeoPermissibleObjects;
                 projection.fitExtent(extent, target);
             }
+            // Compare at this panel's aspect ratio, in projected pixels. Include the marks and flow arcs
+            // in the wider fit too: some can lie beyond the coastline.
+            if (this.fittedToData && 'features' in target && scene.geography?.outline
+                && !view.area && !view.center && !view.zoom && !streetTiles(view)) {
+                const land = scene.geography.name.startsWith('countries') ? this.worldLand() : scene.geography.outline;
+                const whole: d3.GeoPermissibleObjects = { type: 'FeatureCollection', features: [
+                    ...target.features, ...(land.type === 'FeatureCollection' ? land.features : [land]),
+                ] };
+                const scale = projection.scale();
+                const translate = projection.translate();
+                projection.fitExtent(extent, whole);
+                if (projection.scale() >= scale * WHOLE_MAP_MIN_SCALE) {
+                    target = whole;
+                    keepWhole = true;
+                } else projection.scale(scale).translate(translate);
+            }
             if (view.zoom && view.zoom !== 1) projection.scale(projection.scale() * view.zoom);
             else fitted = target;
         }
-        if (!fitted) return { projection, fitted: null, collision: null };
-        return { projection, fitted, collision: this.dataOutline(projection) };
+        return { projection, fitted, collision: fitted ? this.dataOutline(projection) : null, keepWhole };
     }
 
     /**
@@ -1452,7 +1499,7 @@ export class MapRenderer {
      * The fitted map's outline (where panels collide) and bounds, in units of the projection's scale from its
      * translate: candidate fits differ only in scale and offset, so the outline is projected once and moved linearly.
      */
-    private fitShape(projection: d3.GeoProjection, target: d3.GeoPermissibleObjects, collision: [number, number][]): FitShape | null {
+    private fitShape(projection: d3.GeoProjection, target: d3.GeoPermissibleObjects, collision: [number, number][], keepWhole: boolean): FitShape | null {
         const scale0 = projection.scale();
         const [tx0, ty0] = projection.translate();
         const toUnit = ([x, y]: [number, number]): [number, number] => [(x - tx0) / scale0, (y - ty0) / scale0];
@@ -1461,7 +1508,7 @@ export class MapRenderer {
         const outline = step > 1 ? points.filter((_, index) => index % step === 0) : points;
         const [[bx0, by0], [bx1, by1]] = d3.geoPath(projection).bounds(target).map(point => toUnit(point as [number, number]));
         if (![bx0, by0, bx1, by1].every(Number.isFinite) || bx1 <= bx0 || by1 <= by0) return null;
-        return { outline, bounds: [bx0, by0, bx1, by1], scale: scale0, translate: [tx0, ty0] };
+        return { outline, bounds: [bx0, by0, bx1, by1], scale: scale0, translate: [tx0, ty0], keepWhole };
     }
 
     /**
@@ -1469,9 +1516,11 @@ export class MapRenderer {
      * charged for the data it hides (under a panel or past the panel's edge), for shrinking the map, and for moving
      * it off its natural place: a map shrinks a little or slides aside to clear a panel when that shows data, and
      * keeps its natural fit when the panels only cover empty land. A tiled map (street tiles) takes the whole tile level
-     * below its natural zoom, so its data stays framed; it slides to clear the panels.
+     * below its natural zoom, so its data stays framed; it slides to clear the panels. The title is no panel to read
+     * through: data under it counts as data cropped, so the map makes room for it wherever it can.
      */
-    private placeAround(shape: FitShape, obstacles: [number, number, number, number][], tiled = false): { scale: number; tx: number; ty: number } {
+    private placeAround(shape: FitShape, obstacles: [number, number, number, number][], tiled = false,
+        title?: [number, number, number, number]): { scale: number; tx: number; ty: number } {
         const { scale, translate: [tx, ty] } = shape;
         const [bx0, by0, bx1, by1] = shape.bounds;
         // The data's middle on screen: the map shrinks about it.
@@ -1481,7 +1530,9 @@ export class MapRenderer {
         const step = Math.max(1, Math.floor(shape.outline.length / 1200));
         const outline = shape.outline.filter((_, index) => index % step === 0).map(([ux, uy]) => [ux * scale + tx - cx, uy * scale + ty - cy] as const);
         const margin = 6;
-        // Data under a panel, and (counting for more: out of reach until panned) past the panel's edge.
+        const under = (x: number, y: number, [x0, y0, x1, y1]: [number, number, number, number]) =>
+            x >= x0 - margin && x <= x1 + margin && y >= y0 - margin && y <= y1 + margin;
+        // Data under a panel, and (counting for more: out of reach until panned, or under the title) past the panel's edge.
         const hidden = (factor: number, dx: number, dy: number) => {
             if (!outline.length) return 0;
             let covered = 0;
@@ -1489,8 +1540,8 @@ export class MapRenderer {
             for (const [ox, oy] of outline) {
                 const x = cx + ox * factor + dx;
                 const y = cy + oy * factor + dy;
-                if (x < 2 || x > this.width - 2 || y < 2 || y > this.height - 2) cropped++;
-                else if (obstacles.some(([x0, y0, x1, y1]) => x >= x0 - margin && x <= x1 + margin && y >= y0 - margin && y <= y1 + margin)) covered++;
+                if (x < 2 || x > this.width - 2 || y < 2 || y > this.height - 2 || (title && under(x, y, title))) cropped++;
+                else if (obstacles.some(box => under(x, y, box))) covered++;
             }
             return (covered + PLACE_CROP_COST * cropped) / outline.length;
         };
@@ -1506,6 +1557,8 @@ export class MapRenderer {
                 for (const y of shifts) {
                     const dx = x * this.width;
                     const dy = y * this.height;
+                    if (shape.keepWhole && (Math.abs(dx) + (bx1 - bx0) * scale * factor / 2 > this.width / 2
+                        || Math.abs(dy) + (by1 - by0) * scale * factor / 2 > this.height / 2)) continue;
                     const cost = hidden(factor, dx, dy) + PLACE_SHRINK_COST * Math.max(0, 1 - factor) + PLACE_MOVE_COST * Math.hypot(x, y);
                     if (cost < bestCost - 1e-9) {
                         bestCost = cost;
@@ -1675,14 +1728,14 @@ export class MapRenderer {
     }
 
     /** The world's land as one target, Antarctica only when the data includes it. */
-    private worldLandCache: { key: string; target: d3.GeoPermissibleObjects } | null = null;
-    private worldLand(): d3.GeoPermissibleObjects {
+    private worldLandCache: { key: string; target: FeatureCollection } | null = null;
+    private worldLand(): FeatureCollection {
         const scene = this.scene!;
         const withAntarctica = this.showsAntarctica();
         const key = `${scene.geography!.name}:${withAntarctica}`;
         if (this.worldLandCache?.key !== key) {
             const features = [...this.antarctica(), ...scene.geography!.features.filter(item => withAntarctica || item.properties.id !== 'ATA')];
-            this.worldLandCache = { key, target: { type: 'FeatureCollection', features } as d3.GeoPermissibleObjects };
+            this.worldLandCache = { key, target: { type: 'FeatureCollection', features } };
         }
         return this.worldLandCache.target;
     }
@@ -2270,11 +2323,16 @@ export class MapRenderer {
             // White on light styles and the page's dark on dark ones, flat or globe: a halo in the water's colour
             // would trace a blue outline over the land.
             const halo = this.style.mode === 'dark' ? this.style.page : '#ffffff';
+            // Origin-to-destination flows (not routes or tracks) drawn with heads or plain: no casing, heads only where
+            // few flows arrive (lines converging on a place already show where they go, and a pile of heads hides it), and
+            // either a fade from origin to destination (a busy map) or hollow rings at their origins (a map whose places
+            // are few enough to name). A taper or animation shows the way on its own and keeps its own drawing.
+            const plain = layer.type === 'flows' && (direction === 'arrow' || direction === 'none');
 
             // Flows start and end at places: a node dot at each, once per place, drawn under the lines.
             // Flows anchored to nodes are read far more accurately than ones fading into an area. A hub (the
             // place most flows share) gets a larger dot and a bold name, as editorial route maps do.
-            type Node = { x: number; y: number; color: string; dim: boolean; name: string; flows: number; volume: number };
+            type Node = { x: number; y: number; color: string; dim: boolean; name: string; flows: number; volume: number; starts: number };
             const nodes = new Map<string, Node>();
             const nodeKey = (point: ScreenPoint) => `${Math.round(point[0])},${Math.round(point[1])}`;
             if (flows) {
@@ -2285,8 +2343,9 @@ export class MapRenderer {
                         if (!point) return;
                         const key = nodeKey(point);
                         const dim = this.markState(model, mark).dim;
-                        const node = nodes.get(key) ?? { x: point[0], y: point[1], color: ink(mark), dim, name: mark.ends?.[index] ?? '', flows: 0, volume: 0 };
+                        const node = nodes.get(key) ?? { x: point[0], y: point[1], color: ink(mark), dim, name: mark.ends?.[index] ?? '', flows: 0, volume: 0, starts: 0 };
                         node.flows += 1;
+                        if (index === 0) node.starts += 1;
                         node.volume += Number(mark.sizeValue) || 1;
                         if (node.dim && !dim) Object.assign(node, { dim, color: ink(mark) });
                         nodes.set(key, node);
@@ -2295,6 +2354,7 @@ export class MapRenderer {
             }
             const ranked = Array.from(nodes.values()).sort((a, b) => b.flows - a.flows);
             const hub = ranked.length > 3 && ranked[0].flows >= 3 && ranked[0].flows > 2 * (ranked[1]?.flows ?? 0) ? ranked[0] : null;
+            const sparse = ranked.length <= NAMED_PLACES;
             const nodeRadius = (node: Node) => node === hub ? 4.5 : 2.6;
             const nodeStroke = (node: Node) => node === hub ? 1.5 : 1;
             // Where several flows arrive at one place, their heads stop on a ring round it and fan out, rather
@@ -2342,7 +2402,8 @@ export class MapRenderer {
                 const course = direction === 'taper' || direction === 'arrow' || !flows ? courseOf(mark) : null;
                 if (direction === 'taper') d = course ? taperPath(course.points, Math.max(1, model.size.size(mark.sizeValue))) : '';
                 else {
-                    if (course && direction === 'arrow' && !headless.has(mark.key)) arrow = fitArrow(course, model.size.size(mark.sizeValue), ringOf(mark), crowdOf(mark));
+                    const wantsHead = !plain || arrivingAt(mark) < RING_ARRIVALS;
+                    if (course && direction === 'arrow' && wantsHead && !headless.has(mark.key)) arrow = fitArrow(course, model.size.size(mark.sizeValue), ringOf(mark), crowdOf(mark));
                     // A line with a head ends at the head's base (a hair inside it), so the two read as one arrow.
                     if (arrow && course) d = course.upTo(arrow.cut);
                     else if (!flows && mark.line) d = path({ type: 'LineString', coordinates: mark.line } as never) ?? '';
@@ -2360,18 +2421,23 @@ export class MapRenderer {
             }).filter(item => item.d);
             // Small flows over large ones (Dent; Jenny et al. 2017), so the big ones never bury the rest.
             const sorted = lineData.sort((a, b) => model.size.size(b.mark.sizeValue) - model.size.size(a.mark.sizeValue));
+            const runs = new Map<string, ScreenPoint[]>();
             for (const item of sorted) {
                 if (this.markState(model, item.mark).hidden) continue;
                 const points = item.points.length ? item.points : courseOf(item.mark)?.points ?? [];
+                runs.set(item.mark.key, points);
                 if (points.length > 1) this.lineTraces.push({ points, half: Math.max(0.5, model.size.size(item.mark.sizeValue)) / 2 + 1 });
             }
-            // Lines stay nearly opaque, as most published flow maps draw them; crossings separate by a casing
-            // in the frame colour under each line, not by transparency. Only crowded maps fade (to 0.65): their widths already thin with their number.
-            const shown = sorted.filter(item => !this.markState(model, item.mark).hidden).length;
-            // A layer the author gives its own opacity is faded by that alone: the two would multiply to a muddy line.
-            const base = layer.opacity !== undefined ? 0.92 : Math.max(0.65, Math.min(0.92, 0.92 - 0.11 * Math.log2(Math.max(1, shown / 12))));
+            // Lines stay nearly opaque where they run alone, as most published flow maps draw them, and fade where they
+            // crowd, so a map scales with its density: each line's opacity follows how much line ink shares the cells it
+            // crosses (flowCrowding). A layer the author gives its own opacity is faded by that alone: the two would
+            // multiply to a muddy line.
+            const widths = new Map(sorted.map(item => [item.mark.key, Math.max(0.5, model.size.size(item.mark.sizeValue))]));
+            const crowding = layer.opacity !== undefined ? null : flowCrowding(runs, key => widths.get(key) ?? 0);
+            const baseOf = (mark: Mark) => crowding ? crowdOpacity(crowding.get(mark.key) ?? 0) : 0.92;
             // Dashed (animated) lines show the map through their gaps; a casing would fill them white.
-            const cased = direction !== 'taper' && direction !== 'animate';
+            // Plain flows take none: over a crowd of lines it turns them into pale tubes and hides the map under them.
+            const cased = direction !== 'taper' && direction !== 'animate' && !plain;
             // A line ending at its head ends square, flush with the head's base (a round end would show inside a
             // translucent head); corners stay round, as do lines without heads.
             const headed = new Map(sorted.map(item => [item.mark.key, !!item.arrow]));
@@ -2382,7 +2448,7 @@ export class MapRenderer {
                 .data(cased ? sorted.filter(item => !this.markState(model, item.mark).hidden && haloed(item.mark)) : [], item => item.mark.key)
                 .join('path').attr('class', 'df-map-casing').attr('fill', 'none').attr('stroke-linejoin', 'round')
                 .style('pointer-events', 'none').attr('stroke-linecap', item => cap(item.mark.key))
-                .attr('d', item => item.d).attr('stroke', halo).attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, base + 0.05))
+                .attr('d', item => item.d).attr('stroke', halo).attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, baseOf(item.mark) + 0.05))
                 // A hairline each side, never wider than the line itself: a thin line in a broad dark sleeve reads as dark.
                 .attr('stroke-width', item => {
                     const width = Math.max(0.5, model.size.size(item.mark.sizeValue));
@@ -2394,14 +2460,30 @@ export class MapRenderer {
             const ds = new Map(sorted.map(item => [item.mark.key, item.d]));
             const opacity = (mark: Mark) => {
                 const state = this.markState(model, mark);
-                return state.hidden ? 0 : state.dim ? 0.12 : state.selected ? 1 : base;
+                return state.hidden ? 0 : state.dim ? 0.12 : state.selected ? 1 : baseOf(mark);
             };
             const tapered = direction === 'taper';
+            // On a busy map, each plain flow fades in along its run, from origin to destination: where many lines meet,
+            // the strong ends show which way they go without a head on each.
+            const fades = plain && !sparse ? sorted.filter(item => !this.markState(model, item.mark).hidden && item.mark.at && item.mark.to) : [];
+            const fadeId = (mark: Mark) => `df-fade-${model.layer.id}-${mark.key}`.replace(/[^\w-]/g, '_');
+            const gradients = group.selectAll<SVGLinearGradientElement, { mark: Mark }>('linearGradient.df-map-fade').data(fades, item => item.mark.key)
+                .join(enter => enter.append('linearGradient').attr('class', 'df-map-fade').attr('gradientUnits', 'userSpaceOnUse'))
+                .attr('id', item => fadeId(item.mark))
+                .each(function (item) {
+                    const from = project(item.mark.at!);
+                    const to = project(item.mark.to!);
+                    const node = d3.select(this).attr('x1', from?.[0] ?? 0).attr('y1', from?.[1] ?? 0).attr('x2', to?.[0] ?? 0).attr('y2', to?.[1] ?? 0);
+                    node.selectAll('stop').data([0, 1]).join('stop').attr('offset', d => d).attr('stop-color', ink(item.mark))
+                        .attr('stop-opacity', d => d === 0 ? FADE_FROM : 1);
+                });
+            const faded = new Set(fades.map(item => item.mark.key));
+            gradients.lower();
             lines.attr('d', mark => ds.get(mark.key) ?? '')
                 // A taper is a filled outline; the other lines are strokes.
                 .attr('fill', mark => tapered ? ink(mark) : 'none').attr('fill-opacity', mark => tapered ? opacity(mark) : null)
                 // A taper's casing is a thin halo around its outline.
-                .attr('stroke', mark => tapered ? halo : ink(mark)).attr('paint-order', tapered ? 'stroke' : null)
+                .attr('stroke', mark => tapered ? halo : faded.has(mark.key) ? `url(#${fadeId(mark)})` : ink(mark)).attr('paint-order', tapered ? 'stroke' : null)
                 .attr('stroke-width', mark => tapered ? 1.5 : Math.max(0.5, model.size.size(mark.sizeValue)))
                 .attr('stroke-opacity', mark => opacity(mark))
                 .attr('stroke-dasharray', direction === 'animate' ? '6 9' : null)
@@ -2435,20 +2517,28 @@ export class MapRenderer {
                     if (point) marked.add(nodeKey(point));
                 }
             }
-            const dotted = Array.from(nodes).filter(([key, node]) => node === hub || (!marked.has(key) && (named(node) || !tipped.has(key))));
+            // Plain flows: on a busy map only the hub keeps a dot (the fade shows the ends); on a sparse one a hollow ring
+            // marks where flows start (as a track starts), and a named place no head reaches keeps a dot for its name.
+            const dotted = Array.from(nodes).filter(([key, node]) => node === hub || (!marked.has(key) && (plain
+                ? sparse && (node.starts > 0 || (named(node) && !tipped.has(key)))
+                : named(node) || !tipped.has(key))));
+            const hollow = (node: Node) => plain && node !== hub && node.starts > 0;
             // Two passes, as a road map draws its casings: the heads' halos, then the places' dots, then the heads,
             // so a halo parts an arrow from the ground but never cuts the dot it lands on.
-            const rims = group.selectAll<SVGPathElement, Headed>('path.df-map-arrow-halo').data(arrows.filter(item => haloed(item.mark)), item => item.mark.key)
+            const rims = group.selectAll<SVGPathElement, Headed>('path.df-map-arrow-halo').data(plain ? [] : arrows.filter(item => haloed(item.mark)), item => item.mark.key)
                 .join('path').attr('class', 'df-map-arrow-halo').style('pointer-events', 'none').attr('fill', 'none')
                 .attr('d', item => item.arrow!.sides).attr('stroke', halo).attr('stroke-width', 2).attr('stroke-linejoin', 'round')
-                .attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, base + 0.05));
+                .attr('stroke-opacity', item => this.markState(model, item.mark).dim ? 0.3 : Math.min(0.9, baseOf(item.mark) + 0.05));
             rims.order().each(function () { parent.appendChild(this); });
             // The places' dots over the lines' starts (a square start hides under its dot) and under the arrowheads.
             group.selectAll<SVGCircleElement, [string, Node]>('circle.df-map-node')
                 .data(dotted, ([key]) => key)
                 .join('circle').attr('class', 'df-map-node').style('pointer-events', 'none')
                 .attr('cx', ([, node]) => node.x).attr('cy', ([, node]) => node.y).attr('r', ([, node]) => nodeRadius(node))
-                .attr('fill', ([, node]) => node === hub ? this.style.text : node.color).attr('stroke', halo).attr('stroke-width', ([, node]) => nodeStroke(node))
+                .classed('df-map-start-ring', ([, node]) => hollow(node))
+                .attr('fill', ([, node]) => node === hub ? this.style.text : hollow(node) ? halo : node.color)
+                .attr('stroke', ([, node]) => hollow(node) ? node.color : halo)
+                .attr('stroke-width', ([, node]) => hollow(node) ? 1.3 : plain && node !== hub ? 0 : nodeStroke(node))
                 .attr('opacity', ([, node]) => node.dim ? 0.2 : 1)
                 .raise();
             const heads = group.selectAll<SVGPathElement, Headed>('path.df-map-arrow').data(arrows, item => item.mark.key)

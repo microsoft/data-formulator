@@ -8,36 +8,65 @@ from pathlib import Path
 from uuid import UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
+from apscheduler.triggers.base import BaseTrigger
+from apscheduler.triggers.combining import OrTrigger
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.interval import IntervalTrigger
 from jsonschema import Draft202012Validator
 
-from data_formulator.workflows.instances import RETIRED_SCHEDULE_KEYS, SCHEDULE_SCHEMA
+from data_formulator.workflows.instances import RETIRED_SCHEDULE_KEYS, SCHEDULE_SCHEMA, validate_schedule_window
 
 
 # The fields of a workflow's ``schedule:`` block that set when it runs; changing them moves the next run.
-TIMING = ("time", "weekdays", "timezone")
+TIMING = ("time", "weekdays", "timezone", "every", "unit", "start_time", "end_time", "day_of_month")
 
 
-def schedule_trigger(config: dict) -> CronTrigger:
+def _minutes(clock: str) -> int:
+    hour, minute = map(int, clock.split(":"))
+    return hour * 60 + minute
+
+
+def schedule_trigger(config: dict) -> BaseTrigger:
     """The trigger for a workflow's ``schedule:`` block (or an index row's config, which adds ``workflow`` and
     ``site``)."""
     block = {key: value for key, value in config.items() if key not in ("workflow", "site", *RETIRED_SCHEDULE_KEYS)}
     error = next(Draft202012Validator(SCHEDULE_SCHEMA).iter_errors(block), None)
     if error:
         raise ValueError(error.message)
-    hour, minute = config["time"].split(":")
+    validate_schedule_window(config)
     try:
         zone = ZoneInfo(config["timezone"])
     except (KeyError, ValueError) as exc:
         raise ValueError("Choose a valid IANA timezone.") from exc
-    return CronTrigger(hour=int(hour), minute=int(minute),
-                       day_of_week=",".join(str(day) for day in config["weekdays"]), timezone=zone)
+    days = ",".join(str(int(day)) for day in config.get("weekdays", range(7)))
+    if "every" not in config:
+        hour, minute = divmod(_minutes(config["time"]), 60)
+        return CronTrigger(hour=hour, minute=minute, day=config.get("day_of_month", "*"),
+                           day_of_week=days, timezone=zone)
+
+    step = int(config["every"]) * (60 if config["unit"] == "hours" else 1)
+    # An unrestricted period like five hours must not restart at midnight.
+    if "start_time" not in config and len(config.get("weekdays", range(7))) == 7 and 1440 % step:
+        return IntervalTrigger(minutes=step, start_date=datetime(2000, 1, 1, tzinfo=zone), timezone=zone)
+    start = _minutes(config.get("start_time", "00:00"))
+    end = _minutes(config.get("end_time", "23:59"))
+    # Group hours with identical minutes. A single cron expression would cross-multiply
+    # hours and minutes, e.g. 09:15, 10:45 would also run at 09:45 and 10:15.
+    hours_by_minutes: dict[tuple[int, ...], list[int]] = {}
+    for hour in range(start // 60, end // 60 + 1):
+        base = hour * 60
+        minutes = tuple(range((start - base) % step, min(60, end - base + 1), step))
+        if minutes:
+            hours_by_minutes.setdefault(minutes, []).append(hour)
+    triggers = [CronTrigger(hour=",".join(map(str, hours)), minute=",".join(map(str, minutes)),
+                            day_of_week=days, timezone=zone) for minutes, hours in hours_by_minutes.items()]
+    return triggers[0] if len(triggers) == 1 else OrTrigger(triggers)
 
 
 def next_occurrence(config: dict, after: datetime) -> str:
     if after.tzinfo is None:
         raise ValueError("Scheduling requires an aware timestamp.")
-    result = schedule_trigger(config).get_next_fire_time(None, after + timedelta(seconds=1))
+    result = schedule_trigger(config).get_next_fire_time(None, after.astimezone(timezone.utc) + timedelta(microseconds=1))
     if result is None:
         raise ValueError("No future occurrence.")
     return result.astimezone(timezone.utc).isoformat()
@@ -50,10 +79,19 @@ CATCH_UP_WINDOW = timedelta(hours=12)
 
 def latest_occurrence(config: dict, since: str, now: datetime) -> str:
     """The last occurrence at or before ``now``, counting from ``since`` (itself an occurrence)."""
-    latest = since
-    while datetime.fromisoformat(following := next_occurrence(config, datetime.fromisoformat(latest))) <= now:
-        latest = following
-    return latest
+    # After a long shutdown a minute schedule may have thousands of missed runs.
+    # Find the last due slot without replaying them all under the database lock.
+    trigger = schedule_trigger(config)
+    latest = datetime.fromisoformat(since)
+    upper = now.astimezone(timezone.utc)
+    while upper - latest >= timedelta(seconds=1):
+        probe = latest + (upper - latest) / 2
+        following = trigger.get_next_fire_time(None, probe)
+        if following is not None and following <= now:
+            latest = following.astimezone(timezone.utc)
+        else:
+            upper = probe
+    return latest.isoformat()
 
 
 def _same_timing(left: dict, right: dict) -> bool:

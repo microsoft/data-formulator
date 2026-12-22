@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import html
+import io
 import json
 import re
 import secrets
@@ -97,7 +98,7 @@ def share_image(share_id: str):
     found = shares.load(share_id) if shares.shares_available() else None
     if found is None:
         return Response("Share not found.", status=404, mimetype="text/plain")
-    return send_file(found[1], mimetype="image/png", max_age=86400)
+    return send_file(io.BytesIO(found[1]), mimetype="image/png", max_age=86400)
 
 
 @shares_bp.route("/s/<share_id>", methods=["GET"])

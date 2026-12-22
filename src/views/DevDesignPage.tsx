@@ -20,6 +20,7 @@ import uiScreenshot from './DevDesignPage.ui.png';
 import { fontSans, identText, ink, paper } from '../app/tokens';
 import type { DataFormulatorState } from '../app/dfSlice';
 import { LayerSketch, type LayerSketchKind } from './DevDesignSketch';
+import { formatStars, useStarCount } from '../app/githubStars';
 
 export const DW = 1740;
 export const DH = 1080;
@@ -270,27 +271,6 @@ export const Term: React.FC<{ children: React.ReactNode }> = ({ children }) => <
     color: INK, fontWeight: 500, whiteSpace: 'nowrap', textDecoration: 'underline', textDecorationThickness: '1px',
     textUnderlineOffset: '0.22em', textDecorationColor: ink(0.35),
 }}>{children}</Box>;
-/** GitHub star counts, fetched once per repo per page load (the public API allows 60 requests an hour). */
-const starCounts = new Map<string, Promise<number | null>>();
-const fetchStars = (repo: string) => {
-    if (!starCounts.has(repo)) {
-        starCounts.set(repo, fetch(`https://api.github.com/repos/${repo}`)
-            .then(res => res.ok ? res.json() : null)
-            .then(data => typeof data?.stargazers_count === 'number' ? data.stargazers_count : null, () => null));
-    }
-    return starCounts.get(repo)!;
-};
-const useStarCount = (repo: string) => {
-    const [stars, setStars] = useState<number | null>(null);
-    useEffect(() => {
-        let live = true;
-        fetchStars(repo).then(count => { if (live) setStars(count); });
-        return () => { live = false; };
-    }, [repo]);
-    return stars;
-};
-const formatStars = (n: number) => n < 1000 ? `${n}` : `${(n / 1000).toFixed(n < 10000 ? 1 : 0).replace(/\.0$/, '')}k`;
-
 /** A repo's star count after a thin divider; nothing until (or unless) GitHub answers. */
 export const Stars: React.FC<{ repo: string }> = ({ repo }) => {
     const stars = useStarCount(repo);

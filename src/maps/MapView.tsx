@@ -30,17 +30,18 @@ import { useTranslation } from 'react-i18next';
 
 import { colorUse, contextUses, sessionValueColors, solveCategoryColors, themeCategoryInk, type SessionCategoryColors } from '../app/categoryColors';
 import { resolvedChartTheme } from '../app/savedThemes';
-import { COUNTRY_DETAIL_SETS, countryDetail, loadGeoSet, type BoundaryNote, type GeoSet, type WorldBoundaries } from './geography';
+import { COUNTRY_DETAIL_SETS, countryDetail, geographySet, loadGeoSet, type BoundaryNote, type GeoSet, type WorldBoundaries } from './geography';
 import { legendExtent, MapLegend } from './MapLegend';
 import { packLegends } from './legendPack';
 import { readMapView, writeMapView } from './viewMemory';
-import { defaultWorldProjection, MapRenderer, textWidth, TILE_STYLES, viewProjection, type Hit, type Scene } from './MapRenderer';
+import { MapRenderer, textWidth, TILE_STYLES, type Hit, type Scene } from './MapRenderer';
+import { defaultWorldProjection, viewProjection } from './view';
 import { VECTOR_ATTRIBUTION } from './vectorTiles';
 import { buildLayer, controlDomain, initialParams, type LayerModel, type Mark, type Params } from './model';
 import { formatter, toNumber, type LegendModel } from './scales';
 import type { FieldAnnotation } from './semantics';
 import { frameBackground, themeInk, viewStyle } from './styles';
-import { isParamRef, streetTiles, type Control, type MapSpec, type Row, type TooltipField } from './spec';
+import { isParamRef, layerSwitchedOn, streetTiles, type Control, type MapSpec, type Row, type TooltipField } from './spec';
 import { bottomInset, chooseLayout, EDGE, fitWidths, panelTop, ROW_GAP, ROW_PADDING, rowFit, rowRoom, topRightPanelTop, TOGGLE_SPACE, WIDGET_WIDTH, WIDTH_RANGE, ZOOM_SPACE,
     type Box as PanelBox, type MapLayout, type Size } from './layout';
 import { ambientShadow, weight } from '../app/tokens';
@@ -376,8 +377,10 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         });
     }, [controlsKey, data]);
 
-    const layers = useMemo(() => spec.layers.map(layer => layerVisibility[layer.id] === undefined ? layer : { ...layer, visible: layerVisibility[layer.id] }),
-        [spec.layers, layerVisibility]);
+    // A layer its `when` switches off is hidden whatever the layers control says; otherwise the viewer's toggle wins.
+    const layers = useMemo(() => spec.layers.map(layer => !layerSwitchedOn(layer, params) ? { ...layer, visible: false }
+        : layerVisibility[layer.id] === undefined ? layer : { ...layer, visible: layerVisibility[layer.id] }),
+        [spec.layers, layerVisibility, params]);
     // Layers with a selectionFilter follow the selection in the layer they name.
     const linked = spec.layers.some(layer => layer.selectionFilter);
     const baseModels = useMemo(() => layers.map(layer => buildLayer(spec, layer, data, params, geoSets, null, context)), [spec, layers, data, params, geoSets, context]);
@@ -390,8 +393,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         ? layers.map((layer, index) => layer.selectionFilter?.layer === selectionRows.layerId ? buildLayer(spec, layer, data, params, geoSets, selectionRows, context) : baseModels[index])
         : baseModels, [selectionRows, baseModels, layers, spec, data, params, geoSets, context]);
     const basemap = useMemo(() => {
-        const name = spec.boundaries;
-        return name === 'none' ? null : geoSets[name === 'world' ? 'countries' : name] ?? null;
+        const name = geographySet(spec.boundaries);
+        return name ? geoSets[name] ?? null : null;
     }, [spec.boundaries, geoSets]);
     // A space's own world boundaries (the UN's): their notes show while the regions they are about are on the map.
     const boundarySet = basemap?.boundaries ? basemap : models.find(model => model.geoSet?.boundaries)?.geoSet ?? null;
@@ -755,7 +758,8 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         const zoomBox: PanelBox = zoom && zoom.width > 0
             ? [zoom.left - origin.left, zoom.top - origin.top, zoom.right - origin.left, zoom.bottom - origin.top].map(Math.round) as PanelBox
             : [size.width - EDGE - 34, size.height - bottomRight - reserveBottomRight - 170, size.width - EDGE, size.height - bottomRight - reserveBottomRight];
-        const scene: Scene = { view: spec.view, geography: basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion };
+        const scene: Scene = { view: spec.view, geography: basemap, models, selection: null, hidden: {}, highlight: null, interactive, fitVersion,
+            title: header ? [EDGE, 12, EDGE + header.width, 12 + header.height] : undefined };
         const next = chooseLayout({
             width: size.width, height: size.height, header, items, legend, stats, fixed: interactive ? [zoomBox] : [], creditLine: creditLines, reserveTopRight, bottomRight, pin,
             timelineOnly: rowOrder.length === 1 && rowOrder[0] === 'timeline',
@@ -814,7 +818,10 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
             if (!selected.length) return t('map.none');
             return selected.map(option => option.label ?? String(option.value)).join(', ');
         }
-        if (control.type === 'layers') return `${t('map.layers')} ${models.filter(model => model.layer.visible !== false).length}/${models.length}`;
+        if (control.type === 'layers') {
+            const toggled = models.filter(model => layerSwitchedOn(model.layer, params));
+            return `${t('map.layers')} ${toggled.filter(model => model.layer.visible !== false).length}/${toggled.length}`;
+        }
         return t('map.search');
     };
 
@@ -866,9 +873,11 @@ const MapViewBody: FC<MapViewProps & { projectionToggle?: ProjectionToggle }> = 
         <svg ref={svgRef} role="img" aria-label={spec.title ?? t('map.map')} style={{ position: 'absolute', inset: 0, touchAction: 'none' }} />
         <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
 
-        {/* Only the title's line shares the top with the host's buttons; the subtitle below them runs the full width. */}
+        {/* Only the title's line shares the top with the host's buttons; the subtitle below them runs the full width. A soft
+            wash of the map's background keeps the words readable over whatever the fit could not move off them. */}
         {panels && (spec.title || spec.subtitle) && <Box ref={headerRef} data-map-header data-map-obstacle sx={{ position: 'absolute', top: 12, left: 16, width: 'fit-content',
-            maxWidth: 'calc(100% - 32px)', pointerEvents: 'none' }}>
+            maxWidth: 'calc(100% - 32px)', pointerEvents: 'none', borderRadius: '6px',
+            bgcolor: alpha(style.background, 0.72), boxShadow: `0 0 10px 6px ${alpha(style.background, 0.72)}` }}>
             {spec.title && <Typography component="h2" sx={{ fontSize: '1.05rem', fontWeight: 650, color: titleInk?.primary ?? 'text.primary', lineHeight: 1.3,
                 maxWidth: reserveTopRight && size.width ? size.width - 16 - reserveTopRight : undefined,
                 fontFamily: titleInk?.font, letterSpacing: '-0.005em', textShadow: titleHalo }}>{spec.title}</Typography>}
@@ -1294,7 +1303,8 @@ const ControlWidget: FC<{
         </Labeled>;
     }
     if (control.type === 'layers') {
-        return <LayersControl label={label || t('map.layers')} models={models} onToggle={onLayerToggle} />;
+        // Layers a switch has turned off are the switch's to show, not the viewer's.
+        return <LayersControl label={label || t('map.layers')} models={models.filter(model => layerSwitchedOn(model.layer, params))} onToggle={onLayerToggle} />;
     }
     if (control.type === 'search') {
         const targets = models.filter(model => !control.layer || model.layer.id === control.layer)

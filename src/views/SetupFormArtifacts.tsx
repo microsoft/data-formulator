@@ -40,7 +40,7 @@ import { openSessionInNewTab } from '../app/sessionTabs';
 import { notifyWorkspaceFilesChanged } from '../app/workspaceService';
 import { notifySetupChanged } from '../app/setupFiles';
 import type { ScheduleConfig, ScheduleFormArtifact, SessionsFormArtifact, SetupFormTarget, TextTurn, WorkflowFormArtifact } from '../components/ComponentType';
-import { availableModel, defaultScheduleConfig, ScheduleChanges, scheduleCadence, scheduleFacts, schedulingAvailable as fetchSchedulingAvailable, workflowApi,
+import { availableModel, defaultScheduleConfig, mergeSchedule, ScheduleChanges, scheduleCadence, scheduleFacts, scheduleReady, schedulingAvailable as fetchSchedulingAvailable, workflowApi,
     WorkflowSetup, RunInputs, workflowSetupContentSx } from './WorkflowSchedules';
 import { executeWorkflow } from './WorkflowPanel';
 import { weight } from '../app/tokens';
@@ -97,7 +97,8 @@ const scheduleChange = (before?: Partial<ScheduleConfig>, after?: Partial<Schedu
     if (!before) return 'added';
     if ((before.enabled !== false) !== (after.enabled !== false)) return after.enabled === false ? 'paused' : 'resumed';
     const same = (keys: (keyof ScheduleConfig)[]) => keys.every(key => JSON.stringify(before[key]) === JSON.stringify(after[key]));
-    return same(['time', 'weekdays', 'timezone', 'setup', 'model_id', 'auto_approve', 'language', 'max_retries']) ? null : 'changed';
+    return same(['time', 'weekdays', 'every', 'unit', 'start_time', 'end_time', 'day_of_month',
+        'timezone', 'setup', 'model_id', 'auto_approve', 'language', 'max_retries']) ? null : 'changed';
 };
 
 type SessionItem = SessionsFormArtifact['sessions']['items'][number];
@@ -274,13 +275,13 @@ export const WorkflowFormArtifactView: React.FC<{
     // What saving writes: the proposal, over the schedule it revises, over the defaults; a model the server has.
     const scheduleConfig: ScheduleConfig = (() => {
         const defaults = defaultScheduleConfig(models, selectedModelId, definition.parameters);
-        const merged: ScheduleConfig = { ...defaults, ...target?.schedule, ...proposedSchedule,
+        const merged: ScheduleConfig = { ...mergeSchedule(mergeSchedule(defaults, target?.schedule), proposedSchedule),
             setup: { parameters: { ...defaults.setup!.parameters, ...proposedSchedule?.setup?.parameters },
                 instructions: proposedSchedule?.setup?.instructions || '' } };
         return { ...merged, model_id: availableModel(merged.model_id, models, selectedModelId) };
     })();
     const scheduling = scheduleOn && schedulingAvailable === true;
-    const scheduleIncomplete = scheduling && (!scheduleConfig.weekdays.length || !scheduleConfig.model_id);
+    const scheduleIncomplete = scheduling && !scheduleReady(scheduleConfig);
     const change = target ? scheduleChange(target.schedule, proposedSchedule) : null;
     const generation = useRef(0);
     useEffect(() => { generation.current += 1; return () => { generation.current += 1; }; }, [workspaceId, id]);

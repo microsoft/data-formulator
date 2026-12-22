@@ -148,13 +148,20 @@ class TestPublicListingSecurity:
 # ---------------------------------------------------------------------------
 
 class TestCustomProvider:
-    @patch.dict(os.environ, SAMPLE_ENV, clear=True)
+    @patch.dict(os.environ, {"TOGETHER_ENDPOINT": "openai", "TOGETHER_API_KEY": "k",
+                             "TOGETHER_API_BASE": "https://api.together.xyz/v1", "TOGETHER_MODELS": "llama-4"}, clear=True)
     def test_custom_provider_uses_explicit_endpoint(self):
-        """deepseek is not in BUILTIN_PROVIDERS, so it reads DEEPSEEK_ENDPOINT."""
-        registry = ModelRegistry()
-        config = registry.get_config("global-deepseek-deepseek-chat")
+        """together is not in BUILTIN_PROVIDERS, so it reads TOGETHER_ENDPOINT."""
+        config = ModelRegistry().get_config("global-together-llama-4")
         assert config is not None
         assert config["endpoint"] == "openai"
+
+    @patch.dict(os.environ, SAMPLE_ENV, clear=True)
+    def test_deepseek_is_builtin_and_keeps_its_configured_base(self):
+        """DeepSeek became a built-in provider; an older DEEPSEEK_* setup still resolves, now as itself."""
+        config = ModelRegistry().get_config("global-deepseek-deepseek-chat")
+        assert config is not None
+        assert (config["endpoint"], config["api_base"]) == ("deepseek", "https://api.deepseek.com/v1")
 
     @patch.dict(os.environ, SAMPLE_ENV, clear=True)
     def test_builtin_provider_uses_own_name_as_endpoint(self):

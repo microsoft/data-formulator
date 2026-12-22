@@ -63,7 +63,7 @@ def loader(monkeypatch):
     instance.calls = []
     instance.pages = []
 
-    def get(url, params=None, timeout=None, headers=None):
+    def get(method, url, params=None, timeout=None, headers=None, **_kwargs):
         instance.calls.append((url, params, headers))
         path = url.removeprefix(_ORG + "/api/data/v9.2/")
         if path == "EntityDefinitions":
@@ -82,8 +82,25 @@ def loader(monkeypatch):
             payload = instance.pages.pop(0)
         return SimpleNamespace(status_code=200, headers={}, json=lambda: payload)
 
-    monkeypatch.setattr(instance._session, "get", get)
+    monkeypatch.setattr(instance._session, "request", get)
     return instance
+
+
+def test_request_refuses_a_redirect_to_a_metadata_host(loader, monkeypatch):
+    calls = []
+
+    def request(method, url, params=None, headers=None, timeout=None, **_kwargs):
+        calls.append(url)
+        return SimpleNamespace(
+            status_code=302,
+            headers={"Location": "http://169.254.169.254/latest/meta-data/"},
+            json=lambda: {},
+        )
+
+    monkeypatch.setattr(loader._session, "request", request)
+    with pytest.raises(ValueError):
+        loader._request("WhoAmI")
+    assert len(calls) == 1
 
 
 def test_catalog_titles_tables_by_display_name(loader):

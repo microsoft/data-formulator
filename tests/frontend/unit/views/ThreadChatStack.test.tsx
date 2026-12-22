@@ -118,10 +118,20 @@ it('marks a stopped run with a Stopped chip that stays when the user sends on fr
         prompt: 'Get gas prices', createdAt: 1 } as TextTurn));
     store.dispatch(dfActions.createDraftNode({ id: 'run', displayId: 'run', parentNodeId: 'ask', parentTableId: 'ask',
         source: [], interaction: [], actionId: 'run' }));
+    const toolCalls = [
+        { id: 'one', tool: 'mcp_call', args: { purpose: 'Find prices', server: 'Edge' }, status: 'completed' as const, output: '5 rows' },
+        { id: 'two', tool: 'mcp_call', args: { purpose: 'Read prices', server: 'Edge' }, status: 'interrupted' as const },
+    ];
+    store.dispatch(dfActions.updateDraftRunningPlan({ draftId: 'run', plan: '', toolCalls,
+        progressSteps: [{ id: 'legacy', kind: 'tool', label: 'Checked sources', status: 'completed' }] }));
     store.dispatch(dfActions.updateDeriveStatus({ nodeId: 'run', status: 'interrupted' }));
     const first = renderThread();
     expect(screen.getByText('Stopped')).toBeInTheDocument();
     expect(screen.queryByText('Exploration cancelled')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open in chat' })).toBeNull();
+    expect(screen.getByText('Checked sources')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Find prices · Edge' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Read prices · Edge' })).toBeVisible();
     fireEvent.click(screen.getByText('Stopped'));
     expect(store.getState().focusedId).toEqual({ type: 'draft', draftId: 'run' });
     first.unmount();
@@ -129,14 +139,19 @@ it('marks a stopped run with a Stopped chip that stays when the user sends on fr
     // Sending on replaces the stopped run's draft; the message it sent keeps the mark.
     act(() => {
         store.dispatch(dfActions.removeDraftNode('run'));
+        store.dispatch(dfActions.addTextTurn({ kind: 'text', id: 'work', displayId: 'work', textKind: 'explain', content: '',
+            parentNodeId: 'ask', toolCalls, createdAt: 2 }));
         store.dispatch(dfActions.addTextTurn({ kind: 'text', id: 'next', displayId: 'next', textKind: 'explain', content: '',
-            prompt: 'continue', parentNodeId: 'ask', afterStop: true, createdAt: 2 } as TextTurn));
+            prompt: 'continue', parentNodeId: 'work', afterStop: true, createdAt: 3 } as TextTurn));
     });
     const second = renderThread();
     const chip = document.querySelector('[data-thread-item^="stopped-before-next"]');
     const message = document.querySelector('[data-thread-item="textturn-prompt-next-0"]');
     expect(chip).toBeInTheDocument();
     expect(chip!.compareDocumentPosition(message!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open in chat' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Find prices · Edge' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Read prices · Edge' })).toBeVisible();
     second.unmount();
 });
 

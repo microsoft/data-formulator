@@ -23,8 +23,13 @@ taken before it.
   `#c8cdd5`; anchors `#5b6576`. Text `#161a22` / `#4a5363` / `#8a93a3`.
 - **Type**: meta voice (section labels, counts, kinds, session group headers) in Roboto Mono, uppercase, tracked
   0.04em at 0.92×; identifiers (fields, models, table headers) in mono, never re-cased; no italics.
-- **Thread**: rail steps drawn as sharp glyphs by kind (`SharpGlyphs.tsx`): the user's in the user colour, authored
+- **Domain icons**: both looks share the drawings in `SharpGlyphs.tsx` across thread, workspace, tabs, canvas and menus.
+  Outlines use Lucide's stroke ratio (1 unit on a 12-unit grid) with sharp corners.
+  `icons.tsx` resolves chart families and file types. Ordinary files keep Seti icons; connector setup keeps provider icons.
+- **Thread**: rail steps use the shared glyphs by kind: the user's in the user colour, authored
   reports/apps/maps in secondary, the rest in primary, all muted off the focused chain. Live steps keep their icons.
+  App and map cards reuse small pictures from settled canvas or agent renders. These stay in memory per workspace
+  and file version. Until a picture is available the card shows a layout or map outline, without running the app.
   Selection is a 1px outline, a 2px left rule and a 6% wash.
 - **Canvas**: framed (section line), with faint 24px dots in place of soft's grid.
 - **Apps**: HTML apps get the look's kit variables; React board apps take their corners from the outer theme and

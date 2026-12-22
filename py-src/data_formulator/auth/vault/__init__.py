@@ -13,6 +13,11 @@ Key resolution (first match wins):
 database is created, and credentials last only for the session. It is the
 default under ``DISABLE_DATABASE``; set ``CREDENTIAL_VAULT=local`` to keep it.
 
+With a remote state store (``DF_STATE_STORE=azure_blob``) the vault keeps
+one encrypted entry per credential in that store instead of
+``credentials.db``, and needs ``CREDENTIAL_VAULT_KEY``: no key file is
+generated.
+
 For local single-user mode the vault is **zero-config**: a Fernet key is
 auto-generated on first access and persisted to the data directory.  Server
 admins who want deterministic keys (e.g. for Docker volume mounts) can set
@@ -97,6 +102,30 @@ def _demo_preset() -> bool:
         return False
 
 
+def _remote_vault() -> Optional[CredentialVault]:
+    """The vault in a remote state store (``DF_STATE_STORE=azure_blob``).
+
+    Its key must come from ``CREDENTIAL_VAULT_KEY``: a key generated on this server's disk is lost
+    on the next redeploy, and stored beside the credentials it would protect nothing.
+    """
+    global _vault
+    key = os.environ.get("CREDENTIAL_VAULT_KEY", "").strip()
+    if not key:
+        logger.error("Credential vault disabled: DF_STATE_STORE keeps credentials remotely, "
+                     "which needs CREDENTIAL_VAULT_KEY set (a generated key would not survive a redeploy).")
+        return None
+    try:
+        from data_formulator.state_store import get_state_store
+        from .store_vault import StoreCredentialVault
+
+        _vault = StoreCredentialVault(get_state_store(), key)
+    except Exception:
+        logger.error("Credential vault disabled: the state store could not be opened.", exc_info=True)
+        return None
+    logger.info("Credential vault initialized: state store")
+    return _vault
+
+
 def get_credential_vault() -> Optional[CredentialVault]:
     """Return the global :class:`CredentialVault` singleton.
 
@@ -114,6 +143,12 @@ def get_credential_vault() -> Optional[CredentialVault]:
         # Deployments that keep no credentials (e.g. a public demo) need no key or database on disk.
         logger.info("Credential vault disabled (CREDENTIAL_VAULT=%s)", vault_type)
         return None
+
+    if vault_type == "local":
+        from data_formulator.state_store import state_backend
+
+        if state_backend() != "local":
+            return _remote_vault()
 
     home = get_data_formulator_home()
     key = _resolve_key(home)

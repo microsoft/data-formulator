@@ -87,8 +87,11 @@ def test_configure_skill_carries_the_canonical_definition_schema():
     # Workflow files follow the authored schema, given in the skill as JSON.
     assert json.dumps(authored_definition_schema(), ensure_ascii=False, separators=(",", ":")) in body
     # A draft's schedule may leave the machine's values for the form; a saved file has them.
-    assert authored_definition_schema()["properties"]["schedule"]["required"] == ["time", "weekdays"]
-    assert WORKFLOW_DEFINITION_SCHEMA["properties"]["schedule"]["required"] == ["time", "weekdays", "timezone", "model_id"]
+    draft = Draft202012Validator(authored_definition_schema()["properties"]["schedule"])
+    saved = Draft202012Validator(WORKFLOW_DEFINITION_SCHEMA["properties"]["schedule"])
+    for cadence in ({"time": "09:00", "weekdays": [0]}, {"every": 3, "unit": "hours"}, {"time": "08:00", "day_of_month": 1}):
+        assert draft.is_valid(cadence) and not saved.is_valid(cadence)
+        assert saved.is_valid({**cadence, "timezone": "UTC", "model_id": "model"})
     assert "parameters" in WORKFLOW_DEFINITION_SCHEMA["properties"]
     adaptation = next(spec for spec in TOOLS if spec["function"]["name"] == "adapt_plan")
     assert adaptation["function"]["parameters"]["properties"]["steps"]["items"] == WORKFLOW_STEP_SCHEMA

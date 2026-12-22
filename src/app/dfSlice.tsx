@@ -10,7 +10,7 @@ import { Message } from '../views/MessageSnackbar';
 import { getChartTemplate, getChartChannels } from "../components/ChartTemplates"
 import { vlAdaptChart, vlRecommendEncodings } from 'flint-chart';
 import { DF_STATE_VERSION, migrateState } from './stateMigrations';
-import { applyAuthoredSemantics, mergeInferredSemantics, normalizeFieldAnnotation } from './fieldSemantics';
+import { applyAuthoredSemantics, inheritSourceScales, mergeInferredSemantics, normalizeFieldAnnotation } from './fieldSemantics';
 import { sameAssignment, savedAssignment, sessionPins, type CategoryAssignment, type SessionCategoryColors } from './categoryColors';
 import { getDataTable } from '../views/ChartUtils';
 import { getUrls, computeContentHash } from './utils';
@@ -151,7 +151,6 @@ export interface ModelConfig {
     display_name?: string;
     endpoint: string;
     model: string;
-    small_model?: string;
     /** Thinking level for analysis and workflow agents; unset uses each agent's default. */
     reasoning_effort?: 'low' | 'medium' | 'high';
     api_key?: string;
@@ -568,6 +567,13 @@ export interface DataFormulatorState {
     starterQuestionsStatus: { [tableId: string]: 'idle' | 'loading' | 'error' };
 }
 
+function readStoredSelectedModelId(): string | undefined {
+    try {
+        return localStorage.getItem('df_selected_model') || undefined;
+    } catch { /* localStorage unavailable */ }
+    return undefined;
+}
+
 // Define the initial state using that type
 const initialState: DataFormulatorState = {
     __stateVersion: DF_STATE_VERSION,
@@ -575,7 +581,7 @@ const initialState: DataFormulatorState = {
     identity: { type: 'browser', id: getBrowserId() },
     globalModels: [],
     models: [],
-    selectedModelId: localStorage.getItem('df_selected_model') || undefined,
+    selectedModelId: readStoredSelectedModelId(),
     testedModels: [],
 
     inputTables: [],
@@ -1313,11 +1319,14 @@ function freshSessionState(
 const interruptProgressSteps = (steps?: ProgressStep[]): ProgressStep[] | undefined => steps?.map(step =>
     step.status === 'running' ? { ...step, status: 'interrupted' } : step);
 
+const interruptToolCalls = (calls?: ToolCall[]): ToolCall[] | undefined =>
+    calls?.map(call => call.status === 'running' ? { ...call, status: 'interrupted' } : call);
+
 const interruptTurnProgress = (turn: TextTurn): TextTurn => ({
     ...turn,
     progressSteps: interruptProgressSteps(turn.progressSteps),
     executions: turn.executions?.map(execution => execution.status === 'running' ? { ...execution, status: 'interrupted' } : execution),
-    toolCalls: turn.toolCalls?.map(call => call.status === 'running' ? { ...call, status: 'interrupted' } : call),
+    toolCalls: interruptToolCalls(turn.toolCalls),
 });
 
 /** A run cut off by the reload takes the focus, so its retry is at hand. */
@@ -1504,7 +1513,7 @@ export const dataFormulatorSlice = createSlice({
                 workspaceItemOrder: Array.isArray(saved.workspaceItemOrder)
                     ? saved.workspaceItemOrder.filter((key: unknown) => typeof key === 'string') : [],
                 workspaceTitle: typeof saved.workspaceTitle === 'string' && saved.workspaceTitle.trim() ? saved.workspaceTitle : null,
-                tableSemantics: saved.tableSemantics || [],
+                tableSemantics: inheritSourceScales(saved.tableSemantics || [], saved.derivedTables || []),
                 categoryColors: savedAssignment(saved.categoryColors),
                 draftNodes: (saved.draftNodes || []).map((node: DraftNode) => {
                     // Mark any running/clarifying drafts as interrupted (SSE connection lost)
@@ -1516,6 +1525,7 @@ export const dataFormulatorSlice = createSlice({
                                 status: 'interrupted' as const,
                                 writing: undefined,
                                 progressSteps: interruptProgressSteps(node.derive.progressSteps),
+                                toolCalls: interruptToolCalls(node.derive.toolCalls),
                                 trigger: {
                                     ...node.derive.trigger,
                                     interaction: [
@@ -1847,6 +1857,7 @@ export const dataFormulatorSlice = createSlice({
             const fields = applyAuthoredSemantics(index >= 0 ? state.tableSemantics[index].fields : {}, action.payload.fields);
             if (index >= 0) state.tableSemantics[index] = { tableId: action.payload.tableId, fields };
             else state.tableSemantics.push({ tableId: action.payload.tableId, fields });
+            state.tableSemantics = inheritSourceScales(state.tableSemantics, state.derivedTables);
         },
         extendTableWithNewFields: (state, action: PayloadAction<{tableId: string, columnName: string, values: any[], previousName: string | undefined, parentIDs: string[]}>) => {
             // extend the existing extTable with new columns from the new table
@@ -2257,11 +2268,12 @@ export const dataFormulatorSlice = createSlice({
                 ];
             }
         },
-        updateDraftRunningPlan: (state, action: PayloadAction<{ draftId: string; plan: string; progressSteps?: ProgressStep[] }>) => {
+        updateDraftRunningPlan: (state, action: PayloadAction<{ draftId: string; plan: string; progressSteps?: ProgressStep[]; toolCalls?: ToolCall[] }>) => {
             const draft = state.draftNodes.find(d => d.id === action.payload.draftId);
             if (draft?.derive) {
                 draft.derive.runningPlan = action.payload.plan;
                 draft.derive.progressSteps = action.payload.progressSteps;
+                draft.derive.toolCalls = action.payload.toolCalls;
             }
         },
         updateDraftSources: (state, action: PayloadAction<{ draftId: string; source: string[]; inputSources?: ComputationInputSource[] }>) => {
@@ -2321,6 +2333,7 @@ export const dataFormulatorSlice = createSlice({
             draft.parentNodeId = action.payload.parentNodeId;
             draft.derive.runningPlan = undefined;
             draft.derive.progressSteps = [];
+            draft.derive.toolCalls = undefined;
         },
         /** Add or update one tool call on an agent message (tool calls are sub-items of the message, design-docs/58 rule 4). */
         upsertTurnExecution: (state, action: PayloadAction<{ turnId: string; execution?: TerminalExecution; toolCall?: ToolCall }>) => {
@@ -2760,6 +2773,7 @@ export const dataFormulatorSlice = createSlice({
                                 runningPlan: undefined,
                                 writing: undefined,
                                 progressSteps: interruptProgressSteps(node.derive.progressSteps),
+                                toolCalls: interruptToolCalls(node.derive.toolCalls),
                                 trigger: {
                                     ...node.derive.trigger,
                                     interaction: [
@@ -2836,6 +2850,7 @@ export const dataFormulatorSlice = createSlice({
                 const info = { tableId, fields: mergeInferredSemantics(table.names, inferredFields, existingFields) };
                 if (existingIndex >= 0) state.tableSemantics[existingIndex] = info;
                 else state.tableSemantics.push(info);
+                state.tableSemantics = inheritSourceScales(state.tableSemantics, state.derivedTables);
             }
         })
         .addCase(fetchColumnStats.fulfilled, (state, action) => {

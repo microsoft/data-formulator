@@ -8,7 +8,7 @@ import { colorScale, jenksBreaks, sizeScale, skewedBreaks } from '../../../../sr
 import { mapGeoFiles, mapTables, parseMapSpec, type MapSpec } from '../../../../src/maps/spec';
 import { sampleMaps } from '../../../../src/maps/samples';
 import { compileTemplate } from '../../../../src/maps/templates';
-import { viewProjection } from '../../../../src/maps/MapRenderer';
+import { viewProjection } from '../../../../src/maps/view';
 import { paintLineStreets, placeNameExpression, scaleWidth, PLACE_RANKS, quietPlaceNames, vectorCamera, WATER_NAME_ZOOM, waterNamesWhenNear } from '../../../../src/maps/vectorTiles';
 
 const spec = (body: Record<string, unknown>): MapSpec => {
@@ -30,10 +30,13 @@ describe('map spec', () => {
         const { errors } = parseMapSpec(JSON.stringify({
             data: { d: { values: [] } },
             layers: [{ type: 'regions', data: 'd' }, { type: 'points', data: 'nope', lon: 'x', lat: 'y' },
-                { type: 'bubbles', data: 'd', key: 'k', color: { field: { param: 'metric' } } }],
+                { type: 'bubbles', data: 'd', key: 'k', color: { field: { param: 'metric' } } },
+                { type: 'bubbles', data: 'd', key: 'k', when: { param: 'other' } }, { type: 'bubbles', data: 'd', key: 'k', when: { param: 'gone', in: [1] } }],
             controls: [{ type: 'select', param: 'other' }],
         }));
         expect(errors).toEqual(expect.arrayContaining([
+            expect.stringMatching(/when needs param and in/),
+            expect.stringMatching(/param "gone", which no control defines/),
             expect.stringMatching(/regions need key/),
             expect.stringMatching(/reads data "nope"/),
             expect.stringMatching(/param "metric", which no control defines/),
@@ -58,9 +61,31 @@ describe('map spec', () => {
             .toEqual({ borders: false, style: 'atlas' });
         // An earlier US-counties map keeps its regions on counties.
         const counties = spec({ view: { geography: 'us-counties' }, data: { d: { values: [] } }, layers: [{ type: 'regions', data: 'd', key: 'fips' }] });
-        expect(counties.view).toEqual({ area: ['USA'] });
+        expect(counties.view).toEqual({ boundaries: 'us-counties' });
         expect(counties.layers[0].geo).toBe('us-counties');
         expect(counties.boundaries).toBe('us-counties');
+    });
+
+    it('fits legacy US basemaps to data unless a whole geography or specific area was requested', () => {
+        const us = (extra: object) => spec({ view: { basemap: 'us-states', ...extra }, data: {}, layers: [] });
+        expect(us({}).view.area).toBeUndefined();
+        expect(us({}).boundaries).toBe('us-states');
+        expect(viewProjection(us({}).view)).toBe('albersUsa');
+        expect(viewProjection(us({ projection: 'mercator' }).view)).toBe('mercator');
+        expect(us({ fit: 'basemap' }).view.area).toEqual(['USA']);
+        expect(us({ fit: 'geography' }).view.area).toEqual(['USA']);
+        expect(us({ area: ['US-WA'] }).view.area).toEqual(['US-WA']);
+    });
+
+    it('reads all US point-map formats into the same data-fitted view before compiling the template', () => {
+        const points = (view: object) => spec({ template: 'points', view, data: { table: 'hikes' }, encoding: { lat: 'lat', lon: 'lon' } });
+        const canonical = points({ boundaries: 'us-states' });
+        expect(points({ basemap: 'us-states' })).toEqual(canonical);
+        expect(points({ borders: 'us-states' })).toEqual(canonical);
+        expect(requiredGeoSets(canonical)).toEqual(['us-states']);
+        const hidden = points({ boundaries: 'us-states', borders: false });
+        expect(hidden.boundaries).toBe('none');
+        expect(viewProjection(hidden.view)).toBe('albersUsa');
     });
 
     it('isolates a few places: the area picks the boundaries, the projection, and which regions are in it', () => {

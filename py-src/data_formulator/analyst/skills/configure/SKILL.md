@@ -144,8 +144,8 @@ check results.
 
 ## Schedules
 
-A workflow can run unattended in a new session at a time of day on selected
-weekdays. Its schedule is the `schedule` field of its definition; there is no
+A workflow can run unattended at an interval, on selected days or monthly.
+Its schedule is the `schedule` field of its definition; there is no
 separate schedule object. `list_files` with path `workflows://` shows each
 workflow's path, parameters, and schedule (cadence, next run or paused, and the
 latest runs' results); its file holds the `schedule` block itself.
@@ -163,9 +163,19 @@ latest runs' results); its file holds the `schedule` block itself.
   a new workflow file from its definition with `schedule`; the user saves it as
   their own copy.
 
-Translate everyday cadence into `time` (24-hour `HH:MM`) and `weekdays`
-(0=Monday … 6=Sunday): "every weekday morning" is weekdays 0-4, "daily" is all
-seven. Leave out `timezone`, `model_id`, and `language` unless the user names
+Write one cadence directly into the proposal. Use quoted 24-hour `HH:MM` times and 0=Monday … 6=Sunday.
+
+- Hourly: `schedule: {every: 1, unit: hours}`. If earlier turns said intervals were unsupported
+  or suggested one copy per hour, correct that advice and edit the original draft in place.
+  Never invent a placeholder `model_id` or copy one from another workflow.
+- Every 3 hours: `schedule: {every: 3, unit: hours}`. Every 30 minutes: `schedule: {every: 30, unit: minutes}`.
+  No `time` here. Optionally restrict to `weekdays` and/or a same-day window, including both endpoints:
+  `schedule: {every: 2, unit: hours, weekdays: [0,1,2,3,4], start_time: "09:00", end_time: "17:00"}`.
+  A window starts the cadence anew each selected day. Do not create multiple schedules.
+- Daily or weekly: `schedule: {time: "09:00", weekdays: [0,1,2,3,4]}` for weekday mornings, all seven for daily.
+- Monthly: `schedule: {time: "09:00", day_of_month: 1}`. Months without that date are skipped.
+
+When changing cadence, remove fields from the old cadence. Leave out `timezone`, `model_id`, and `language` unless the user names
 them (keep an existing schedule's values); the form fills them in from the
 user's timezone, selected model, and app language. Fill required workflow
 parameters in `setup.parameters` from the conversation, and leave unknown ones

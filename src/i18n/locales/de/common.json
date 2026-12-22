@@ -120,12 +120,15 @@
     "colorTheme": "Farbthema",
     "defaultChartTheme": "Standard-Diagrammthema",
     "defaultChartThemeHint": "Thema für neu erstellte Diagramme. Pro Diagramm über die Diagramm-Symbolleiste änderbar.",
+    "sectionCharts": "Diagramme",
+    "sectionData": "Daten & Agent",
+    "defaultChartSize": "Standard-Diagrammgröße",
     "displaySize": "Anzeigegröße",
     "displaySizeAuto": "Automatisch",
     "displaySizeSmall": "Klein",
     "displaySizeMedium": "Mittel",
     "displaySizeLarge": "Groß",
-    "displaySizeHint": "Automatisch folgt der Fensterbreite. Wählen Sie eine Größe, um sie festzulegen.",
+    "displaySizeHint": "Automatisch wählt eine Größe passend zum Bildschirm. Mit Strg/⌘ + oder − weiter zoomen.",
     "contrast": "Darstellung",
     "contrastSoft": "Weich",
     "contrastSharp": "Scharf",
@@ -154,7 +157,7 @@
     "demoBannerCta": "Installationsanleitung",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "Zuerst",
-    "modelTip": "Modelle mit starken Programmier- und multimodalen Fähigkeiten bieten die beste Erfahrung mit Data Formulator."
+    "modelTip": "Modelle wie GPT Sol oder Claude Sonnet sind ein guter Ausgangspunkt mit ausgewogener Qualität und Geschwindigkeit."
   },
   "footer": {
     "privacyCookies": "Datenschutz & Cookies",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "Versuch fehlgeschlagen: {{reason}}",
       "chartFailed": "Diagrammversuch fehlgeschlagen: {{reason}}",
+      "connectingSource": "Verbindung zu {{name}} wird hergestellt…",
+      "indexingSource": "Katalog von {{name}} wird gelesen…",
       "stillWaiting": "Warte noch auf das Modell ({{seconds}} s)...",
       "designingChart": "Diagramm wird entworfen...",
       "writingCode": "Python-Code wird geschrieben...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} Zeilen · {{columns}} Spalten",
     "addMoreData": "Weitere Daten zum Arbeitsbereich hinzufügen",
     "mentionTable": "Eine Tabelle zum Kontext hinzufügen (@)",
+    "mentionInContext": "im Kontext",
+    "mentionNoMatch": "Keine passenden Tabellen",
+    "mentionNoTables": "Noch keine Tabellen",
+    "mentionGroup": {
+      "view": "angezeigt",
+      "lineage": "Quelle hiervon",
+      "thread": "dieser Thread",
+      "source": "Quelle",
+      "derived": "abgeleitet"
+    },
     "searchTables": "Tabellen suchen...",
     "noMoreTables": "Keine weiteren Tabellen verfügbar",
     "getIdeaSuggestions": "Ideenvorschläge abrufen",
@@ -831,15 +846,7 @@
     "ssoErrorGeneric": "SSO-Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut oder kontaktieren Sie Ihren Administrator.",
     "sessionExpired": "Sitzung abgelaufen. Bitte melden Sie sich erneut an.",
     "silentRenewFailed": "Hintergrundaktualisierung des Tokens fehlgeschlagen. Weiterleitung zur Anmeldung…",
-    "migration": {
-      "title": "Vorherige Daten importieren?",
-      "description": "Sie haben zuvor anonym gearbeitet und haben {{count}} Arbeitsbereich(e) mit Daten. Möchten Sie diese in Ihr Konto importieren?",
-      "importButton": "Daten importieren",
-      "freshButton": "Neu starten",
-      "importing": "Arbeitsbereiche werden importiert…",
-      "success": "{{count}} Arbeitsbereich(e) erfolgreich importiert.",
-      "failed": "Import fehlgeschlagen: {{message}}"
-    }
+    "anonymousSessionsKept": "Sie sind angemeldet. Sitzungen von vor der Anmeldung bleiben bei diesem Browser, nicht in Ihrem Konto; um eine zu behalten, melden Sie sich ab, exportieren Sie sie und importieren Sie sie nach der Anmeldung."
   },
   "supersetPanel": {
     "datasets": "Datensätze",
@@ -1321,6 +1328,17 @@
     "repeat": "Wiederholen",
     "everyDay": "Jeden Tag",
     "customDays": "Bestimmte Tage",
+    "interval": "Intervall",
+    "everyInterval": "Intervall: {{interval}}",
+    "unit": "Intervalleinheit",
+    "minutes": "Minuten",
+    "hours": "Stunden",
+    "window": "Zeitfenster",
+    "startTime": "Startzeit",
+    "endTime": "Endzeit",
+    "monthly": "Monatlich",
+    "dayOfMonth": "Tag im Monat",
+    "monthlyDay": "Am {{day}}. jedes Monats",
     "time": "Uhrzeit",
     "runOnSchedule": "Nach Zeitplan ausführen",
     "notScheduled": "Nicht geplant",
@@ -1664,7 +1682,7 @@
     "intro": "Mit Tools reicht der Agent über Ihren Arbeitsbereich hinaus: Befehle auf diesem Computer ausführen, im Web browsen oder MCP-Server für Daten und Dokumente aufrufen.",
     "blocked": "Die Bereitstellungsrichtlinie schaltet Benutzerverbindungen und Tools aus.",
     "localOnly": "Tools sind in der lokalen Einzelbenutzer-App verfügbar.",
-    "modeLabel": "Freigabe",
+    "modeLabel": "Berechtigung",
     "mode": {
       "off": "Aus",
       "ask": "Jedes Mal fragen",
@@ -1695,7 +1713,7 @@
     },
     "addTool": "+ Tool hinzufügen",
     "home": {
-      "yours": "Ihre Werkzeuge",
+      "signIns": "Ihre Anmeldungen",
       "more": "Weitere hinzufügen",
       "setUp": "+ Einrichten und hinzufügen",
       "customAbout": "Ein beliebiger MCP-Server, aus seiner Konfigurations-JSON.",

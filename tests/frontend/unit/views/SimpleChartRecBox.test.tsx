@@ -62,6 +62,14 @@ describe('Analyst landing attachment handoff', () => {
     const turnWith = (store: { getState: () => any }, predicate: (turn: any) => boolean) =>
         store.getState().textTurns.find(predicate);
 
+    it('keeps a retryable error when the stream ends without a completion or pause', async () => {
+        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
+            yield { type: 'heartbeat' };
+        });
+        const { store } = mountTask({ text: 'Find GDP', images: [], attachments: [] });
+        await waitFor(() => expect(store.getState().draftNodes[0]?.derive.status).toBe('error'));
+    });
+
     it('shows the answer while it is written, drops a retracted one, and hands over to the closing message', async () => {
         let finish!: () => void;
         const written = new Promise<void>(resolve => { finish = resolve; });
@@ -193,6 +201,30 @@ describe('Analyst landing attachment handoff', () => {
         await waitFor(() => expect(streamRequest).toHaveBeenCalledTimes(2));
         expect(turnWith(store, turn => turn.prompt === 'use the Edge browser')).toMatchObject({ parentNodeId: stopped.id, afterStop: true });
         expect(store.getState().draftNodes.every(draft => draft.derive.status !== 'interrupted')).toBe(true);
+        expect(buildThreads(dfSelectors.getThreadGraph(store.getState())).some(thread => thread.branchFromId)).toBe(false);
+    });
+
+    it('keeps completed and cut-off calls on the same thread when continuing a stopped draft', async () => {
+        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
+            yield { type: 'tool_start', tool: 'search', tool_call_id: 'one', args: { query: 'outages' } };
+            yield { type: 'tool_result', tool: 'search', tool_call_id: 'one', status: 'success', stdout: '12 records' };
+            yield { type: 'tool_start', tool: 'read_file', tool_call_id: 'two', args: { path: 'files/outages.csv' } };
+            throw new DOMException('Stopped', 'AbortError');
+        });
+        const { store } = mountTask({ text: 'Find outages', images: [], attachments: [] });
+        await waitFor(() => expect(store.getState().draftNodes[0]?.derive.status).toBe('interrupted'));
+        const input = screen.getByRole('textbox');
+        fireEvent.change(input, { target: { value: 'Show the results so far' } });
+        fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(streamRequest).toHaveBeenCalledTimes(2));
+        const turns = store.getState().textTurns;
+        const next = turns.find(turn => turn.prompt === 'Show the results so far');
+        expect(next?.afterStop).toBe(true);
+        const work = turns.find(turn => turn.id === next?.parentNodeId);
+        expect(work?.parentNodeId).toBe(turns.find(turn => turn.prompt === 'Find outages')?.id);
+        expect(work?.toolCalls).toMatchObject([
+            { id: 'one', status: 'completed', output: '12 records' }, { id: 'two', status: 'interrupted' },
+        ]);
         expect(buildThreads(dfSelectors.getThreadGraph(store.getState())).some(thread => thread.branchFromId)).toBe(false);
     });
 
@@ -1500,7 +1532,16 @@ describe('Analyst landing attachment handoff', () => {
             expect(store.getState().textTurns.find(turn => turn.parentNodeId === report.id)).toMatchObject({ content: 'Report ready.' });
         }
         expect(report.content).toBe('# Findings\n\nVerified observations.');
-        expect(store.getState().draftNodes).toHaveLength(0);
+        // A run that failed after its report stops there, with the error and its retry.
+        const failed = store.getState().draftNodes;
+        if (['error', 'disconnect', 'end'].includes(outcome)) {
+            expect(failed).toHaveLength(1);
+            expect(failed[0].derive.status).toBe('error');
+            expect(store.getState().textTurns.find(turn => turn.id === failed[0].parentNodeId)?.parentNodeId).toBe(report.id);
+            expect(store.getState().focusedId).toEqual({ type: 'draft', draftId: failed[0].id });
+        } else {
+            expect(failed).toHaveLength(0);
+        }
     });
 
     it.each([false, true])('keeps report ownership on the selected branch with answered=%s', async answered => {
@@ -1525,7 +1566,9 @@ describe('Analyst landing attachment handoff', () => {
         expect(request.parentNodeId).toBe('textTurn-origin');
         expect(request.prompt).toBe('Report on the earlier analysis');
         expect(store.getState().textTurns.find(turn => turn.id === 'textTurn-origin')?.answered).toBe(true);
-        expect(store.getState().draftNodes).toHaveLength(0);
+        const failed = store.getState().draftNodes;
+        expect(failed).toHaveLength(1);
+        expect(store.getState().textTurns.find(turn => turn.id === failed[0].parentNodeId)?.parentNodeId).toBe(report.id);
     });
 
     it('keeps a form message focused when clicking outside the composer', async () => {
@@ -1869,6 +1912,28 @@ describe('Analyst landing attachment handoff', () => {
         expect(store.getState().focusedId).toEqual(focus);
         fireEvent.click(screen.getByRole('button', { name: 'Close tool activity' }));
         expect(screen.queryByTestId('tool-activity-panel')).toBeNull();
+    });
+
+    it('makes a browser call available on the live draft until its message takes ownership', async () => {
+        let finish!: () => void;
+        const pending = new Promise<void>(resolve => { finish = resolve; });
+        const request = { id: 'browser-1', kind: 'browser', server_name: 'Edge', tool: 'browser_eval',
+            purpose: 'Extract outages', site: 'example.org', arguments: { script: 'return 3' } };
+        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
+            yield { type: 'mcp_started', request };
+            await pending;
+            yield { type: 'mcp_result', request, result: { preview: '3 rows' } };
+            yield { type: 'completion', status: 'success', content: { summary: 'Found 3 outages.' } };
+        });
+        const { store } = mountTask({ text: 'Find outages', images: [], attachments: [] });
+        await waitFor(() => expect(store.getState().draftNodes[0]?.derive.toolCalls).toMatchObject([
+            { id: request.id, status: 'running', args: { purpose: request.purpose } },
+        ]));
+        await act(async () => { finish(); });
+        await waitFor(() => expect(store.getState().draftNodes).toHaveLength(0));
+        expect(store.getState().textTurns.flatMap(turn => turn.toolCalls || [])).toMatchObject([
+            { id: request.id, status: 'completed', output: '3 rows' },
+        ]);
     });
 
     it('keeps only the selected execution in the panel, refreshes it, and dismisses on navigation', async () => {

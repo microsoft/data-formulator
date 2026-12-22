@@ -13,7 +13,7 @@ import {
 import type { ChartAssemblyInput } from 'flint-chart';
 import { resolveThemeSpec } from 'flint-chart';
 import { resolveColumnSorts } from '../../chartSort';
-import { choroplethRegion, keepUnmatchedRegions } from '../../chartMaps';
+import { choroplethRegion } from '../../chartMaps';
 import {
     CHART_COLOR_CHANNELS, STRONG_COLORS, colorUse, contextUses, fieldKey, schemeRampStops, sessionValueColors, solveCategoryColors, themeCategoryInk,
     type CategoryAnnotation, type CategoryAssignment, type CategoryTrace, type ColorUse, type SessionCategoryColors,
@@ -1611,7 +1611,7 @@ function StaticChoropleth(props: ResolvedChartProps) {
             const flint = optionalModule('@df/geo/flint') as { assembleVegaLite(input: ChartAssemblyInput): Record<string, any> } | undefined;
             if (!flint) throw new Error('Map boundaries did not load in this app. Reload the app to try again.');
             const { interaction_spec: _interactions, ...staticInput } = input as ChartAssemblyInput & { interaction_spec?: unknown };
-            setSpec(keepUnmatchedRegions(flint.assembleVegaLite(staticInput as ChartAssemblyInput)));
+            setSpec(flint.assembleVegaLite(staticInput as ChartAssemblyInput));
             setBuildError(null);
         } catch (failure) {
             setSpec(null);

@@ -74,53 +74,43 @@ class TestModelNamePrefixing:
         assert any(item.get("type") == "function_call_output" and item["call_id"] == "call_test" for item in inputs)
         assert messages == original_messages
 
-    def test_chatgpt_uses_private_native_responses_transport(self, monkeypatch):
-        import base64
+    def test_stream_only_connection_streams_every_request_to_the_public_responses_api(self, monkeypatch):
+        """Sign in with ChatGPT: the public Responses endpoint, store=false and stream=true even for one-shot calls."""
         import httpx
         import json
-        from litellm.llms.chatgpt.authenticator import Authenticator
         from litellm.llms.custom_httpx.http_handler import HTTPHandler
 
-        def forbid_file_auth(*args, **kwargs):
-            raise AssertionError("Shared file authentication must not run")
-
-        monkeypatch.setattr(Authenticator, "__init__", forbid_file_auth)
-        monkeypatch.setattr(client_utils.litellm, "ChatGPTConfig", client_utils.litellm.ChatGPTConfig)
-        original_config = client_utils.litellm.ChatGPTResponsesAPIConfig
-        monkeypatch.setattr(client_utils.litellm, "ChatGPTResponsesAPIConfig", original_config)
         requests = []
 
         def respond(handler, url, **kwargs):
             requests.append((url, kwargs))
+            events = [
+                {"type": "response.output_text.delta", "item_id": "msg_test", "output_index": 0,
+                 "content_index": 0, "delta": "ok"},
+                {"type": "response.completed", "response": {
+                    "id": "resp_test", "object": "response", "created_at": 1, "status": "completed",
+                    "model": "gpt-6.1-sol", "output": [{"type": "message", "id": "msg_test",
+                        "role": "assistant", "status": "completed", "content": [
+                            {"type": "output_text", "text": "ok", "annotations": []}]}],
+                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}},
+            ]
             return httpx.Response(200, request=httpx.Request("POST", url),
-                headers={"content-type": "text/event-stream"}, text="data: " + json.dumps({
-                    "type": "response.completed", "response": {
-                        "id": "resp_test", "object": "response", "created_at": 1, "status": "completed",
-                        "model": "gpt-5.4", "output": [{"type": "message", "id": "msg_test",
-                            "role": "assistant", "status": "completed", "content": [
-                                {"type": "output_text", "text": "ok", "annotations": []}]}],
-                        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
-                    },
-                }) + "\n\n")
+                headers={"content-type": "text/event-stream"},
+                text="".join("data: " + json.dumps(event) + "\n\n" for event in events))
 
         monkeypatch.setattr(HTTPHandler, "post", respond)
-        for owner in ("alice", "bob"):
-            claims = base64.urlsafe_b64encode(json.dumps({"https://api.openai.com/auth": {
-                "chatgpt_account_id": owner}}).encode()).decode().rstrip("=")
-            token = "header." + claims + ".signature"
-            client = Client("chatgpt", "gpt-5.4", api_key=token, chatgpt_account_id=owner)
-            response = client.get_completion([{"role": "user", "content": "Hello"}])
-            assert response.choices[0].message.content == "ok"
-            url, options = requests[-1]
-            assert url == "https://chatgpt.com/backend-api/codex/responses"
-            headers = {key.lower(): value for key, value in options["headers"].items()}
-            assert headers["authorization"] == "Bearer " + token
-            assert headers["chatgpt-account-id"] == owner
-            body = options["json"]
-            assert body["model"] == "gpt-5.4"
-            assert body["store"] is False
-            assert body["stream"] is True
-            assert not {"max_tokens", "max_output_tokens", "max_completion_tokens"} & body.keys()
+        client = Client("openai", "gpt-6.1-sol", api_key="oauth-access-token", api_base="https://api.openai.com/v1",
+                        api_type="responses", stream_only=True)
+        response = client.get_completion([{"role": "user", "content": "Hello"}])
+        assert response.choices[0].message.content == "ok"
+        url, options = requests[-1]
+        assert url == "https://api.openai.com/v1/responses"
+        headers = {key.lower(): value for key, value in options["headers"].items()}
+        assert headers["authorization"] == "Bearer oauth-access-token"
+        body = options["json"] if "json" in options else json.loads(options["data"])
+        assert body["model"] == "gpt-6.1-sol"
+        assert body["store"] is False
+        assert body["stream"] is True
 
     def test_responses_stream_survives_analyst_reconstruction(self, monkeypatch):
         import json
@@ -561,6 +551,22 @@ class TestCheaperInference:
         """Cheaper Inference model ids are bare, so no prefix is added."""
         c = Client("cheaperinference", "claude-sonnet-5", api_key="k")
         assert c.model == "claude-sonnet-5"
+
+
+class TestChineseProviders:
+    @pytest.mark.parametrize("endpoint,model,default_base", [
+        ("deepseek", "deepseek-chat", "https://api.deepseek.com"),
+        ("qwen", "qwen-max", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
+        ("moonshot", "kimi-k3", "https://api.moonshot.ai/v1"),
+        ("zhipu", "glm-5.3", "https://api.z.ai/api/paas/v4"),
+    ])
+    def test_openai_compatible_with_bare_model_and_international_default(self, endpoint, model, default_base):
+        c = Client(endpoint, model, api_key="k")
+        assert (c.model, c.params["custom_llm_provider"], c.params["api_base"]) == (model, "openai", default_base)
+
+    def test_china_platform_comes_from_api_base(self):
+        c = Client("moonshot", "kimi-k3", api_key="k", api_base="https://api.moonshot.cn/v1/")
+        assert c.params["api_base"] == "https://api.moonshot.cn/v1"
 
 
 # ---------------------------------------------------------------------------

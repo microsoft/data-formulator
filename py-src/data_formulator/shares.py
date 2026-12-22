@@ -7,8 +7,10 @@ The person clicks Share on the canvas; their browser draws a card (the picture, 
 uploads it here. The canvas then shows a QR code to ``/s/<id>``, a small page that opens on their phone with the
 image and buttons to post it. Only the image and its words are stored, never data or the session.
 
-Shares live beside the workspaces, in ``<data home>/shares/``, but outside any one: a space's workspaces are
-deleted within a day, and a posted link has to keep working. Each share keeps ``DF_SHARE_DAYS`` (default 30).
+Shares live in the server's state store (``shares/``: under ``<data home>`` locally, or the state blob container
+when ``DF_STATE_STORE=azure_blob``), outside any workspace: a space's workspaces are deleted within a day, and a
+posted link has to keep working, across redeploys and replicas too when the store is remote. Each share keeps
+``DF_SHARE_DAYS`` (default 30).
 They need a server others can reach, so they are on for hosted (multi-user) deployments and off on a person's own
 computer; ``DF_SHARE_LINKS=on|off`` overrides that (e.g. a kiosk serving its laptop on the local network).
 """
@@ -21,8 +23,9 @@ import re
 import secrets
 import threading
 import time
-from pathlib import Path
 from typing import Any
+
+from data_formulator.state_store import get_state_store
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 MAX_IMAGE_BYTES = 10_000_000
@@ -72,23 +75,15 @@ def keep_days() -> float:
         return 30.0
 
 
-def shares_dir() -> Path:
-    from data_formulator.datalake.workspace import get_data_formulator_home
-    return get_data_formulator_home() / "shares"
-
-
 def _clip(value: Any, limit: int) -> str:
     return " ".join(str(value or "").split())[:limit]
 
 
-def _paths(share_id: str) -> tuple[Path, Path]:
-    """A share's image and record, confined to the shares folder (an ID is never a path)."""
-    from data_formulator.security.path_safety import ConfinedDir
-
-    if not SHARE_ID.fullmatch(share_id):
+def _paths(share_id: str) -> tuple[str, str]:
+    """A share's image and record in the state store (``shares/``); an ID is never a path."""
+    if not isinstance(share_id, str) or not SHARE_ID.fullmatch(share_id):
         raise ValueError("Not a share ID.")
-    folder = ConfinedDir(shares_dir(), mkdir=False)
-    return folder.resolve(f"{share_id}.png"), folder.resolve(f"{share_id}.json")
+    return f"shares/{share_id}.png", f"shares/{share_id}.json"
 
 
 def png_size(image: bytes) -> tuple[int, int]:
@@ -114,26 +109,29 @@ def create(image: bytes, *, title: str, caption: str, space: str | None, owner: 
     width, height = png_size(image)
     share_id = secrets.token_urlsafe(12)
     png, meta = _paths(share_id)
-    png.parent.mkdir(parents=True, exist_ok=True)
     record = {"id": share_id, "title": _clip(title, MAX_TITLE_CHARS), "caption": _clip(caption, MAX_CAPTION_CHARS),
               "site": space or "", "width": width, "height": height, "created": now, "expires": now + keep_days() * 86400}
-    png.write_bytes(image)
-    meta.write_text(json.dumps(record), encoding="utf-8")
+    store = get_state_store()
+    store.write(png, image, expected=None)
+    store.write(meta, json.dumps(record).encode("utf-8"), expected=None)
     return record
 
 
-def load(share_id: str) -> tuple[dict[str, Any], Path] | None:
+def load(share_id: str) -> tuple[dict[str, Any], bytes] | None:
     """A share's record and image, or None when it does not exist or has expired."""
     if not SHARE_ID.fullmatch(share_id or ""):
         return None
     png, meta = _paths(share_id)
+    store = get_state_store()
     try:
-        record = json.loads(meta.read_text(encoding="utf-8"))
+        found = store.read(meta)
+        record = json.loads(found.data.decode("utf-8")) if found else None
     except (OSError, ValueError):
         return None
-    if not png.is_file() or float(record.get("expires", 0)) <= time.time():
+    if not isinstance(record, dict) or float(record.get("expires", 0)) <= time.time():
         return None
-    return record, png
+    image = store.read(png)
+    return (record, image.data) if image else None
 
 
 def _cleanup(now: float) -> None:
@@ -143,14 +141,15 @@ def _cleanup(now: float) -> None:
         if now - _last_cleanup < 3600:
             return
         _last_cleanup = now
-    folder = shares_dir()
-    if not folder.is_dir():
-        return
-    for meta in folder.glob("*.json"):
+    store = get_state_store()
+    for meta in store.list("shares"):
+        if not meta.endswith(".json"):
+            continue
         try:
-            expired = float(json.loads(meta.read_text(encoding="utf-8")).get("expires", 0)) <= now
+            found = store.read(meta)
+            expired = found is None or float(json.loads(found.data.decode("utf-8")).get("expires", 0)) <= now
         except (OSError, ValueError):
             expired = True
         if expired:
-            meta.with_suffix(".png").unlink(missing_ok=True)
-            meta.unlink(missing_ok=True)
+            store.delete(meta.removesuffix(".json") + ".png")
+            store.delete(meta)

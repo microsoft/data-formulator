@@ -69,6 +69,6 @@ registerOptionalModule('@df/geo/basemaps', {
     'world-bank-coarse': worldBankCoarse,
     'world-bank-medium': worldBankMedium,
 });
-// Choropleths draw through Flint's static compiler, so places without data keep their shape (see
-// chartMaps.keepUnmatchedRegions); it rides with the boundaries every map app loads.
+// Choropleths draw through Flint's static compiler, which keeps places without data on the map in grey;
+// it rides with the boundaries every map app loads.
 registerOptionalModule('@df/geo/flint', { assembleVegaLite });

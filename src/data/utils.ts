@@ -94,6 +94,15 @@ export const createTableFromText = (title: string, text: string, maxRows?: numbe
     return createTableFromFromObjectArray(title, records);
 };
 
+/** The keys of every row, in order of first appearance. A row can omit a key it has no value for, so the first row may not have them all. */
+export const rowKeys = (rows: any[]): string[] => {
+    const keys = new Set<string>();
+    for (const row of rows) {
+        for (const key of Object.keys(row)) keys.add(key);
+    }
+    return Array.from(keys);
+};
+
 export const createTableFromFromObjectArray = (title: string, values: any[], derive?: any): DictTable => {
     /*
     * title: the title of the table
@@ -107,20 +116,22 @@ export const createTableFromFromObjectArray = (title: string, values: any[], der
     const columns = new Map<string, Column>();
 
     if (len) {
-        names = Object.keys(values[0]);
+        names = rowKeys(values);
+        // A cleaned-up name must not match another column's name, or one column would replace the other.
+        const taken = new Set(names);
+        const rename = (name: string): string => {
+            let newName = name;
+            for (let k = 1; taken.has(newName); k++) newName = `${name}_${k}`;
+            taken.add(newName);
+            return newName;
+        };
         cleanNames = names.map((name, i) => {
             if (name == "") {
-                let newName = `c${i}`;
-                let k = 0;
-                while(names.includes(newName)) {
-                    newName = `c${i}_${k}`
-                    k = k + 1;
-                } 
-                return newName;
+                return rename(`c${i}`);
             }
             // clean up messy column names
             if (name && name.includes(".")) {
-                return name.replace(".", "_");
+                return rename(name.replace(".", "_"));
             }
             return name;
         })
@@ -249,13 +260,20 @@ export const resolveExcelCellValue = (value: any): string | number | boolean | n
         if (value.hyperlink != null) {
             return value.text || value.hyperlink;
         }
-        if (value.formula !== undefined) {
+        // A formula filled down a column is stored once; the other cells have `sharedFormula` instead.
+        if (value.formula !== undefined || value.sharedFormula !== undefined) {
             return resolveExcelCellValue(value.result);
         }
         if (value.error) return null;
         return String(value);
     }
     return value;
+};
+
+/** The value of a worksheet cell. ExcelJS leaves a formula's result out of `cell.value` when it is 0, false or '', so read it from `result`. */
+const excelCellValue = (cell: ExcelJS.Cell): string | number | boolean | null => {
+    const { value, result } = cell.master;
+    return resolveExcelCellValue(result !== undefined ? result : value);
 };
 
 export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuffer, maxRows?: number): Promise<DictTable[]> => {
@@ -275,7 +293,7 @@ export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuf
                 const headerRow = worksheet.getRow(1);
                 const headers: string[] = [];
                 headerRow.eachCell((cell, colNumber) => {
-                    headers[colNumber - 1] = resolveExcelCellValue(cell.value)?.toString() || `Column${colNumber}`;
+                    headers[colNumber - 1] = excelCellValue(cell)?.toString() || `Column${colNumber}`;
                 });
 
                 if (headers.length === 0) {
@@ -290,7 +308,7 @@ export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuf
                     const rowData: any = {};
                     row.eachCell((cell, colNumber) => {
                         const header = headers[colNumber - 1] || `Column${colNumber}`;
-                        rowData[header] = resolveExcelCellValue(cell.value);
+                        rowData[header] = excelCellValue(cell);
                     });
 
                     // Only add row if it has data

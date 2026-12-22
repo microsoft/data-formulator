@@ -52,7 +52,7 @@ import { parseDataOperation } from '../dataOperations/models';
 import { ClarificationPanel, FailedDraftPanel } from './AgentPausePanel';
 import { formatClarificationResponses, normalizeClarifyEvent } from '../app/clarification';
 import ReactMarkdown from 'react-markdown';
-import { CardRuns, RunEntry, RunList, scheduleCadence, ScheduleDraft, scheduleDraftOf, scheduleDraftToSave, ScheduleLine, WorkflowPage,
+import { CardRuns, RunEntry, RunList, scheduleCadence, ScheduleDraft, scheduleDraftOf, scheduleDraftToSave, scheduleReady, ScheduleLine, WorkflowPage,
     workflowApi as post, WorkflowLibraryItem,
     WorkflowScheduleState, WorkflowSetup, RunInputs, workflowSetupContentSx } from './WorkflowSchedules';
 import { load as loadYaml } from 'js-yaml';
@@ -1720,7 +1720,7 @@ export const WorkflowPanel: React.FC<{ onCreateSession: (name: string) => void; 
                         }}>{t('workflow.editWithAgent')}</Button></Box>
                 </Tooltip>}
                 {editor.view === 'page' && editorItem && editor.schedule?.dirty && <Button variant="contained" disableElevation
-                    disabled={saving || (editor.schedule.on && (!editor.schedule.config.weekdays.length || !editor.schedule.config.model_id))}
+                    disabled={saving || (editor.schedule.on && !scheduleReady(editor.schedule.config))}
                     onClick={() => {
                         const schedule = editor.schedule && scheduleDraftToSave(editor.schedule, editorItem.origin === 'user' ? editorItem.schedule : undefined);
                         if (schedule !== undefined) void saveEditor(editor.path, { schedule });

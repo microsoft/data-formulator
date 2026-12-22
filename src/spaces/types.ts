@@ -99,6 +99,10 @@ export interface SpaceConfig {
     /** The world boundaries the space's maps draw instead of the World Bank's (e.g. the UN's), once installed. */
     boundaries?: WorldBoundaries;
     attribution?: string;
+    /** The label of the attribution's line at the foot of the page (default "Data"), e.g. "UIS Data". */
+    data_label?: string;
+    /** Who made the space, the first line at the foot of the page (labelled Collaboration); [text](url) is a link. */
+    collaboration?: string;
     /** A note after "Powered by Data Formulator" at the foot of the page; [text](url) is a link. */
     disclaimer?: string;
     links?: { label: string; url: string }[];

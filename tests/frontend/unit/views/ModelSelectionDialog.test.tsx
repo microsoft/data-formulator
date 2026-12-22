@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,12 +9,14 @@ import { apiRequest, ApiRequestError } from '../../../../src/app/apiClient';
 import modelStrings from '../../../../src/i18n/locales/en/model.json';
 import commonStrings from '../../../../src/i18n/locales/en/common.json';
 
+const uiLanguage = vi.hoisted(() => ({ value: 'en' }));
 vi.mock('react-i18next', async importOriginal => ({
     ...await importOriginal<object>(),
     useTranslation: () => ({
         t: (key: string) => key.startsWith('model.')
             ? modelStrings.model[key.slice(6) as keyof typeof modelStrings.model] || key
             : key === 'app.copy' ? commonStrings.app.copy : key,
+        i18n: { language: uiLanguage.value },
     }),
 }));
 
@@ -73,16 +75,27 @@ describe('Model connection form', () => {
         expect(dfSelectors.getActiveModel(store.getState())).toBeUndefined();
         expect(screen.queryByText('private-model')).toBeNull();
         expect(screen.queryByRole('button', { name: modelStrings.model.addModel })).toBeNull();
-        expect(screen.queryByRole('combobox', { name: 'Provider' })).toBeNull();
+        expect(screen.queryByRole('radiogroup', { name: 'Provider' })).toBeNull();
         expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
         act(() => store.dispatch(dfActions.setServerConfig({ ...store.getState().serverConfig, DISABLE_CUSTOM_MODELS: false })));
         expect(dfSelectors.getActiveModel(store.getState())?.id).toBe('custom');
         expect(screen.getByRole('button', { name: modelStrings.model.addModel })).toBeTruthy();
     });
 
+    // Key-based providers offer their listed models in a search box; Azure keeps a plain text box.
+    const modelField = () => screen.queryByRole('combobox', { name: /^Model/ }) ?? screen.getByRole('textbox', { name: /^Model/ });
+    const SIGN_IN = /^Sign in with your account/;
+    const API_KEY = /^Use an API key/;
     const chooseProvider = async (label: string) => {
+        const group = ['OpenRouter', 'GitHub Copilot', 'ChatGPT'].includes(label) ? SIGN_IN : API_KEY;
+        // In the other group's form, step back to the cards first.
+        const back = screen.queryByRole('button', { name: 'Back' });
+        const current = screen.queryByText(/^\/ (Sign in with your account|Use an API key)$/)?.textContent?.slice(2) ?? '';
+        if (back && !group.test(current)) fireEvent.click(back);
+        const card = screen.queryByRole('radio', { name: group });
+        if (card) fireEvent.click(card);
         fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));
-        fireEvent.click(await screen.findByRole('option', { name: label }));
+        fireEvent.click(await screen.findByRole('option', { name: label === 'Ollama' ? 'Ollama (local)' : label }));
     };
 
     it('stages installation models without saving personal state or using account login', async () => {
@@ -90,16 +103,19 @@ describe('Model connection form', () => {
         const store = configureStore({ reducer: dataFormulatorReducer, preloadedState: initial });
         const stage = vi.fn().mockResolvedValue(undefined);
         render(<Provider store={store}><ModelSelectionButton onStageConnection={stage} /></Provider>);
+        expect(screen.queryByRole('radio', { name: SIGN_IN })).toBeNull();
         fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));
         expect(screen.queryByRole('option', { name: 'ChatGPT' })).toBeNull();
         fireEvent.click(await screen.findByRole('option', { name: 'OpenAI' }));
         fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'private-key' } });
-        fireEvent.change(screen.getByRole('textbox', { name: 'Model' }), { target: { value: 'test-model' } });
-        fireEvent.change(screen.getByRole('textbox', { name: 'Small Model (optional)' }), { target: { value: 'small-test-model' } });
+        fireEvent.change(modelField(), { target: { value: 'test-model' } });
         fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
-        await waitFor(() => expect(stage).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'openai', model: 'test-model', small_model: 'small-test-model', api_key: 'private-key' })));
+        await waitFor(() => expect(stage).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'openai', model: 'test-model', api_key: 'private-key' })));
+        expect(stage.mock.calls[0][0]).not.toHaveProperty('small_model');
         expect(store.getState().models).toEqual(initial.models);
-        expect(vi.mocked(apiRequest).mock.calls.some(([url, options]) => options?.method === 'POST')).toBe(false);
+        // Only the read-only model listing may POST; nothing is saved.
+        expect(vi.mocked(apiRequest).mock.calls.some(([url, options]) => options?.method === 'POST'
+            && url !== '/api/model-endpoints/list-models')).toBe(false);
     });
 
     it('prefills an installation model and tests edits with the stored credential', async () => {
@@ -108,9 +124,9 @@ describe('Model connection form', () => {
         const stage = vi.fn().mockResolvedValue(undefined);
         render(<Provider store={store}><ModelSelectionButton initialDefinition={{ endpoint: 'openai', model: 'existing-model', auth_mode: 'key' }}
             hasStoredCredentials onStageConnection={stage} /></Provider>);
-        expect((screen.getByRole('textbox', { name: 'Model' }) as HTMLInputElement).value).toBe('existing-model');
+        expect((modelField() as HTMLInputElement).value).toBe('existing-model');
         expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe('');
-        fireEvent.change(screen.getByRole('textbox', { name: 'Model' }), { target: { value: 'updated-model' } });
+        fireEvent.change(modelField(), { target: { value: 'updated-model' } });
         fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
         await waitFor(() => expect(stage).toHaveBeenCalledWith(expect.objectContaining({ endpoint: 'openai', model: 'updated-model', api_key: '' })));
         expect(store.getState().models).toEqual(initial.models);
@@ -168,37 +184,105 @@ describe('Model connection form', () => {
         return base;
     };
 
-    it('groups providers by Sign in and API and skips headings during keyboard navigation', async () => {
+    it('asks how to connect first, then opens the form with that group\'s providers', async () => {
         openForm();
-        fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));
-        const listbox = await screen.findByRole('listbox');
-        expect(Array.from(listbox.children).map(child => child.textContent)).toEqual([
-            'Sign in', 'OpenRouter', 'GitHub Copilot', 'ChatGPT', 'API', 'OpenAI', 'Azure', 'Anthropic', 'Google Gemini', 'Ollama', 'OrcaRouter', 'Cheaper Inference',
-        ]);
-        expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
-            'OpenRouter', 'GitHub Copilot', 'ChatGPT', 'OpenAI', 'Azure', 'Anthropic', 'Google Gemini', 'Ollama', 'OrcaRouter', 'Cheaper Inference',
-        ]);
-        const openRouter = screen.getByRole('option', { name: 'OpenRouter' });
-        act(() => openRouter.focus());
-        fireEvent.keyDown(openRouter, { key: 'ArrowDown' });
-        const copilot = screen.getByRole('option', { name: 'GitHub Copilot' });
-        expect(copilot).toHaveFocus();
-        fireEvent.keyDown(copilot, { key: 'ArrowDown' });
-        const chatgpt = screen.getByRole('option', { name: 'ChatGPT' });
-        expect(chatgpt).toHaveFocus();
-        fireEvent.keyDown(chatgpt, { key: 'ArrowDown' });
-        expect(screen.getByRole('option', { name: 'OpenAI' })).toHaveFocus();
-        fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
-        expect(chatgpt).toHaveFocus();
-        fireEvent.click(screen.getByRole('option', { name: 'OpenAI' }));
+        expect(screen.queryByRole('combobox', { name: 'Provider' })).toBeNull();
+        const options = async () => {
+            fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));
+            const names = (await screen.findAllByRole('option')).map(option => option.textContent);
+            fireEvent.keyDown(screen.getByRole('listbox'), { key: 'Escape' });
+            return names;
+        };
+        fireEvent.click(screen.getByRole('radio', { name: SIGN_IN }));
+        expect(screen.queryByRole('radio', { name: API_KEY })).toBeNull();
+        expect(await options()).toEqual(['GitHub Copilot', 'ChatGPT', 'OpenRouter']);
+        expect(screen.getByText('/ Sign in with your account')).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        fireEvent.click(screen.getByRole('radio', { name: API_KEY }));
+        expect(await options()).toEqual(['OpenAI', 'Azure', 'Anthropic', 'Google Gemini', 'OrcaRouter', 'Cheaper Inference',
+            'DeepSeek', 'Qwen', 'Kimi', 'GLM', 'Ollama (local)']);
+        await chooseProvider('Ollama');
+        const warning = screen.getByRole('alert');
+        expect(warning).toHaveTextContent(/too weak for Data Formulator's agent/);
+        expect(warning).not.toHaveTextContent(/is small/);
+        fireEvent.change(modelField(), { target: { value: 'qwen3:8b' } });
+        expect(screen.getByRole('alert')).toHaveTextContent(/is small and likely to struggle/);
+        await chooseProvider('OpenAI');
         expect(screen.getByLabelText('API Key')).toBeVisible();
     });
 
+    it('offers ChatGPT sign-in only in the local app, where its loopback callback works', () => {
+        const store = openForm();
+        expect(screen.getByRole('button', { name: 'ChatGPT' })).toBeVisible();
+        act(() => store.dispatch(dfActions.setServerConfig({ ...store.getState().serverConfig, IS_LOCAL_MODE: false })));
+        expect(screen.queryByRole('button', { name: 'ChatGPT' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'GitHub Copilot' })).toBeVisible();
+    });
+
+    it('puts Chinese providers first in Chinese, on their China platform, with a region toggle', async () => {
+        uiLanguage.value = 'zh-CN';
+        try {
+            openForm();
+            fireEvent.click(screen.getByRole('radio', { name: API_KEY }));
+            fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Provider' }));
+            expect((await screen.findAllByRole('option')).slice(0, 4).map(option => option.textContent))
+                .toEqual(['DeepSeek', 'Qwen', 'Kimi', 'GLM']);
+            fireEvent.click(screen.getByRole('option', { name: 'Kimi' }));
+            const region = screen.getByRole('group', { name: 'Region' });
+            expect(within(region).getByRole('button', { name: 'China' })).toHaveAttribute('aria-pressed', 'true');
+            const original = vi.mocked(apiRequest).getMockImplementation()!;
+            vi.mocked(apiRequest).mockImplementation((url, options) => url === '/api/model-endpoints/list-models'
+                ? Promise.resolve({ data: { models: [] } } as any) : original(url, options));
+            fireEvent.change(screen.getByLabelText('API Key', { selector: 'input' }), { target: { value: 'typed-key' } });
+            await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([url]) => url === '/api/model-endpoints/list-models')).toBe(true));
+            const listing = vi.mocked(apiRequest).mock.calls.filter(([url]) => url === '/api/model-endpoints/list-models').at(-1)!;
+            expect(JSON.parse(listing[1]!.body as string)).toMatchObject({ endpoint: 'moonshot', api_base: 'https://api.moonshot.cn/v1' });
+            fireEvent.click(within(region).getByRole('button', { name: 'International' }));
+            expect(within(region).getByRole('button', { name: 'International' })).toHaveAttribute('aria-pressed', 'true');
+        } finally {
+            uiLanguage.value = 'en';
+        }
+    });
+
+    it('opens the form with a provider chosen when its chip on a card is clicked', () => {
+        openForm();
+        fireEvent.click(screen.getByRole('button', { name: 'Anthropic' }));
+        expect(screen.getByText('/ Use an API key')).toBeVisible();
+        expect(screen.getByRole('combobox', { name: 'Provider' })).toHaveTextContent('Anthropic');
+        expect(screen.getByLabelText('API Key', { selector: 'input' })).toBeVisible();
+    });
+
+    it('lists the provider\'s models once a key is entered, and fills the model from the list', async () => {
+        openForm();
+        const original = vi.mocked(apiRequest).getMockImplementation()!;
+        vi.mocked(apiRequest).mockImplementation((url, options) => url === '/api/model-endpoints/list-models'
+            ? Promise.resolve({ data: { models: [{ id: 'claude-new', name: 'Claude New' }] } } as any)
+            : original(url, options));
+        await chooseProvider('Anthropic');
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'typed-key' } });
+        await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([url]) => url === '/api/model-endpoints/list-models')).toBe(true));
+        const listing = vi.mocked(apiRequest).mock.calls.find(([url]) => url === '/api/model-endpoints/list-models')!;
+        expect(JSON.parse(listing[1]!.body as string)).toEqual({ endpoint: 'anthropic', api_key: 'typed-key', api_base: '' });
+        fireEvent.mouseDown(modelField());
+        fireEvent.click(await screen.findByRole('option', { name: /Claude New/ }));
+        expect(modelField()).toHaveValue('claude-new');
+    });
+
+    // GitHub Copilot finishes through device-code polling; ChatGPT through a browser callback the status reports.
     const mockCopilot = (connected = false, complete = true, provider = 'github_copilot') => {
         const base = `/api/model-endpoints/connections/${provider}`;
+        let started = false;
         vi.mocked(apiRequest).mockImplementation(async url => {
-            if (url === base + '/start') return { data: { flow_id: 'copilot-flow', user_code: 'ABCD-1234',
-                authorization_url: provider === 'chatgpt' ? 'https://auth.openai.com/codex/device' : 'https://github.com/login/device', interval: 5, expires_in: 900 } };
+            if (url === base + '/start') {
+                started = true;
+                return { data: provider === 'chatgpt'
+                    ? { flow_id: 'copilot-flow', authorization_url: 'https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client', expires_in: 600 }
+                    : { flow_id: 'copilot-flow', user_code: 'ABCD-1234', authorization_url: 'https://github.com/login/device', interval: 5, expires_in: 900 } };
+            }
+            if (url === base && provider === 'chatgpt' && started) {
+                if (complete) connected = true;
+                return { data: { id: provider, connected, flow: { id: 'copilot-flow', status: complete ? 'connected' : 'pending' } } };
+            }
             if (url === base + '/poll') {
                 if (complete) connected = true;
                 return { data: { id: provider, flow: { id: 'copilot-flow', status: complete ? 'connected' : 'pending' } } };
@@ -556,30 +640,19 @@ describe('Model connection form', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Copy details' }));
         expect(screen.getByRole('textbox', { name: /Endpoint URL/ })).toBeEnabled();
         expect(screen.getByRole('textbox', { name: /Model deployment/ })).toHaveValue('team-assistant');
-        expect(screen.getByRole('textbox', { name: 'Small Model (optional)' })).toHaveValue('team-small');
+        expect(screen.queryByText(/team-small/)).not.toBeInTheDocument();
     });
 
-    it.each(['', 'main-model', 'small-model'])('saves and forwards optional Small Model %s with the same connection', async smallModel => {
-        const store = openForm({ id: 'pair', endpoint: 'openai', model: 'main-model', api_key: 'private-key' });
+    it('drops a leftover Small Model when a saved model is edited, and lists just the model', async () => {
+        const store = openForm({ id: 'pair', endpoint: 'openai', model: 'main-model', small_model: 'old-small', api_key: 'private-key' } as any);
+        expect(screen.queryByText('old-small')).not.toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-        fireEvent.change(screen.getByRole('textbox', { name: 'Small Model (optional)' }), { target: { value: smallModel } });
         fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
         await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeVisible());
         const request = vi.mocked(apiRequest).mock.calls.find(([url]) => url === '/api/agent/test-model')!;
-        expect(JSON.parse(request[1]!.body as string).model).toMatchObject({
-            endpoint: 'openai', model: 'main-model', api_key: 'private-key',
-            ...(smallModel ? { small_model: smallModel } : {}),
-        });
-        const saved = store.getState().models[0];
-        expect(saved.small_model).toBe(smallModel || undefined);
-        expect(saved.small_model).toBe(smallModel || undefined);
-        expect(screen.getByText('Main').parentElement).toHaveTextContent('main-model');
-        if (smallModel && smallModel !== 'main-model') {
-            expect(screen.getByText('Small')).toBeVisible();
-            expect(screen.getByText('Small').parentElement).toHaveTextContent(smallModel);
-        } else {
-            expect(screen.queryByText('Small')).not.toBeInTheDocument();
-        }
+        expect(JSON.parse(request[1]!.body as string).model).not.toHaveProperty('small_model');
+        expect(store.getState().models[0]).not.toHaveProperty('small_model');
+        expect(screen.getAllByText('main-model')[0]).toBeVisible();
     });
 
     it.each([
@@ -600,21 +673,21 @@ describe('Model connection form', () => {
         ['github_copilot', 'https://api.githubcopilot.com', 'GitHub Copilot'],
     ])('identifies the %s connection from %s in its sidebar header', (endpoint, apiBase, label) => {
         openForm({ id: 'endpoint-label', endpoint, model: 'main-model', api_base: apiBase, is_global: true });
-        const header = screen.getByText('Main').closest('dl')!.previousElementSibling;
-        expect(header?.textContent).toBe(label);
+        // The list entry's header sits right above the model name.
+        expect(screen.getAllByText('main-model').map(name => name.previousElementSibling?.textContent)).toContain(label);
     });
 
-    it('does not save a pair when the Small Model test fails', async () => {
+    it('does not save an edit when the model test fails', async () => {
         const original = { id: 'pair', endpoint: 'openai', model: 'main-model', api_key: 'private-key' };
         const store = openForm(original);
         const originalRequest = vi.mocked(apiRequest).getMockImplementation()!;
         vi.mocked(apiRequest).mockImplementation((url, options) => url === '/api/agent/test-model'
-            ? Promise.reject(new ApiRequestError({ code: 'AGENT_ERROR', message: 'Small Model failed' }, 400))
+            ? Promise.reject(new ApiRequestError({ code: 'AGENT_ERROR', message: 'Model failed' }, 400))
             : originalRequest(url, options));
         fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-        fireEvent.change(screen.getByRole('textbox', { name: 'Small Model (optional)' }), { target: { value: 'small-model' } });
+        fireEvent.change(modelField(), { target: { value: 'other-model' } });
         fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
-        expect(await screen.findByText('Small Model failed')).toBeVisible();
+        expect(await screen.findByText('Model failed')).toBeVisible();
         expect(store.getState().models).toEqual([original]);
         expect(store.getState().testedModels.find(model => model.id === 'pair')?.status).toBe('error');
     });
@@ -633,12 +706,14 @@ describe('Model connection form', () => {
         expect(screen.queryByDisplayValue('saved-secret')).not.toBeInTheDocument();
     });
 
-    it('starts with just the provider selection', () => {
+    it('starts with just the choice of how to connect', () => {
         openForm();
-        expect(screen.getByRole('combobox', { name: 'Provider' })).toBeVisible();
-        expect(screen.queryByRole('textbox', { name: /^Model/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('radio', { name: SIGN_IN })).toBeVisible();
+        expect(screen.getByRole('radio', { name: API_KEY })).toBeVisible();
+        expect(screen.queryByRole('radiogroup', { name: 'Provider' })).toBeNull();
+        expect(screen.queryByRole('combobox', { name: /^Model/ }) ?? screen.queryByRole('textbox', { name: /^Model/ })).toBeNull();
         expect(screen.getByRole('button', { name: 'Test and save' })).toBeDisabled();
-        expect(screen.queryByRole('button', { name: 'Use recent' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('radio', { name: /^Recent configurations/ })).not.toBeInTheDocument();
     });
 
     it.each(['OpenAI', 'Azure', 'Ollama'])(
@@ -646,28 +721,30 @@ describe('Model connection form', () => {
         openForm();
         await chooseProvider(provider);
         if (provider === 'Azure') fireEvent.click(screen.getByRole('button', { name: 'Enter manually' }));
-        const model = screen.getByRole('textbox', { name: /^Model/ });
+        const model = modelField();
         expect(model).toHaveValue('');
         expect(screen.getByRole('button', { name: 'Test and save' })).toBeDisabled();
     });
 
-    it('offers recent configurations as a separate menu that prefills the new model form', async () => {
+    it('offers recent configurations as a third card whose page prefills the new model form', async () => {
         vi.mocked(apiRequest).mockResolvedValue({ data: [{ endpoint: 'azure', model: 'recent-deployment',
             small_model: 'recent-small',
             api_base: 'https://recent.example', api_version: '2025-04-01-preview', auth_mode: 'key' }] } as any);
         openForm();
-        const recent = await screen.findByRole('button', { name: 'Use recent' });
-        expect(screen.getAllByRole('combobox')).toHaveLength(1);
-        expect(screen.getByRole('combobox', { name: 'Provider' })).toBeVisible();
+        const recent = await screen.findByRole('radio', { name: /^Recent configurations/ });
+        expect(screen.queryAllByRole('combobox')).toHaveLength(0);
+        expect(screen.getByRole('radio', { name: SIGN_IN })).toBeVisible();
         fireEvent.click(recent);
-        fireEvent.click(screen.getByRole('menuitem', { name: /Azure \/ recent-deployment/ }));
+        expect(screen.queryByRole('radio', { name: SIGN_IN })).not.toBeInTheDocument();
+        expect(screen.getByText('/ Recent configurations')).toBeVisible();
+        fireEvent.click(screen.getByRole('listitem', { name: /Azure \/ recent-deployment/ }));
+        expect(screen.getByText('/ Use an API key')).toBeVisible();
         expect(screen.getByRole('textbox', { name: /Model deployment/ })).toHaveValue('recent-deployment');
-        expect(screen.getByRole('textbox', { name: 'Small Model (optional)' })).toHaveValue('recent-small');
+        expect(screen.queryByDisplayValue('recent-small')).not.toBeInTheDocument();
         expect(screen.getByRole('textbox', { name: /Endpoint URL/ })).toHaveValue('https://recent.example');
         expect(screen.getByRole('textbox', { name: 'API Version' })).toHaveValue('2025-04-01-preview');
         expect(screen.getByLabelText('API Key', { selector: 'input' })).toHaveValue('');
         expect(screen.getByRole('button', { name: 'Test and save' })).toBeDisabled();
-        expect(recent).toHaveAttribute('aria-expanded', 'false');
     });
 
     it('does not offer recent configurations when editing an existing model', async () => {
@@ -676,10 +753,10 @@ describe('Model connection form', () => {
         openForm({ id: 'existing', endpoint: 'openai', model: 'existing-model', api_key: 'key', api_base: '', api_version: '' });
         await waitFor(() => expect(apiRequest).toHaveBeenCalled());
         fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-        expect(screen.queryByRole('button', { name: 'Use recent' })).not.toBeInTheDocument();
-        expect(screen.getByRole('textbox', { name: /^Model/ })).toHaveValue('existing-model');
+        expect(screen.queryByRole('radio', { name: /^Recent configurations/ })).not.toBeInTheDocument();
+        expect(modelField()).toHaveValue('existing-model');
         fireEvent.click(screen.getByRole('button', { name: 'Add Model' }));
-        expect(await screen.findByRole('button', { name: 'Use recent' })).toBeVisible();
+        expect(await screen.findByRole('radio', { name: /^Recent configurations/ })).toBeVisible();
     });
 
     it('copies a personal model without modifying the original', async () => {
@@ -690,12 +767,12 @@ describe('Model connection form', () => {
         const copy = screen.getByRole('button', { name: 'Copy details' });
         expect(edit).toBeVisible();
         fireEvent.click(copy);
-        expect(screen.getByRole('textbox', { name: /^Model/ })).toHaveValue('original-model');
+        expect(modelField()).toHaveValue('original-model');
         expect(screen.getByLabelText('Base URL')).toHaveValue(original.api_base);
         expect(screen.getByLabelText('API Key')).toHaveValue('saved-secret');
         expect(screen.getByLabelText('API Key')).toHaveAttribute('type', 'password');
         expect(screen.getByRole('button', { name: 'Test and save' })).toBeDisabled();
-        fireEvent.change(screen.getByRole('textbox', { name: /^Model/ }), { target: { value: 'copied-model' } });
+        fireEvent.change(modelField(), { target: { value: 'copied-model' } });
         fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
         await waitFor(() => expect(store.getState().models).toHaveLength(2));
         expect(store.getState().models.find(model => model.id === original.id)).toEqual(original);
@@ -773,7 +850,7 @@ describe('Model connection form', () => {
         await chooseProvider('Ollama');
         expect(screen.getByRole('textbox', { name: 'Base URL' })).toHaveAttribute('placeholder', 'http://localhost:11434');
         expect(screen.getByLabelText('API key (optional)')).not.toBeVisible();
-        fireEvent.change(screen.getByRole('textbox', { name: /^Model/ }), { target: { value: 'llama3.2' } });
+        fireEvent.change(modelField(), { target: { value: 'llama3.2' } });
         fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
         await waitFor(() => expect(store.getState().models).toHaveLength(1));
         expect(store.getState().models[0]).toMatchObject({ endpoint: 'ollama', model: 'llama3.2', api_key: '', api_base: '' });
@@ -788,16 +865,35 @@ describe('Model connection form', () => {
         expect(await screen.findByRole('textbox', { name: 'Base URL' })).toBeVisible();
     });
 
+    it('cancels a dirty new-model form back to the list when no model exists yet', async () => {
+        const store = openForm();
+        await chooseProvider('OpenAI');
+        fireEvent.change(modelField(), { target: { value: 'unsaved-model' } });
+        fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'unsaved-key' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+        // The form is gone: the dialog is back to the list view, and nothing was saved.
+        expect(screen.queryByRole('combobox', { name: 'Provider' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Test and save' })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: modelStrings.model.addModel })).toBeVisible();
+        expect(store.getState().models).toEqual([]);
+        // Reopening the form starts clean: nothing from the cancelled form survives.
+        fireEvent.click(screen.getByRole('button', { name: modelStrings.model.addModel }));
+        expect(screen.getByRole('button', { name: 'Test and save' })).toBeDisabled();
+        expect(screen.queryByDisplayValue('unsaved-model')).not.toBeInTheDocument();
+        expect(screen.queryByDisplayValue('unsaved-key')).not.toBeInTheDocument();
+        expect(store.getState().models).toEqual([]);
+    });
+
     it('clears credentials and incompatible values when switching providers', async () => {
         openForm();
         await chooseProvider('OpenAI');
-        fireEvent.change(screen.getByRole('textbox', { name: /^Model/ }), { target: { value: 'previous-model' } });
+        fireEvent.change(modelField(), { target: { value: 'previous-model' } });
         fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'test-secret' } });
         fireEvent.click(screen.getByRole('button', { name: 'Show API keys' }));
         fireEvent.click(screen.getByRole('button', { name: 'Advanced settings' }));
         fireEvent.change(screen.getByRole('textbox', { name: 'Base URL' }), { target: { value: 'https://previous.example' } });
         await chooseProvider('Anthropic');
-        expect(screen.getByRole('textbox', { name: /^Model/ })).toHaveValue('');
+        expect(modelField()).toHaveValue('');
         expect(screen.getByLabelText('API Key')).toHaveValue('');
         expect(screen.getByLabelText('API Key')).toHaveAttribute('type', 'password');
         expect(screen.getByLabelText('Base URL')).toHaveValue('');
@@ -865,5 +961,35 @@ describe('Model selection button', () => {
         cleanup();
         render(<Provider store={loadGlobals({}, [])}><ModelSelectionButton /></Provider>);
         expect(screen.getByRole('button', { name: 'Select a model' }).textContent).toBe(modelStrings.model.selectModels);
+    });
+});
+
+describe('First-run model setup', () => {
+    beforeEach(() => {
+        vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    });
+
+    // The first-run screen renders the inline variant with no models and no selection.
+    const openFirstRun = (customModelsDisabled: boolean) => {
+        const initial = dataFormulatorReducer(undefined, { type: 'test/init' });
+        const store = configureStore({
+            reducer: dataFormulatorReducer,
+            preloadedState: { ...initial, models: [], globalModels: [], selectedModelId: undefined,
+                serverConfig: { ...initial.serverConfig, IS_LOCAL_MODE: false, DISABLE_CUSTOM_MODELS: customModelsDisabled } },
+        });
+        render(<Provider store={store}><ModelSelectionButton appearance="inline" /></Provider>);
+        fireEvent.click(screen.getByRole('button', { name: 'Select a model' }));
+        return store;
+    };
+
+    it('explains the empty list when user models are disabled by policy', () => {
+        openFirstRun(true);
+        expect(screen.queryByRole('button', { name: modelStrings.model.addModel })).toBeNull();
+        expect(screen.getByText(modelStrings.model.serverManagedTooltip)).toBeTruthy();
+    });
+
+    it('shows no policy note when user models are allowed', () => {
+        openFirstRun(false);
+        expect(screen.queryByText(modelStrings.model.serverManagedTooltip)).toBeNull();
     });
 });

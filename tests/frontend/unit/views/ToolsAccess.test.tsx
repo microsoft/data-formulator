@@ -6,6 +6,7 @@ import { store } from '../../../../src/app/store';
 import { dfActions } from '../../../../src/app/dfSlice';
 import { apiRequest } from '../../../../src/app/apiClient';
 import { ToolsAccessButton } from '../../../../src/components/ToolsAccess';
+import { LandingDataEntry } from '../../../../src/views/LandingDataEntry';
 
 vi.mock('../../../../src/app/apiClient', () => ({ apiRequest: vi.fn() }));
 
@@ -25,6 +26,8 @@ const serve = (state: ReturnType<typeof policy>, calls: Call[]) => vi.mocked(api
         Object.assign(state, change, { revision: revision + 1 });
     }
     if (url === POLICY) return { data: { ...state } } as any;
+    if (url === '/api/browser') return { data: { available: true, enabled: false, choice: 'auto',
+        mode: state.mode, revision: 1, platform: 'linux' } } as any;
     if (url === '/api/mcp') return { data: { available: true, mode: state.mode, servers: [server] } } as any;
     if (url === '/api/mcp/servers/docs' && init?.method === 'PUT') return { data: { ...server, ...JSON.parse(init.body) } } as any;
     return { data: {} } as any;
@@ -41,6 +44,76 @@ const open = (config: Record<string, unknown> = {}) => {
 
 beforeEach(() => vi.mocked(apiRequest).mockReset());
 
+it.each([
+    ['MCP connections', /^Tools$/],
+    ['terminal access', /Tools.*Terminal/],
+    ['browser access', /Tools.*Browser/],
+] as const)('opens settings from the %s tip without changing permissions', async (name, title) => {
+    const calls: Call[] = [];
+    serve(policy(), calls);
+    store.dispatch(dfActions.resetState());
+    store.dispatch(dfActions.setServerConfig({ ...store.getState().serverConfig, TOOLS_MODE: 'ask',
+        IS_LOCAL_MODE: true, TERMINAL_AVAILABLE: true, TERMINAL_ENABLED: false, MCP_AVAILABLE: true, MCP_SERVERS_ON: 0,
+        BROWSER_AVAILABLE: true, BROWSER_ENABLED: false }));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+        render(<Provider store={store}><LandingDataEntry onStartChat={vi.fn()} ensureActiveWorkspace={vi.fn()}
+            onSelectConnector={vi.fn()} connectors={[]} /></Provider>);
+        const tip = () => screen.getByRole('status');
+        const first = tip().textContent;
+        while (!tip().textContent?.includes(name)) {
+            act(() => { vi.advanceTimersByTime(15_000); });
+            expect(tip().textContent).not.toBe(first);
+        }
+        expect(screen.queryByRole('button', { name: 'Try' })).toBeNull();
+        const link = screen.getByRole('button', { name: 'Set up' });
+        fireEvent.focus(link);
+        act(() => { vi.advanceTimersByTime(15_000); });
+        expect(link).toBeVisible();
+        fireEvent.click(link);
+    } finally {
+        vi.useRealTimers();
+    }
+    await screen.findByRole('dialog', { name: title });
+    expect(calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+});
+
+it('manages sign-ins inline and preserves the other row when a custom key is removed', async () => {
+    const accounts = [
+        { id: 'huggingface', name: 'Hugging Face', verified: true, signed_in: false, methods: ['token'],
+            auth: { type: 'bearer' }, domains: ['huggingface.co'], send_to: ['huggingface.co'] },
+        { id: 'github', name: 'GitHub', verified: false, signed_in: true, methods: ['token'], send_to: ['api.github.com'] },
+    ];
+    serve(policy(), []);
+    const fallback = vi.mocked(apiRequest).getMockImplementation()!;
+    vi.mocked(apiRequest).mockImplementation((url, init) => {
+        if (url === '/api/accounts') return Promise.resolve({ data: { available: true, accounts } });
+        if (url === '/api/accounts/github/signout') return Promise.resolve({ data: { id: 'github', removed: true } });
+        return fallback(url, init);
+    });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Your sign-ins' }));
+    const list = screen.getByRole('list', { name: 'Your sign-ins' });
+    const [hf, github] = within(list).getAllByRole('listitem');
+    expect(within(hf).getByRole('heading', { name: 'Hugging Face' })).toBeVisible();
+    expect(within(hf).getByLabelText('Hugging Face token')).toBeVisible();
+    expect(within(github).getByRole('heading', { name: 'GitHub' })).toBeVisible();
+    fireEvent.click(within(github).getByRole('button', { name: 'Remove key' }));
+    await waitFor(() => expect(github).not.toBeInTheDocument());
+    expect(hf).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'All tools' }));
+    expect(screen.getByRole('button', { name: 'Your sign-ins' })).toBeVisible();
+});
+
+it('shows MCP examples outside the setup panel', async () => {
+    serve(policy(), []);
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Custom MCP server' }));
+    const setup = screen.getByRole('region', { name: 'Setup' });
+    expect(setup).toContainElement(screen.getByLabelText('MCP server configuration (JSON)'));
+    expect(setup).not.toContainElement(screen.getByRole('region', { name: 'How to add a server' }));
+});
+
 it('lists the terminal and MCP servers under one shared approval mode', async () => {
     const calls: Call[] = [];
     const state = policy();
@@ -51,11 +124,12 @@ it('lists the terminal and MCP servers under one shared approval mode', async ()
     // The chip counts the terminal and the server that is on, and shows the shared mode.
     expect(screen.getByRole('button', { name: 'Tools: 2 on, Ask every time', hidden: true })).toBeTruthy();
     // Home: a card for each of the user's tools, with its state, then what can be added; a card opens its page.
-    expect(within(dialog).getByRole('heading', { name: 'Your tools' })).toBeTruthy();
+    expect(within(dialog).getByRole('radiogroup', { name: 'Permission' })).toBeTruthy();
+    expect(within(dialog).getByRole('heading', { name: 'Tools', level: 3 })).toBeTruthy();
     expect(within(dialog).getByRole('button', { name: 'Terminal' })).toBeTruthy();
     expect(within(dialog).getByText('Sandboxed')).toBeTruthy();
     expect(within(dialog).getByText('https://docs.example/mcp')).toBeTruthy();
-    expect(within(dialog).getByRole('heading', { name: 'Add more' })).toBeTruthy();
+    expect(within(dialog).queryByRole('heading', { name: 'Add more' })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'Custom MCP server' })).toBeTruthy();
     expect(within(dialog).queryByRole('button', { name: 'Remove Docs' })).toBeNull();
 
@@ -186,7 +260,7 @@ it('sets a toolkit up on its page, adds it there, and changes its keys later', a
     });
     const { unmount } = open();
     const dialog = screen.getByRole('dialog', { name: 'Tools' });
-    // On the home page, under Add more: the card opens the toolkit's page.
+    // The available card opens the toolkit's page.
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Research' }));
     expect(screen.getByRole('dialog', { name: /Tools › Research/ })).toBe(dialog);
     expect(within(dialog).getByText('Data Formulator toolkit · not added yet')).toBeTruthy();
@@ -218,7 +292,7 @@ it('sets a toolkit up on its page, adds it there, and changes its keys later', a
     expect(saved[1].method).toBe('PUT');
     expect(JSON.parse(saved[1].body)).toEqual({ settings: { openalex_key: 'k1' } });
 
-    // Removing it goes back home, where it is offered again under Add more.
+    // Removing it goes back home, where it is offered again.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Research (arXiv)' }));
     expect(await screen.findByRole('dialog', { name: 'Tools' })).toBe(dialog);
     expect(await within(dialog).findByRole('button', { name: 'Research' })).toBeTruthy();

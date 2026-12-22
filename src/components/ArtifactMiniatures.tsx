@@ -3,16 +3,18 @@
 
 /**
  * Small pictures for the thread's report and app cards, so an authored output reads at a glance:
- * a report is a page (heading, text, its first chart), an app is a window outlining its layout.
+ * a report is a page; apps and maps show their last render or an outline until drawn.
  */
 
 import React from 'react';
+import type { GeoPermissibleObjects } from 'd3';
 import { Box } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import type { Theme } from '@mui/material';
 import { useSelector } from 'react-redux';
 import { DataFormulatorState } from '../app/dfSlice';
 import { getCachedChart } from '../app/chartCache';
+import { useArtifactThumbnail } from '../app/artifactThumbnails';
 import { downloadWorkspaceFile, readWorkspaceTextFile } from '../app/workspaceService';
 import { isMapFile } from '../icons';
 import { ink } from '../app/tokens';
@@ -25,18 +27,17 @@ const frameSx = {
 const lines = (widths: number[]) => widths.map((width, index) =>
     <Box key={index} sx={{ height: 3, width: `${width}%`, flexShrink: 0, bgcolor: ink(0.14), borderRadius: 1 }} />);
 
-/** A tiny page: heading, text lines, and the report's first chart (text lines while there is none yet). A `peek` shows
- *  only the page's top, as tall as an app's window, so report cards in the thread are no taller than app cards. */
+/** Show the first chart from the top of the page, or a page outline until a thumbnail is available. */
 export const MiniPage: React.FC<{ chartSrc?: string; width?: number; peek?: boolean }> = ({ chartSrc, width = 40, peek = false }) =>
     <Box aria-hidden sx={{ ...frameSx, width, height: Math.round(width * (peek ? 0.78 : 1.3)), borderRadius: 0.75, p: '4px',
         ...(peek ? { pb: 0 } : {}), display: 'flex', flexDirection: 'column', gap: '3px', overflow: 'hidden' }}>
-        <Box sx={{ height: 4, width: '70%', flexShrink: 0, bgcolor: ink(0.35), borderRadius: 1 }} />
-        {lines(peek ? [100] : [100, 85])}
         {chartSrc
-            ? <Box component="img" src={chartSrc} alt="" sx={{ display: 'block', width: '100%', height: Math.round(width * 0.42),
-                flexShrink: 0, objectFit: 'cover', objectPosition: 'top', borderRadius: '1px' }} />
-            : lines([100, 92, 70])}
-        {!peek && lines([100, 60])}
+            ? <Box component="img" src={chartSrc} alt="" sx={{ display: 'block', width: '100%', height: '100%',
+                objectFit: 'contain', objectPosition: 'center top' }} />
+            : <>
+                <Box sx={{ height: 4, width: '70%', flexShrink: 0, bgcolor: ink(0.35), borderRadius: 1 }} />
+                {lines(peek ? [100, 100, 92, 70] : [100, 85, 100, 92, 70, 100, 60])}
+            </>}
     </Box>;
 
 // ── App layout outline ──
@@ -101,18 +102,19 @@ const MiniRow: React.FC<{ row: AppRow }> = ({ row }) => {
     }
 };
 
-/** A tiny app window: title-bar dots over an outline of the app (or a generic dashboard). */
-export const MiniWindow: React.FC<{ width?: number; layout?: AppLayout }> = ({ width = 48, layout }) => {
+/** A tiny app window with a layout sketch until the app has been viewed. */
+export const MiniWindow: React.FC<{ width?: number; layout?: AppLayout; src?: string }> = ({ width = 48, layout, src }) => {
     const rows = (layout?.length ? layout : DEFAULT_LAYOUT).slice(0, MAX_ROWS);
     return <Box aria-hidden sx={{ ...frameSx, width, height: Math.round(width * 0.78), borderRadius: 1, overflow: 'hidden',
         display: 'flex', flexDirection: 'column' }}>
         <Box sx={{ height: 7, flexShrink: 0, display: 'flex', alignItems: 'center', gap: '2px', px: '3px', bgcolor: ink(0.05) }}>
             {[0, 1, 2].map(index => <Box key={index} sx={{ width: 3, height: 3, borderRadius: '50%', bgcolor: ink(0.22) }} />)}
         </Box>
-        <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '2px', p: '3px' }}>
+        {src ? <Box component="img" src={src} alt="" sx={{ width: '100%', flex: 1, minHeight: 0, objectFit: 'cover', objectPosition: 'center top' }} />
+        : <Box sx={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '2px', p: '3px' }}>
             <Box sx={{ height: 3, width: '55%', flexShrink: 0, bgcolor: ink(0.3), borderRadius: 1 }} />
             {rows.map((row, index) => <MiniRow key={index} row={row} />)}
-        </Box>
+        </Box>}
     </Box>;
 };
 
@@ -124,30 +126,33 @@ export interface MapOutline { d: string; globe: boolean }
 const mapOutlines = new Map<string, Promise<MapOutline | null>>();
 
 /** A map's places as a silhouette, an SVG path in a 48×36 box (loaded lazily, cached per area and projection). */
-function loadMapOutline(source: string): Promise<MapOutline | null> {
-    let spec: { view?: Record<string, unknown> };
-    try { spec = JSON.parse(source); } catch { return Promise.resolve(null); }
-    const raw = spec?.view && typeof spec.view === 'object' ? spec.view : {};
-    const key = JSON.stringify([raw.area, raw.geography ?? raw.basemap, raw.projection, raw.streets ?? raw.background ?? raw.tiles]);
+async function loadMapOutline(source: string): Promise<MapOutline | null> {
+    const [specs, geography] = await Promise.all([import('../maps/spec'), import('../maps/geography')]);
+    const { spec } = specs.parseMapSpec(source);
+    if (!spec) return null;
+    const { view } = spec;
+    const setName = geography.geographySet(spec.boundaries);
+    if (!setName) return null;
+    const projectionName = specs.viewProjection(view);
+    const key = JSON.stringify([view.area, setName, projectionName]);
     let outline = mapOutlines.get(key);
     if (!outline) {
-        outline = Promise.all([import('d3'), import('../maps/geography'), import('../maps/MapRenderer'), import('../maps/spec')]).then(async ([d3, geography, renderer, specs]) => {
-            const view = specs.normalizeView(raw) as { area?: unknown; projection?: string; streets?: string };
-            const setName = specs.isGeoFile(view.area) ? view.area : specs.isUsArea(view.area) ? 'us-states' : 'countries';
-            const document = setName.startsWith('files/') ? JSON.parse(await (await downloadWorkspaceFile(setName.slice('files/'.length))).text()) : null;
-            const set = document
-                ? geography.customGeoSet(setName, document, undefined, view.projection === 'planar' ? geography.planarFrame(document) : undefined)
-                : await geography.loadGeoSet(setName as never);
-            const projectionName = renderer.viewProjection(view as never);
+        outline = Promise.all([import('d3'), import('../maps/MapRenderer')]).then(async ([d3, renderer]) => {
+            let set;
+            if (specs.isGeoFile(setName)) {
+                const document = JSON.parse(await (await downloadWorkspaceFile(setName.slice('files/'.length))).text());
+                set = geography.customGeoSet(setName, document, undefined, projectionName === 'planar' ? geography.planarFrame(document) : undefined);
+            } else set = await geography.loadGeoSet(setName);
             const projection = renderer.makeProjection(projectionName);
             const globe = projectionName === 'orthographic';
             // A few places draw alone; otherwise the whole set's land.
             const inArea = geography.areaMembership(view.area, set.name);
             const listed = inArea ? set.features.filter(item => inArea(String(item.properties.id))) : [];
-            const target = listed.length ? { type: 'FeatureCollection', features: listed } : set.outline ?? { type: 'FeatureCollection', features: set.features };
-            if (globe) projection.rotate([-10, -25, 0]).fitExtent([[2, 2], [46, 34]], { type: 'Sphere' } as never);
-            else projection.fitExtent([[2, 2], [46, 34]], target as never);
-            return { d: d3.geoPath(projection)(target as never) ?? '', globe };
+            const target: GeoPermissibleObjects = listed.length ? { type: 'FeatureCollection', features: listed }
+                : set.outline ?? { type: 'FeatureCollection', features: set.features };
+            if (globe) projection.rotate([-10, -25, 0]).fitExtent([[2, 2], [46, 34]], { type: 'Sphere' });
+            else projection.fitExtent([[2, 2], [46, 34]], target);
+            return { d: d3.geoPath(projection)(target) ?? '', globe };
         }).catch(() => null);
         mapOutlines.set(key, outline);
     }
@@ -155,13 +160,14 @@ function loadMapOutline(source: string): Promise<MapOutline | null> {
 }
 
 /** A tiny map: the basemap's land in the app tint (a globe draws its sphere too). */
-export const MiniMap: React.FC<{ width?: number; outline?: MapOutline | null }> = ({ width = 48, outline }) =>
+export const MiniMap: React.FC<{ width?: number; outline?: MapOutline | null; src?: string }> = ({ width = 48, outline, src }) =>
     <Box aria-hidden data-mini-map sx={{ ...frameSx, width, height: Math.round(width * 0.75), borderRadius: 1, overflow: 'hidden',
         bgcolor: '#f3f6f9', display: 'flex' }}>
-        <svg viewBox="0 0 48 36" width="100%" height="100%">
+        {src ? <Box component="img" src={src} alt="" sx={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center' }} />
+        : <svg viewBox="0 0 48 36" width="100%" height="100%">
             {outline?.globe && <circle cx={24} cy={18} r={16} fill="#fff" stroke="rgba(0,0,0,0.12)" strokeWidth={0.5} />}
             {outline?.d && <Box component="path" d={outline.d} sx={{ fill: chartFill(0.45), stroke: '#fff', strokeWidth: 0.25 }} />}
-        </svg>
+        </svg>}
     </Box>;
 
 const MapMiniature: React.FC<{ path: string; version: string; width?: number }> = ({ path, version, width }) => {
@@ -176,9 +182,11 @@ const MapMiniature: React.FC<{ path: string; version: string; width?: number }> 
 
 const appLayouts = new Map<string, AppLayout>();
 
-/** An app's window, outlined from its source (one small text read per version of the file, then cached); a map shows its basemap. */
-export const AppMiniature: React.FC<{ path: string; version?: string; width?: number }> = ({ path, version = '', width }) =>
-    isMapFile(path) ? <MapMiniature path={path} version={version} width={width} /> : <AppWindowMiniature path={path} version={version} width={width} />;
+export const AppMiniature: React.FC<{ path: string; version?: string; width?: number }> = ({ path, version = '', width }) => {
+    const src = useArtifactThumbnail(path, version);
+    if (src) return isMapFile(path) ? <MiniMap src={src} width={width} /> : <MiniWindow src={src} width={width} />;
+    return isMapFile(path) ? <MapMiniature path={path} version={version} width={width} /> : <AppWindowMiniature path={path} version={version} width={width} />;
+};
 
 const AppWindowMiniature: React.FC<{ path: string; version: string; width?: number }> = ({ path, version, width }) => {
     const key = `${path}@${version}`;

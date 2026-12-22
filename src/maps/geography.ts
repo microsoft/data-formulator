@@ -281,9 +281,8 @@ export function loadGeoSet(name: GeoSetName | 'countries-detailed' | 'countries-
 }
 
 /** The boundary set a map's boundaries draw (a workspace file draws itself); null for none. */
-export const geographySet = (geography: GeographyName): string | null =>
-    geography === 'world' ? 'countries' : geography === 'us-states' ? 'us-states' : geography === 'us-counties' ? 'us-counties'
-        : isGeoFile(geography) ? geography : null;
+export const geographySet = (geography: GeographyName): GeoSetName | `files/${string}` | null =>
+    geography === 'world' ? 'countries' : geography === 'none' ? null : geography;
 
 /**
  * World boundaries fine enough for the zoom: the coarse level for the whole world, medium from about a

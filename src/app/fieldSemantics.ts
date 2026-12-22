@@ -13,7 +13,7 @@
  */
 
 import { SemanticTypes } from 'flint-chart';
-import type { FieldSemanticsInfo } from '../components/ComponentType';
+import type { FieldSemanticsInfo, TableSemanticsInfo } from '../components/ComponentType';
 
 const lookupKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -162,4 +162,59 @@ export function mergeInferredSemantics(
         if (Object.keys(merged).length > 0) fields[column] = merged;
     }
     return fields;
+}
+
+/**
+ * A derived table's columns keep the scale of the source columns they carry (same name, same semantic type): label
+ * inference sees only sample rows, not where a column came from, and guesses one (ratings out of 4 read as 1–10).
+ * A scale the agent authored stands. Returns the semantics unchanged where nothing is inherited.
+ */
+export function inheritSourceScales(
+    tableSemantics: TableSemanticsInfo[],
+    derivedTables: { id: string; derive?: { source?: string[] } }[],
+): TableSemanticsInfo[] {
+    const fieldsOf = new Map(tableSemantics.map(info => [info.tableId, info.fields]));
+    const sourcesOf = new Map(derivedTables.map(table => [table.id, table.derive?.source ?? []]));
+    // Source tables, nearest first, through derived ones.
+    const ancestors = (tableId: string) => {
+        const seen = new Set([tableId]);
+        const order: string[] = [];
+        let frontier = sourcesOf.get(tableId) ?? [];
+        while (frontier.length) {
+            const next: string[] = [];
+            for (const id of frontier) {
+                if (seen.has(id)) continue;
+                seen.add(id);
+                order.push(id);
+                next.push(...(sourcesOf.get(id) ?? []));
+            }
+            frontier = next;
+        }
+        return order;
+    };
+    let result = tableSemantics;
+    let inherited = false;
+    // A table inherits from its sources as repaired, so passes run until nothing changes (one per level of derivation).
+    for (let pass = 0; pass <= derivedTables.length; pass++) {
+        let changed = false;
+        result = result.map(info => {
+            if (!sourcesOf.has(info.tableId)) return info;
+            const sources = ancestors(info.tableId);
+            let fields = info.fields;
+            for (const [name, field] of Object.entries(info.fields)) {
+                if (!field?.semanticType || field.authored?.intrinsicDomain) continue;
+                const source = sources.map(id => fieldsOf.get(id)?.[name])
+                    .find(candidate => candidate?.semanticType === field.semanticType && !!candidate?.intrinsicDomain);
+                if (!source || JSON.stringify(source.intrinsicDomain) === JSON.stringify(field.intrinsicDomain)) continue;
+                fields = { ...fields, [name]: { ...field, intrinsicDomain: source.intrinsicDomain } };
+            }
+            if (fields === info.fields) return info;
+            changed = true;
+            fieldsOf.set(info.tableId, fields);
+            return { ...info, fields };
+        });
+        if (!changed) break;
+        inherited = true;
+    }
+    return inherited ? result : tableSemantics;
 }

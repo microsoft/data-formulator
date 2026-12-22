@@ -20,7 +20,9 @@ from typing import Any
 
 from data_formulator.analyst.skills.map.geo import layer_geo_set, normalize_key, region_id
 from data_formulator.analyst.skills.map.geo import country_id, state_id
-from data_formulator.analyst.skills.map.templates import (STYLES, colors_ok, compile_template, map_boundaries, normalize_map, offered_columns,
+from data_formulator.analyst.skills.map.legacy import normalize_map
+from data_formulator.analyst.skills.map.view import STYLES, map_boundaries
+from data_formulator.analyst.skills.map.templates import (colors_ok, compile_template, offered_columns,
                                                            size_domain_ok, size_range_ok, template_errors)
 
 logger = logging.getLogger(__name__)
@@ -166,6 +168,8 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
             errors.append(f"view.{key} must be one of {', '.join(allowed)}.")
     if "borders" in view and not isinstance(view["borders"], bool):
         errors.append("view.borders must be true or false.")
+    if "boundaries" in view and view["boundaries"] not in ("us-states", "us-counties"):
+        errors.append("view.boundaries must be us-states or us-counties.")
     area = view.get("area")
     if area is not None and not (area == "world" or _geo_file(area) or (isinstance(area, list) and area)):
         errors.append('view.area must be "world", a list of places (countries by ISO code or name, US states as US-XX), '
@@ -310,6 +314,9 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
         link = layer.get("selectionFilter")
         if link is not None and not (isinstance(link, dict) and isinstance(link.get("layer"), str) and isinstance(link.get("field"), str)):
             errors.append(f"{where}.selectionFilter needs layer and field.")
+        when = layer.get("when")
+        if when is not None and not (isinstance(when, dict) and isinstance(when.get("param"), str) and isinstance(when.get("in"), list)):
+            errors.append(f"{where}.when needs param and in, the list of values that show the layer.")
         for encoding in (color, layer.get("size")):
             if isinstance(encoding, dict) and "aggregate" in encoding and encoding["aggregate"] not in AGGREGATES:
                 errors.append(f"{where}: aggregate must be one of {', '.join(AGGREGATES)}.")
@@ -370,6 +377,8 @@ def check_structure(spec: Any) -> tuple[list[str], list[str]]:
         for key in ("color", "size"):
             if isinstance(layer.get(key), dict):
                 check_ref(layer[key].get("field"), f"layers[{index}].{key}.field")
+        if isinstance(layer.get("when"), dict) and isinstance(layer["when"].get("param"), str):
+            check_ref({"param": layer["when"]["param"]}, f"layers[{index}].when")
         for item in layer.get("filter", []) if isinstance(layer.get("filter"), list) else []:
             if isinstance(item, dict):
                 check_ref(item.get("field"), f"layers[{index}].filter")
@@ -776,14 +785,14 @@ def validate_map(spec: Any, workspace: Any | None) -> dict[str, Any]:
     layer's values (spread, and places per class under explicit thresholds) so the model can judge its scale.
     """
     offered: list[tuple[str, str]] = []
+    if isinstance(spec, dict):
+        spec = normalize_map(spec)
     if isinstance(spec, dict) and "template" in spec:
         problems = template_errors(spec)
         if problems:
             raise ValueError("; ".join(problems[:12]))
         offered = offered_columns(spec)
         spec = compile_template(spec)
-    if isinstance(spec, dict):
-        spec = normalize_map(spec)
     errors, warnings = check_structure(spec)
     if errors:
         raise ValueError("; ".join(errors[:12]))

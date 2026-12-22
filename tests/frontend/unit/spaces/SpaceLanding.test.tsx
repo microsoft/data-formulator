@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { configureStore } from '@reduxjs/toolkit';
 import { Provider } from 'react-redux';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,130 @@ const store = (space?: SpaceConfig) => {
     return result;
 };
 
+describe('automatic landing tips', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const advanceTip = () => act(() => { vi.advanceTimersByTime(15_000); });
+    const tip = () => screen.getByRole('status');
+
+    it('cycles inline tips without opening suggestions, changing the draft or sending a chat', () => {
+        const onStartChat = vi.fn();
+        render(<Provider store={store()}>
+            <LandingDataEntry onStartChat={onStartChat} ensureActiveWorkspace={vi.fn()} onSelectConnector={vi.fn()} connectors={[]} />
+        </Provider>);
+        const first = tip().textContent;
+        act(() => { vi.advanceTimersByTime(14_999); });
+        expect(tip().textContent).toBe(first);
+        act(() => { vi.advanceTimersByTime(1); });
+        expect(tip().textContent).not.toBe(first);
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        expect(tip().textContent).toBe(first);
+        const input = screen.getByPlaceholderText('What would you like to explore?');
+        fireEvent.focus(input);
+        expect(screen.queryByText('Try asking')).toBeNull();
+        fireEvent.change(input, { target: { value: 'My draft' } });
+        const next = screen.getByRole('button', { name: 'Next tip' });
+        const position = screen.getByText(/^\d+$/);
+        const start = position.textContent;
+        fireEvent.mouseEnter(tip());
+        advanceTip();
+        expect(tip().textContent).toBe(first);
+        fireEvent.mouseLeave(tip());
+        const seen = new Set([first]);
+        do {
+            expect(tip()).toHaveTextContent(/^Tips: /);
+            advanceTip();
+            if (tip().textContent === first) break;
+            expect(seen.has(tip().textContent)).toBe(false);
+            seen.add(tip().textContent);
+        } while (seen.size < 50);
+        expect(seen.size).toBeGreaterThan(1);
+        expect(tip().textContent).toBe(first);
+        fireEvent.click(next);
+        expect(tip().textContent).not.toBe(first);
+        expect(position.textContent).toBe(String(Number(start) % seen.size + 1));
+        fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+        expect(position.textContent).toBe(start);
+        expect(tip().textContent).toBe(first);
+        expect(input).toHaveValue('My draft');
+        expect(onStartChat).not.toHaveBeenCalled();
+    });
+
+    it('offers setup guidance only for available tools and skips disabled workflows', () => {
+        const app = store();
+        app.dispatch(dfActions.setServerConfig({ ...app.getState().serverConfig,
+            MCP_AVAILABLE: true, BROWSER_AVAILABLE: true, BROWSER_ENABLED: false,
+            IS_LOCAL_MODE: false, TERMINAL_AVAILABLE: false,
+        }));
+        render(<Provider store={app}>
+            <LandingDataEntry onStartChat={vi.fn()} ensureActiveWorkspace={vi.fn()} onSelectConnector={vi.fn()} connectors={[]}
+                quickActionContext={{ hasSessions: true, hasUserSources: true, hasWorkflows: false,
+                    canWorkflow: false, canSchedule: false, hasSchedules: false }} />
+        </Provider>);
+        const seen = new Set<string>();
+        while (!seen.has(tip().textContent!) && seen.size < 50) {
+            seen.add(tip().textContent!);
+            advanceTip();
+        }
+        const copy = [...seen].join(' ');
+        expect(copy).toContain('connect to sources like PostgreSQL, Snowflake, or Power BI');
+        expect(copy).toContain('set up new MCP connections');
+        expect(copy).toContain('Enable browser access');
+        expect(copy).not.toMatch(/workflow|terminal|collect and analyze data from interactive websites/i);
+    });
+
+    it('fills the composer and selects the placeholder without sending or replacing a draft', () => {
+        const onStartChat = vi.fn();
+        render(<Provider store={store()}>
+            <LandingDataEntry onStartChat={onStartChat} ensureActiveWorkspace={vi.fn()} onSelectConnector={vi.fn()} connectors={[]} />
+        </Provider>);
+        if (!within(tip()).queryByText(/PostgreSQL/)) advanceTip();
+        const input = screen.getByRole('textbox');
+        fireEvent.change(input, { target: { value: 'My draft' } });
+        expect(screen.queryByRole('button', { name: 'Try' })).toBeNull();
+        fireEvent.change(input, { target: { value: '' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Try' }));
+        expect(input).toHaveFocus();
+        expect(input).toHaveValue('Help me connect to [data source].');
+        expect(input).toHaveSelection('[data source]');
+        expect(onStartChat).not.toHaveBeenCalled();
+    });
+
+    it('keeps cross-source analysis without advertising setup when new connections are disabled', () => {
+        const app = store();
+        app.dispatch(dfActions.setServerConfig({ ...app.getState().serverConfig, DISABLE_DATA_CONNECTORS: true,
+            MCP_AVAILABLE: false, BROWSER_AVAILABLE: false, TERMINAL_AVAILABLE: false }));
+        render(<Provider store={app}>
+            <LandingDataEntry onStartChat={vi.fn()} ensureActiveWorkspace={vi.fn()} onSelectConnector={vi.fn()} connectors={[]}
+                quickActionContext={{ hasSessions: false, hasUserSources: true, hasWorkflows: false,
+                    canWorkflow: false, canSchedule: false, hasSchedules: false }} />
+        </Provider>);
+        const first = tip().textContent;
+        advanceTip();
+        const pair = [first, tip().textContent].join(' ');
+        expect(pair).toContain('combine and analyze data across multiple sources');
+        expect(pair).not.toContain('connect to sources');
+    });
+
+    it.each([true, false])('offers one workflow tip alongside one creation tip (scheduling: %s)', canSchedule => {
+        const app = store();
+        app.dispatch(dfActions.setServerConfig({ ...app.getState().serverConfig, DISABLE_DATA_CONNECTORS: true,
+            MCP_AVAILABLE: false, BROWSER_AVAILABLE: false, TERMINAL_AVAILABLE: false }));
+        render(<Provider store={app}>
+            <LandingDataEntry onStartChat={vi.fn()} ensureActiveWorkspace={vi.fn()} onSelectConnector={vi.fn()} connectors={[]}
+                quickActionContext={{ hasSessions: false, hasUserSources: false, hasWorkflows: true,
+                    canWorkflow: true, canSchedule, hasSchedules: false }} />
+        </Provider>);
+        const first = tip().textContent;
+        advanceTip();
+        const pair = [first, tip().textContent].join(' ');
+        expect(pair).toContain('dashboards, maps, reports');
+        expect(pair).toContain(canSchedule ? 'runs automatically on a schedule' : 'run on fresh data');
+        advanceTip();
+        expect(tip().textContent).toBe(first);
+    });
+});
+
 describe('the landing chat in a space', () => {
     it('offers the space’s questions, and its sources in the standard rows placed after the chat', () => {
         const onStartChat = vi.fn();
@@ -35,6 +159,7 @@ describe('the landing chat in a space', () => {
                 space={{ suggestions: ['What can I explore here?'], placeholder: 'Ask about the data' }} />
         </Provider>);
         expect(screen.getByPlaceholderText('Ask about the data')).toBeInTheDocument();
+        expect(screen.queryByRole('status')).toBeNull();
         // The chat keeps the screen's middle: the rows are not under it.
         expect(screen.queryByRole('button', { name: 'Dataverse' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'What can I explore here?' }));
@@ -113,6 +238,12 @@ it('names a dataset mid-sentence in lower case, unless it reads as a proper name
     expect(inSentence('School and learning')).toBe('school and learning');
     expect(inSentence('SDG 4 education')).toBe('SDG 4 education');
     expect(inSentence('Microsoft at NeurIPS')).toBe('Microsoft at NeurIPS');
+});
+
+it('fills both source rows before reserving room for overflow on the second', () => {
+    expect(chipsThatFit([90, 90, 90, 90], 60, 192, 12, 2)).toBe(4);
+    expect(chipsThatFit([90, 90, 90, 90, 90], 60, 192, 12, 2)).toBe(3);
+    expect(chipsThatFit([300, 300, 90], 60, 192, 12, 2)).toBe(1);
 });
 
 describe('a space\'s questions on one row', () => {

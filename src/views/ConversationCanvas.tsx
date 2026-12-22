@@ -11,7 +11,7 @@ import { readingTypography, weight } from '../app/tokens';
 import { getCachedChart } from '../app/chartCache';
 import { TerminalMessageContent } from '../components/TerminalApprovalDialog';
 import { CompactMarkdown, RunPlanChecklist } from './InteractionEntryCard';
-import { ConversationWorkLog, workEntriesOf } from './ConversationWorkLog';
+import { ConversationWorkLog, draftWork, workEntriesOf } from './ConversationWorkLog';
 import { codeCallsOf } from '../app/toolCalls';
 import { conversationNodeIds } from '../app/threadGraph';
 import { parseItemName, workspaceFileName } from '../app/itemNames';
@@ -232,7 +232,9 @@ export const ConversationCanvas = ({ textTurnId, nodeIds, label, anchorId }: {
                             return draft ? <Box key={draft.id} sx={{ py: 1.5, color: 'text.secondary' }}>
                                 {agentMessage(<>
                                 <Typography sx={{ fontSize: textVar.xs }}>{t(`conversation.run.${draft.derive.status}`, { defaultValue: draft.derive.status })}</Typography>
-                                {draft.derive.runningPlan && <CompactMarkdown content={draft.derive.runningPlan} color={theme.palette.text.secondary} />}
+                                {draft.derive.toolCalls?.length || draft.derive.progressSteps?.length
+                                    ? <ConversationWorkLog turn={draftWork(draft)} onOpenPath={openSessionPath} />
+                                    : draft.derive.runningPlan && <CompactMarkdown content={draft.derive.runningPlan} color={theme.palette.text.secondary} />}
                                 </>)}
                             </Box> : null;
                         }
@@ -253,10 +255,13 @@ export const ConversationCanvas = ({ textTurnId, nodeIds, label, anchorId }: {
                     const hasAgentPart = !!content || hasWork || !!turn.plan?.length || !!turn.form || !!turn.dataOperation
                         || (turn.textKind === 'clarify' && !turn.answered);
                     return <React.Fragment key={turn.id}>
-                        {turn.prompt && userMessage(turn.prompt, `${turn.id}-prompt`, turn.id === firstPromptId, turn.references)}
+                        {turn.afterStop && <Typography sx={{ fontSize: textVar.xs, color: 'text.secondary' }}>
+                            {t('dataThread.stopped', { defaultValue: 'Stopped' })}
+                        </Typography>}
                         <Box ref={turn.id === (anchorId ?? textTurnId) ? selectedRef : undefined} data-conversation-entry={turn.id} sx={{
                             scrollMarginTop: 12,
                         }}>
+                            {turn.prompt && userMessage(turn.prompt, `${turn.id}-prompt`, turn.id === firstPromptId, turn.references)}
                             {hasAgentPart && agentMessage(<>
                             {/* The work behind the message first, as in a chat transcript; each line opens its details. */}
                             <ConversationWorkLog turn={turn} onOpenPath={openSessionPath} />

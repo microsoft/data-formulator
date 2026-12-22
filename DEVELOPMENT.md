@@ -733,29 +733,38 @@ the account connection when the catalog is refreshed; models advertising both
 keep Chat Completions. Responses-only models use the Responses transport. Models
 advertising only native protocols such as `/v1/messages` remain excluded.
 
-### ChatGPT Account Connection (Experimental)
+### Sign in with ChatGPT
 
-In Select Model, choose **Add Model > Sign in > ChatGPT > Sign in with ChatGPT**.
-Enable device-code login in ChatGPT security settings, then enter the displayed
-code on OpenAI's authorization page. Select an account model and choose **Test
-and save**. Testing and agent requests use the account's subscription allowance;
-model availability, usage limits, and applicable OpenAI terms still apply. This
-is separate from OpenAI API-key access and does not provide API credits.
+DF uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
+for open-source apps, so eligible ChatGPT Plus and Pro users can run DF on their plan.
+In Select Model, choose **Add Model > Sign in with your account > ChatGPT** and
+**Sign in with ChatGPT**. This is separate from OpenAI API-key access.
 
-OAuth access and refresh tokens stay in Data Formulator's identity-scoped encrypted
-vault. The browser and saved models hold only a connection reference. Tokens are
-refreshed when resolving a new inference client or loading the model catalog.
-**Edit > Disconnect** deletes the local connection while retaining saved models;
-manage authorization separately in ChatGPT settings.
+- **Registration.** The first sign-in for an account uses `client_id=dynamic_agent_client`
+  with `agent_name_hint=Data Formulator`. OpenAI returns an issued client ID; it is
+  saved per DF identity and reused for later sign-ins, including after **Disconnect**.
+  DF does not send `ext_agent_host_id`: OpenAI's reference client sends it only for a
+  compatible authorization deployment, and with it the code exchange failed.
+- **Sign-in.** Browser PKCE with a loopback callback,
+  `http://127.0.0.1:<port>/auth/callback`. OpenAI fixes that path and accepts only
+  `127.0.0.1` with a varying port, so the option is offered only in the local app.
+  `/auth/callback` is also DF's backend-OIDC callback, which is registered only in
+  backend-OIDC mode, never in the local app; the ChatGPT callback is registered
+  otherwise. Vite's dev proxy already forwards `/auth/callback` to the backend.
+  The issued client ID is saved before the one-time code exchange, so a failed
+  exchange doesn't register another app on retry. The callback verifies the ID token (signature from OpenAI's JWKS,
+  issuer, audience = issued client ID, nonce) and requires the granted
+  `chatgpt.tokens.use.direct` scope.
+- **Inference.** A saved model holds only `connection_id: chatgpt`. Resolving it
+  refreshes the token when needed and calls the public Responses API
+  (`https://api.openai.com/v1/responses`) with `store: false`. Every request must
+  stream: the client's `stream_only` flag streams one-shot calls too and
+  reassembles them. ChatGPT's `backend-api` endpoints are not used.
+- **Models.** `GET https://api.openai.com/v1/models` with the user's token, keeping
+  entries with `visibility: list`, in the server's order.
 
-The pinned LiteLLM version's native ChatGPT adapter uses a shared token file by
-default. The small `agents/chatgpt_transport.py` compatibility override replaces
-its config factories with request-authenticated subclasses, without global tokens,
-environment changes, or token files. Native ChatGPT request transformation,
-Responses streaming, and response parsing remain in LiteLLM. Revalidate this
-override when upgrading LiteLLM. The integration uses ChatGPT's Codex backend and
-model catalog, which can change independently of the public OpenAI API; it is not
-a claim of official support for third-party subscription clients.
+Tokens stay in the identity-scoped encrypted vault. Credentials from the earlier
+device-code connection are ignored; those users sign in again.
 
 ### Model Client Transports
 
@@ -980,7 +989,7 @@ To stop the container: `docker compose down`
 
 Workspace data (uploaded files, sessions) is persisted in a Docker volume (`data_formulator_home`) so it survives container restarts.
 
-Compose publishes the port on `127.0.0.1` only and sets `DF_SINGLE_USER=1`, so you get single-user local mode (no login, all local features). To share the container with other machines, remove both: other clients then get separate anonymous workspaces instead of acting as you.
+Compose publishes the port on `127.0.0.1` only and sets `DF_SINGLE_USER=1`, so you get single-user local mode (no login, all local features). To share the container with other machines, remove both: other clients then get separate anonymous workspaces instead of acting as you. If those machines reach the container over plain HTTP, also set `DF_SESSION_COOKIE_SECURE=false`: outside single-user local mode the session cookie is Secure (HTTPS-only), so browsers will not store or send it over HTTP, and session-backed features (SSO and service-token flows) will not persist until you do.
 
 ### Build the image manually
 
@@ -1321,16 +1330,9 @@ OPENAI_API_KEY=sk-...
 OPENAI_MODELS=gpt-4.1
 ```
 
-Each model connection can optionally specify **Small Model** on the same endpoint,
-using the same credentials. An empty Small Model uses **Model** instead. Test and
-save succeeds only when both distinct model names pass; identical names are tested
-once. For environment-managed connections, set `{PROVIDER}_SMALL_MODEL`, for example
-`OPENAI_SMALL_MODEL=gpt-4.1-mini`. It applies to every Model configured for that
-provider. Backend callers explicitly opt in with `get_client(config,
-use_small_model=True)`. Workspace naming, starter questions, Smart Sort, and code
-explanation use Small Model (or Model when Small Model is not configured). Other
-agent tasks continue using Model, including the analyst and workflow agents,
-semantic annotation, chart restyling, and knowledge distillation.
+Each model connection is a single model: every agent task, including quick
+helpers like workspace naming and Smart Sort, uses it. A `small_model` left over
+in older saved connections, or a `{PROVIDER}_SMALL_MODEL` variable, is ignored.
 
 | Setting | Value | Why |
 |---------|-------|-----|
@@ -1376,6 +1378,7 @@ FLASK_SECRET_KEY=<generate-with-secrets-token-hex-32>
 | `AUTH_PROVIDER` | `oidc` / `github` / `azure_easyauth` | Verified identity from SSO |
 | `ALLOW_ANONYMOUS` | `false` | Login required — no anonymous fallback |
 | `WORKSPACE_BACKEND` | `azure_blob` or `local` | Persistent per-user workspaces |
+| `DF_STATE_STORE` | `azure_blob` (with `CREDENTIAL_VAULT_KEY`) | Installation configuration, share links, stored credentials, and signed-in users' saved models, workflows, themes and connector settings survive redeploys and are shared by replicas; with `local` they live on the server's disk |
 | `DISABLE_DATA_CONNECTORS` | `false` | Not deployment-locked; Administration controls whether user-created connections are permitted |
 | `DISABLE_CUSTOM_MODELS` | `true` | Users only use server-configured models |
 | `DISABLE_DISPLAY_KEYS` | `true` | Hide server keys; users add their own |
@@ -1385,16 +1388,107 @@ FLASK_SECRET_KEY=<generate-with-secrets-token-hex-32>
 
 **Security notes:** With an auth provider, `get_identity_id()` returns `user:<verified_id>` from the IdP token — the `X-Identity-Id` header is ignored entirely. Workspaces, vault credentials, and DB connections are all scoped to the verified identity. Set `ALLOW_ANONYMOUS=false` to prevent unauthenticated access.
 
+### Profile 4: Public App, Authenticated Administrators (Azure Container Apps)
+
+A public instance anyone can use, where only administrators sign in. Visitors
+use the app anonymously and bring their own model connections; administration
+stays behind authenticated identity. It combines Profile 3's authenticated
+administration and cloud workspaces with Profile 2's anonymous audience,
+hosted on Azure Container Apps with its built-in authentication (the same
+EasyAuth platform feature as App Service, injecting the same
+`X-MS-CLIENT-PRINCIPAL-*` headers, so `AUTH_PROVIDER=azure_easyauth` applies
+unchanged).
+
+Signing in starts a separate identity: sessions made anonymously stay with that
+browser and are not moved into the account. To keep one, export it while
+anonymous and import it after signing in.
+
+```env
+DF_MANAGED=true
+AUTH_PROVIDER=azure_easyauth
+ALLOW_ANONYMOUS=true
+DF_ADMIN_EMAILS=admin@example.com
+WORKSPACE_BACKEND=azure_blob
+AZURE_BLOB_ACCOUNT_URL=https://<account>.blob.core.windows.net
+AZURE_BLOB_CONTAINER=<container>
+AZURE_CLIENT_ID=<user-assigned-identity-client-id>
+DISABLE_DISPLAY_KEYS=true
+FLASK_SECRET_KEY=<from Key Vault>
+DF_CODE_SIGNING_SECRET=<from Key Vault>
+CREDENTIAL_VAULT_KEY=<from Key Vault>
+```
+
+Platform configuration (Container Apps built-in authentication, Microsoft
+provider):
+
+- Set the unauthenticated client action to **AllowAnonymous**. The edge no
+  longer forces sign-in; Data Formulator's anonymous fallback serves visitors,
+  and sign-in remains available at `/.auth/login/aad` for administrators. The
+  action value differs from App Service's (`RedirectToLoginPage` is the
+  Container Apps value when sign-in should be forced instead).
+- Enable the token store with a dedicated blob container, and give the app's
+  **system-assigned** managed identity Storage Blob Data Contributor on the
+  storage account so the platform can persist tokens. In the reference
+  deployment the sign-in callback returned HTTP 500 after user consent until
+  that identity and grant were in place; a client-secret setting that does
+  not match the app registration produces the same symptom, so verify both.
+  The workspace backend authenticates with `DefaultAzureCredential`: the
+  same account-level grant serves it, through the system-assigned identity
+  or through the user-assigned identity named by `AZURE_CLIENT_ID`.
+- Key Vault secret references in the app's secrets need both halves of the
+  reference, `keyvaultref:<vault-url>/secrets/<name>,identityref:<user-assigned-identity-resource-id>`,
+  with that identity holding Key Vault Secrets User on the vault.
+- Minimum replicas may be 0 for scale-to-zero hosting; the first request
+  after an idle period pays a cold start.
+
+How it behaves:
+
+- Anonymous visitors receive `browser:<uuid>` identities with their own
+  workspace and credential-vault partition. Account connections such as
+  GitHub Copilot are per-user by design and cannot be shared by an
+  administrator; every visitor connects their own. Partitions are keyed by
+  identity, and a visitor's partition key is the client-provided UUID
+  itself, which functions as a bearer identifier (see the security notes).
+- A signed-in user whose EasyAuth principal name matches `DF_ADMIN_EMAILS`
+  administers the installation. Anonymous browser identities can never
+  administer (see Managed Mode above). With a single-tenant app
+  registration, sign-in is limited to that tenant's users, including its
+  guest users.
+- A fresh managed installation defaults to administrator-provided models
+  and connections. For visitors to bring their own, an administrator must
+  first set **User models** and **User connectors** to **No restriction**
+  in Administration; until then the profile's bring-your-own behavior is
+  blocked by policy.
+
+**Security notes:** Browser identities are client-provided. They isolate
+workspaces, but they are not a security boundary for durable credentials:
+a visitor who saves a personal connection stores it under a browser identity
+they control, and loses it if they clear site data. For untrusted public
+hosting, weigh Profile 2's ephemeral workspaces, or lock personal models and
+connectors (`DISABLE_CUSTOM_MODELS=true`, `DISABLE_DATA_CONNECTORS=true`)
+and offer only administrator-configured resources. Administrator-configured
+shared sources are reachable by every anonymous visitor under the
+administrator's stored credentials, so publish only sources whose data may
+be shared with every app user. Anonymous visitors also run agent-generated
+code in the execution sandbox, and this profile runs the local sandbox:
+the Docker sandbox is not supported inside a container (see the Docker
+section), so code executes in a subprocess with audit hooks only, and
+native libraries can read files beyond the workspace. Operators who need
+stronger execution isolation for untrusted audiences should host on a VM
+or host deployment (Profile 3) where the Docker sandbox is available.
+Public anonymous traffic consumes host resources, so cap maximum replicas;
+scale-to-zero only removes idle cost.
+
 ### Profile Comparison
 
-| Feature | Profile 1 (Local) | Profile 2 (Demo) | Profile 3 (Team) |
-|---------|:-:|:-:|:-:|
-| Login required | No | No | Yes |
-| Data connectors (DB) | Yes | Administrator-configured only | Administrator policy |
-| Custom LLM endpoints | Yes | **No** | Operator choice |
-| Credential vault | Yes | Yes (configured sources/models) | Yes |
-| Workspace persistence | Local disk | Ephemeral server storage | Cloud / disk |
-| Identity | `local:<os_user>` (fixed) | `browser:<uuid>` (client) | `user:<sub>` (SSO) |
+| Feature | Profile 1 (Local) | Profile 2 (Demo) | Profile 3 (Team) | Profile 4 (Public + Admin) |
+|---------|:-:|:-:|:-:|:-:|
+| Login required | No | No | Yes | Admin only |
+| Data connectors (DB) | Yes | Administrator-configured only | Administrator policy | Administrator policy |
+| Custom LLM endpoints | Yes | **No** | Operator choice | Yes (per-user or administrator-configured) |
+| Credential vault | Yes | Yes (configured sources/models) | Yes | Yes |
+| Workspace persistence | Local disk | Ephemeral server storage | Cloud / disk | Cloud |
+| Identity | `local:<os_user>` (fixed) | `browser:<uuid>` (client) | `user:<sub>` (SSO) | `browser:<uuid>` (visitors), `user:<sub>` (admins) |
 
 ### CLI Flags Reference (complete)
 
@@ -1425,7 +1519,9 @@ FLASK_SECRET_KEY=<generate-with-secrets-token-hex-32>
 | `--azure-blob-connection-string` | `AZURE_BLOB_CONNECTION_STRING` | — | Azure Blob shared-key connection string |
 | `--azure-blob-account-url` | `AZURE_BLOB_ACCOUNT_URL` | — | Azure Blob account URL for Entra ID auth |
 | `--azure-blob-container` | `AZURE_BLOB_CONTAINER` | `data-formulator` | Azure Blob container name |
-
+| — | `DF_STATE_STORE` | `local` | Where server state lives (installation configuration, its workflow files, share links, the credential vault, and signed-in users' saved models, workflows, themes and connector settings; anonymous visitors' stay local): `local` (files under `DATA_FORMULATOR_HOME`) or `azure_blob` (survives redeploys, shared by replicas; the vault then requires `CREDENTIAL_VAULT_KEY`). Independent of `WORKSPACE_BACKEND`; see [design-docs/83](design-docs/83-server-state-store.md) |
+| — | `DF_STATE_BLOB_CONTAINER` | the workspace container | Blob container for `DF_STATE_STORE=azure_blob` (same account settings as the workspace backend) |
+| — | `DF_STATE_BLOB_PREFIX` | `_server/` | Blob prefix for server state in that container |
 
 ### Configured-Only Models
 
@@ -1681,13 +1777,21 @@ When migrating Data Formulator to a new server (or rebuilding a Docker container
 | `users/` & `workspaces/` | `DATA_FORMULATOR_HOME/` | User workspace data (parquet files, session metadata). |
 | `configuration.json` | `DATA_FORMULATOR_HOME/configuration.json` | Installation policies, enabled resources, defaults, and shared-connection vault references. |
 | `workflows/` | `DATA_FORMULATOR_HOME/workflows/` | Administrator-published workflow YAML referenced by installation configuration. |
+| `shares/` | `DATA_FORMULATOR_HOME/shares/` | Share links (`/s/<id>`) stop working. |
+
+With `DF_STATE_STORE=azure_blob`, `configuration.json`, `workflows/`, `shares/`, the credential
+vault and signed-in users' homes (`users/<id>/`: saved models, workflows, themes, connector settings;
+not their workspaces or caches) live in the state blob container (prefix `_server/`) instead of on the
+server's disk, so they
+carry over with the storage account; keep `CREDENTIAL_VAULT_KEY`, which must match for the vault to be
+readable (no `.vault_key` or `credentials.db` is used).
 
 **Minimum migration steps:**
 
 Stop all application workers before taking the backup, and restore before any
 worker starts. Keep installation configuration, workflow files, credential vault,
 and encryption keys from the same backup. Blob workspace storage does not back
-up this installation state. If `--data-dir` is set, use that directory for
+up this installation state unless `DF_STATE_STORE=azure_blob` is set. If `--data-dir` is set, use that directory for
 installation configuration and workflows. Preserve deployment environment
 settings too, including admin allowlists and immutable policy flags; securely
 export these through your deployment platform if they are not stored in `.env`.

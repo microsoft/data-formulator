@@ -12,9 +12,8 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
-
-from data_formulator.security.path_safety import ConfinedDir
 
 THEME_DIR = "themes"
 MAX_THEME_CHARS = 40_000
@@ -82,18 +81,15 @@ class ThemeStore:
     """The user's saved themes."""
 
     def __init__(self, user_home: Any):
-        self._dir = ConfinedDir(user_home)
+        from data_formulator.state_store import HomeFiles
+        self._dir = HomeFiles(Path(user_home) / THEME_DIR)
 
     def list(self) -> list[dict[str, Any]]:
-        if not self._dir.exists(THEME_DIR):
-            return []
         themes = []
-        for path in sorted(self._dir.iterdir(THEME_DIR)):
-            if path.suffix != ".json":
-                continue
+        for name in self._dir.names((".json",)):
             try:
-                theme = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                theme = json.loads(self._dir.read_text(name) or "")
+            except (OSError, ValueError, json.JSONDecodeError):
                 continue
             if isinstance(theme, dict) and isinstance(theme.get("id"), str):
                 themes.append(theme)
@@ -109,11 +105,11 @@ class ThemeStore:
         new = not any(item["id"] == theme["id"] for item in existing)
         if new and len(existing) >= MAX_THEMES:
             raise ValueError(f"Theme not saved: the library holds at most {MAX_THEMES} themes; remove one first.")
-        self._dir.write_text(f"{THEME_DIR}/{theme['id']}.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
+        self._dir.write_text(f"{theme['id']}.json", json.dumps(theme, indent=2, ensure_ascii=False) + "\n")
         return theme, new
 
     def delete(self, theme_id: str) -> bool:
-        if not isinstance(theme_id, str) or not THEME_ID.match(theme_id) or not self._dir.exists(f"{THEME_DIR}/{theme_id}.json"):
+        if not isinstance(theme_id, str) or not THEME_ID.match(theme_id) or not self._dir.exists(f"{theme_id}.json"):
             return False
-        self._dir.unlink(f"{THEME_DIR}/{theme_id}.json")
+        self._dir.delete(f"{theme_id}.json")
         return True

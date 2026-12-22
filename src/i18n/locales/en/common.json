@@ -120,12 +120,15 @@
     "colorTheme": "Color Theme",
     "defaultChartTheme": "Default chart theme",
     "defaultChartThemeHint": "Theme applied to newly created charts. Change it per chart from the chart toolbar.",
+    "sectionCharts": "Charts",
+    "sectionData": "Data & agent",
+    "defaultChartSize": "Default chart size",
     "displaySize": "Display size",
     "displaySizeAuto": "Auto",
     "displaySizeSmall": "Small",
     "displaySizeMedium": "Medium",
     "displaySizeLarge": "Large",
-    "displaySizeHint": "Auto follows the window width. Choose a size to keep it fixed.",
+    "displaySizeHint": "Auto picks a size for your screen. Press Ctrl/⌘ + or − to zoom further.",
     "contrast": "Appearance",
     "contrastSoft": "Soft",
     "contrastSharp": "Sharp",
@@ -154,7 +157,7 @@
     "demoBannerCta": "installation guide",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "First, let's",
-    "modelTip": "Models with strong coding and multimodal capabilities provide best experience with Data Formulator."
+    "modelTip": "Models like GPT Sol or Claude Sonnet are a good starting point that balances quality and speed."
   },
   "footer": {
     "privacyCookies": "Privacy & Cookies",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "attempt failed: {{reason}}",
       "chartFailed": "chart attempt failed: {{reason}}",
+      "connectingSource": "Connecting to {{name}}…",
+      "indexingSource": "Reading {{name}}'s catalog…",
       "stillWaiting": "still waiting for the model ({{seconds}}s)...",
       "designingChart": "designing the chart...",
       "writingCode": "writing Python code...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} rows · {{columns}} columns",
     "addMoreData": "Add more data to the workspace",
     "mentionTable": "Add a table to the context (@)",
+    "mentionInContext": "in context",
+    "mentionNoMatch": "No tables match",
+    "mentionNoTables": "No tables yet",
+    "mentionGroup": {
+      "view": "in view",
+      "lineage": "used here",
+      "thread": "this thread",
+      "source": "source",
+      "derived": "derived"
+    },
     "searchTables": "Search tables...",
     "noMoreTables": "No more tables available",
     "getIdeaSuggestions": "Get idea suggestions",
@@ -831,15 +846,7 @@
     "ssoErrorGeneric": "SSO login failed. Please try again or contact your administrator.",
     "sessionExpired": "Session expired. Please sign in again.",
     "silentRenewFailed": "Background token refresh failed. Redirecting to login…",
-    "migration": {
-      "title": "Import Previous Data?",
-      "description": "You were previously working anonymously and have {{count}} workspace(s) with data. Would you like to import them into your account?",
-      "importButton": "Import Data",
-      "freshButton": "Start Fresh",
-      "importing": "Importing workspaces…",
-      "success": "Successfully imported {{count}} workspace(s).",
-      "failed": "Import failed: {{message}}"
-    }
+    "anonymousSessionsKept": "You're signed in. Sessions you made before signing in stay with this browser, not your account; to keep one, sign out, export it, then import it after signing in."
   },
   "supersetPanel": {
     "datasets": "Datasets",
@@ -1321,6 +1328,17 @@
     "repeat": "Repeat",
     "everyDay": "Every day",
     "customDays": "Custom days",
+    "interval": "Interval",
+    "everyInterval": "Every {{interval}}",
+    "unit": "Interval unit",
+    "minutes": "Minutes",
+    "hours": "Hours",
+    "window": "Time window",
+    "startTime": "Start time",
+    "endTime": "End time",
+    "monthly": "Monthly",
+    "dayOfMonth": "Day of month",
+    "monthlyDay": "Monthly on day {{day}}",
     "time": "Time",
     "runOnSchedule": "Run on a schedule",
     "notScheduled": "Not scheduled",
@@ -1664,7 +1682,7 @@
     "intro": "Tools let the agent reach beyond your workspace: run commands on this computer, browse the web, or call MCP servers for data and documents.",
     "blocked": "The deployment policy turns off user connections and tools.",
     "localOnly": "Tools are available in the single-user local app.",
-    "modeLabel": "Approval",
+    "modeLabel": "Permission",
     "mode": {
       "off": "Off",
       "ask": "Ask every time",
@@ -1695,7 +1713,7 @@
     },
     "addTool": "+ Add tool",
     "home": {
-      "yours": "Your tools",
+      "signIns": "Your sign-ins",
       "more": "Add more",
       "setUp": "+ Set up and add",
       "customAbout": "Any MCP server, from its configuration JSON.",

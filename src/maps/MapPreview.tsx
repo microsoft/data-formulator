@@ -7,7 +7,7 @@
  * style panel edits the file's JSON; the host saves it like any other file edit.
  */
 
-import React, { FC, useEffect, useMemo, useState } from 'react';
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector } from 'react-redux';
@@ -18,7 +18,7 @@ import { getUrls } from '../app/utils';
 import { downloadWorkspaceFile } from '../app/workspaceService';
 import { customGeoSet, loadGeoSet, planarFrame, type GeoSet } from './geography';
 import { MapStylePanel } from './MapStylePanel';
-import { MapView, type MapCategoryColors } from './MapView';
+import { MapView, type MapCategoryColors, type MapDrawn } from './MapView';
 import { requiredGeoSets } from './model';
 import type { FieldAnnotation } from './semantics';
 import { isGeoFile, mapTables, parseMapSpec, type DataSource, type MapSpec, type Row } from './spec';
@@ -125,7 +125,8 @@ export const MapPreview: FC<{
     onAskFix?: (errors: string[]) => void;
     /** Where the viewer's choices on the map are kept between visits (MapView viewKey). */
     viewKey?: string;
-}> = ({ source, reloadKey = 0, styleOpen = false, onStyleClose, onSourceChange, onAskFix, viewKey }) => {
+    thumbnailKey?: string;
+}> = ({ source, reloadKey = 0, styleOpen = false, onStyleClose, onSourceChange, onAskFix, viewKey, thumbnailKey }) => {
     const { t } = useTranslation();
     const parsed = useMemo(() => parseMapSpec(source), [source]);
     const inputs = useMapInputs(parsed.spec, reloadKey);
@@ -133,6 +134,32 @@ export const MapPreview: FC<{
     const { annotations, defaultTheme, categoryColors } = useMapLook(parsed.spec);
     const [askedFix, setAskedFix] = useState(false);
     useEffect(() => setAskedFix(false), [source]);
+    const frame = useRef<HTMLDivElement>(null);
+    // One picture per settled render, not another on every pan, selection or hover.
+    const onDrawn = useMemo(() => {
+        if (!thumbnailKey || inputs.loading || inputs.errors.length) return undefined;
+        let taken = false;
+        let timer: number | undefined;
+        const cancel = () => { window.clearTimeout(timer); };
+        const interacted = () => { taken = true; cancel(); };
+        const draw = (drawn: MapDrawn) => {
+            if (taken) return;
+            cancel();
+            timer = window.setTimeout(async () => {
+                const view = frame.current?.querySelector<HTMLElement>('[data-map-view]');
+                if (!view) return;
+                taken = true;
+                try {
+                    const { captureMapThumbnail } = await import('./MapSnapshot');
+                    await captureMapThumbnail(view, drawn, thumbnailKey);
+                } catch (error) {
+                    console.warn('Map thumbnail unavailable:', error);
+                }
+            }, 300);
+        };
+        return { draw, cancel, interacted };
+    }, [thumbnailKey, inputs, defaultTheme]);
+    useEffect(() => onDrawn?.cancel, [onDrawn]);
 
     if (!parsed.spec) {
         return <Box sx={{ height: '100%', display: 'grid', placeItems: 'center', p: 3 }}>
@@ -155,11 +182,12 @@ export const MapPreview: FC<{
             sx={{ textTransform: 'none', fontSize: '0.7rem', p: 0, minWidth: 0, mt: 0.25 }}>{askedFix ? t('map.askedFix') : t('map.askFix')}</Button>}
     </Box> : null;
     return <Box sx={{ position: 'relative', width: '100%', height: '100%', display: 'flex' }}>
-        <Box sx={{ position: 'relative', flex: 1, minWidth: 0 }}>
+        <Box ref={frame} onPointerDownCapture={onDrawn?.interacted} onWheelCapture={onDrawn?.interacted}
+            onKeyDownCapture={onDrawn?.interacted} sx={{ position: 'relative', flex: 1, minWidth: 0 }}>
             {inputs.loading && !Object.keys(inputs.geoSets).length
                 ? <Box sx={{ height: '100%', display: 'grid', placeItems: 'center' }}><Typography sx={{ fontSize: '0.8rem', color: 'text.secondary' }}>{t('map.loading')}</Typography></Box>
                 : <MapView spec={spec} data={inputs.data} geoSets={inputs.geoSets} reserveTopRight={styleOpen ? 0 : HOST_BUTTONS_WIDTH} reserveBottomRight={styleOpen ? 0 : 28} footer={footer}
-                    annotations={annotations} defaultTheme={defaultTheme} categoryColors={categoryColors} viewKey={viewKey} />}
+                    annotations={annotations} defaultTheme={defaultTheme} categoryColors={categoryColors} viewKey={viewKey} onDrawn={onDrawn?.draw} />}
             {parsed.warnings.length > 0 && !inputs.loading && <Alert severity="info" sx={{ position: 'absolute', top: 56, right: 16, maxWidth: 320, py: 0, fontSize: '0.75rem' }}>
                 {parsed.warnings[0]}</Alert>}
         </Box>

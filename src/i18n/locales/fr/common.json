@@ -120,12 +120,15 @@
     "colorTheme": "Thème de couleurs",
     "defaultChartTheme": "Thème de graphique par défaut",
     "defaultChartThemeHint": "Thème appliqué aux nouveaux graphiques. Modifiable pour chaque graphique depuis sa barre d'outils.",
+    "sectionCharts": "Graphiques",
+    "sectionData": "Données et agent",
+    "defaultChartSize": "Taille de graphique par défaut",
     "displaySize": "Taille d'affichage",
     "displaySizeAuto": "Automatique",
     "displaySizeSmall": "Petite",
     "displaySizeMedium": "Moyenne",
     "displaySizeLarge": "Grande",
-    "displaySizeHint": "Automatique suit la largeur de la fenêtre. Choisissez une taille pour la fixer.",
+    "displaySizeHint": "Automatique choisit une taille adaptée à l'écran. Appuyez sur Ctrl/⌘ + ou − pour zoomer davantage.",
     "contrast": "Apparence",
     "contrastSoft": "Doux",
     "contrastSharp": "Net",
@@ -154,7 +157,7 @@
     "demoBannerCta": "guide d'installation",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "Tout d'abord,",
-    "modelTip": "Les modèles dotés de solides capacités de programmation et multimodales offrent la meilleure expérience avec Data Formulator."
+    "modelTip": "Des modèles comme GPT Sol ou Claude Sonnet sont un bon point de départ, qui équilibre qualité et rapidité."
   },
   "footer": {
     "privacyCookies": "Confidentialité et cookies",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "Échec de la tentative : {{reason}}",
       "chartFailed": "Échec de la tentative de graphique : {{reason}}",
+      "connectingSource": "Connexion à {{name}}…",
+      "indexingSource": "Lecture du catalogue de {{name}}…",
       "stillWaiting": "En attente du modèle ({{seconds}} s)...",
       "designingChart": "Conception du graphique...",
       "writingCode": "Écriture du code Python...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} lignes · {{columns}} colonnes",
     "addMoreData": "Ajouter plus de données à l'espace de travail",
     "mentionTable": "Ajouter une table au contexte (@)",
+    "mentionInContext": "dans le contexte",
+    "mentionNoMatch": "Aucune table ne correspond",
+    "mentionNoTables": "Aucune table pour l'instant",
+    "mentionGroup": {
+      "view": "affichée",
+      "lineage": "source de celle-ci",
+      "thread": "ce fil",
+      "source": "source",
+      "derived": "dérivée"
+    },
     "searchTables": "Rechercher des tables...",
     "noMoreTables": "Aucune autre table disponible",
     "getIdeaSuggestions": "Obtenir des suggestions d'idées",
@@ -831,15 +846,7 @@
     "ssoErrorGeneric": "Échec de la connexion SSO. Veuillez réessayer ou contacter votre administrateur.",
     "sessionExpired": "Session expirée. Veuillez vous reconnecter.",
     "silentRenewFailed": "Échec du renouvellement du jeton en arrière-plan. Redirection vers la connexion…",
-    "migration": {
-      "title": "Importer les données précédentes ?",
-      "description": "Vous travailliez auparavant de manière anonyme et disposez de {{count}} espace(s) de travail contenant des données. Souhaitez-vous les importer dans votre compte ?",
-      "importButton": "Importer les données",
-      "freshButton": "Commencer depuis zéro",
-      "importing": "Importation des espaces de travail…",
-      "success": "{{count}} espace(s) de travail importé(s) avec succès.",
-      "failed": "Échec de l'importation : {{message}}"
-    }
+    "anonymousSessionsKept": "Vous êtes connecté. Les sessions créées avant la connexion restent dans ce navigateur, pas dans votre compte ; pour en garder une, déconnectez-vous, exportez-la, puis importez-la après vous être connecté."
   },
   "supersetPanel": {
     "datasets": "Jeux de données",
@@ -1321,6 +1328,17 @@
     "repeat": "Répéter",
     "everyDay": "Tous les jours",
     "customDays": "Jours personnalisés",
+    "interval": "Intervalle",
+    "everyInterval": "Intervalle : {{interval}}",
+    "unit": "Unité de l’intervalle",
+    "minutes": "Minutes",
+    "hours": "Heures",
+    "window": "Plage horaire",
+    "startTime": "Heure de début",
+    "endTime": "Heure de fin",
+    "monthly": "Chaque mois",
+    "dayOfMonth": "Jour du mois",
+    "monthlyDay": "Le {{day}} de chaque mois",
     "time": "Heure",
     "runOnSchedule": "Exécuter selon une planification",
     "notScheduled": "Non planifié",
@@ -1664,7 +1682,7 @@
     "intro": "Les outils permettent à l’agent d’aller au-delà de votre espace de travail : exécuter des commandes sur cet ordinateur, naviguer sur le web ou appeler des serveurs MCP pour des données et des documents.",
     "blocked": "La politique de déploiement désactive les connexions utilisateur et les outils.",
     "localOnly": "Les outils sont disponibles dans l’application locale mono-utilisateur.",
-    "modeLabel": "Approbation",
+    "modeLabel": "Autorisation",
     "mode": {
       "off": "Désactivé",
       "ask": "Demander à chaque fois",
@@ -1695,7 +1713,7 @@
     },
     "addTool": "+ Ajouter un outil",
     "home": {
-      "yours": "Vos outils",
+      "signIns": "Vos connexions",
       "more": "Ajouter d’autres outils",
       "setUp": "+ Configurer et ajouter",
       "customAbout": "N’importe quel serveur MCP, à partir de sa configuration JSON.",

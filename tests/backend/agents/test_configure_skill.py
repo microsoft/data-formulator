@@ -261,12 +261,31 @@ def test_workflow_listing_shows_its_schedule(scheduling) -> None:
     assert setup_files.status("quakes.workflow.yaml", paused, IDENTITY)["state"] == "unsaved"
 
 
+def test_continuing_session_refreshes_stale_workflow_schema(scheduling):
+    from unittest.mock import MagicMock
+    from data_formulator.analyst.agent import AnalystAgent
+
+    agent = AnalystAgent(client=MagicMock(), workspace=None)
+    history = [{"role": "user", "content": "[SKILL LOADED: configure]\nOnly one time of day is supported."}]
+    agent._rehydrate_loaded_skills(history)
+    refreshed = history[0]["content"]
+    assert "Only one time" not in refreshed
+    assert "schedule: {every: 1, unit: hours}" in refreshed
+    assert agent.registry.load_body("configure") in refreshed
+    agent._rehydrate_loaded_skills(history)
+    assert history[0]["content"] == refreshed
+
+
 def test_workflow_file_carries_its_schedule(scheduling) -> None:
     import yaml
 
     schedule = {"time": "08:00", "weekdays": [6, 0, 1, 2, 3, 4, 5], "setup": {"parameters": {"min_magnitude": 2.5}}}
     # The machine's values (timezone, model) are left for the form to fill in.
     assert setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": schedule}))["warnings"] == []
+    interval = {"every": 3, "unit": "hours"}
+    assert setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": interval}))["warnings"] == []
+    with pytest.raises(ValueError, match="every: 1, unit: hours"):
+        setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": {"interval_minutes": 60}}))
 
     issues = setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": {
         "time": "08:00", "weekdays": [0], "timezone": "Mars/Base", "model_id": "gone"}}))["warnings"]
@@ -275,6 +294,24 @@ def test_workflow_file_carries_its_schedule(scheduling) -> None:
     assert "Choose a server-configured model connection." in issues
     with pytest.raises(ValueError, match="schedule.time"):
         setup_files.check("quakes.workflow.yaml", yaml.safe_dump({**QUAKES, "schedule": {"time": "8am", "weekdays": [0]}}))
+
+
+def test_interval_proposal_tracks_saved_machine_defaults_and_window(scheduling):
+    import yaml
+    from data_formulator.datalake.workspace import get_user_home
+    from data_formulator.workflows.instances import WorkflowStore
+
+    name = "quakes.workflow.yaml"
+    store = WorkflowStore(get_user_home(IDENTITY))
+    interval = {"every": 3, "unit": "hours"}
+    proposal = yaml.safe_dump({**QUAKES, "schedule": interval})
+    assert setup_files.status(name, proposal, IDENTITY)["state"] == "not_saved"
+    saved = {**interval, "timezone": "UTC", "model_id": "server-model"}
+    store.save(name, yaml.safe_dump({**QUAKES, "schedule": saved}))
+    assert setup_files.status(name, proposal, IDENTITY)["state"] == "saved"
+    assert "Every 3 hours (UTC)" in _workflow_files()["workflows://quakes.workflow.yaml"]["detail"]
+    store.save(name, yaml.safe_dump({**QUAKES, "schedule": {**saved, "start_time": "09:00", "end_time": "17:00"}}))
+    assert setup_files.status(name, proposal, IDENTITY)["state"] == "not_saved"
 
 
 def test_workflow_file_reports_unavailable_scheduling(scheduling, monkeypatch) -> None:

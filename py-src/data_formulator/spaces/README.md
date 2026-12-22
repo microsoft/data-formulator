@@ -114,8 +114,8 @@ one. If a profile is invalid, the server logs why and `/space/<id>` says there i
 ## `profile.yaml`
 
 Text fields marked *links* may contain `[text](url)` links to `https://`, `http://`,
-`mailto:`, `/path` or `#anchor` URLs; other URLs show as plain text. `{release}` in `about`
-and `intro` reads as the release's month and year (e.g. `2026-02` → February 2026).
+`mailto:`, `/path` or `#anchor` URLs; other URLs show as plain text. `{release}` in `about`,
+`intro` and `attribution` reads as the release's month and year (e.g. `2026-02` → February 2026).
 
 ### Page
 
@@ -128,20 +128,22 @@ and `intro` reads as the release's month and year (e.g. `2026-02` → February 2
 | `tagline` | The line under the title; also replaces the app's tagline |
 | `suggestions` | More questions as chips above the chat, after "What datasets do we have here?" and "Show me your analysis of <the dataset in the tab>" |
 | `chat_placeholder` | The chat box's placeholder (default "Ask a question about the data…") |
-| `about` | A list of short points at the foot of the page (*links*) |
-| `intro` | A paragraph after them (*links*) |
+| `about` | What the space is: the foot of the page's **About** line (a list of points reads as one paragraph; *links*, `{release}`) |
+| `intro` | Added to the **About** line (*links*) |
 | `release` | The content folder to use (`<release>/`), e.g. `2026-02` |
 | `hero_image` | A picture in the release folder; installed, but no longer shown on the page |
 | `logo` | An image in the release folder (`.svg`, `.png`, `.jpg`, `.webp`), shown above the page title and beside the name in the app bar |
 | `chart_theme` | The space's chart theme, a Flint ThemeSpec (as saved by the theme skill: `id`, `label`, `extends`, `ink`, `type`, …): new charts and maps on the space use it unless the visitor picks another default, and it is listed with the chart themes |
 | `boundaries` | The world boundaries the space's maps draw instead of the World Bank's: `file` (in the release folder, built on install, e.g. by `spaces/un_boundaries.py` for the UN's; served at `/api/spaces/<id>/boundaries`), `projection` and `central_meridian` (world maps that name no projection use them), `credit` and `url` (the source's link under each map), `statement` (always shown under a map), and `notes`: a list of `{text, regions: [ids]}` or `{text, status}` (e.g. `nsgt`), each shown while its regions are on the map |
-| `attribution` | A line at the foot of the page, e.g. the data's source and license |
-| `links` | Links at the foot: a list of `{label, url}` |
+| `attribution` | The foot of the page's **Data** line: where the data comes from and its license (*links*, `{release}`) |
+| `data_label` | That line's label instead of **Data**, e.g. `UIS Data` |
+| `collaboration` | The **Collaboration** line, first at the foot: who made the space, e.g. "This project is a collaboration between … and Microsoft Research." (*links*) |
+| `links` | Links at the end of the **Data** line: a list of `{label, url}` |
 | `workspace_collapsed` | `true` to start sessions with the workspace folded into one card (its name and a few tables) |
 | `sources` | Where the space's data comes from: a list of `{connector: <id>}` (a deployment administrator connection, e.g. `{connector: dataverse}` for `DF_SOURCES__dataverse__*`) and `{folder: <name>, name: <label>}` (the datasets' tables, extracted on install into `<release>/<name>/<dataset id>/<table>.parquet` by `spaces.data_folder.write_data_folders`, offered as a read-only folder). They are shown and connected first; other administrator connections, including the example datasets, are hidden in the space unless the operator exposes them (`DF_SPACES__<id>__connectors`). Visitors' own connections and folders follow the deployment. Default none |
 | `models` | The server models the space offers, by id, unless the operator sets `DF_SPACES__<id>__models`; others are hidden and refused on space requests. Default all (see [design-docs/76](../../../design-docs/76-scopes.md)) |
 | `workflows` | The server workflows (`server/<name>.yaml`) the space offers; Data Formulator's example workflows are the standard app's. Default none |
-| `disclaimer` | A note after "Powered by Data Formulator" (*links*); a generic note on AI-written analyses by default |
+| `disclaimer` | Small print under the foot's lines (**Collaboration**, **About**, **Data Formulator**, **Data**) (*links*); a generic note on AI-written analyses by default |
 | `install_note` | Before the space is installed: what installing it downloads and builds |
 | `analyst_rules` | Guidance added to every analyst request on the space, e.g. audience and tone (not shown) |
 | `starters` | The datasets, in order |

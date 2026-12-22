@@ -94,6 +94,10 @@ def test_country_table_matches_the_renderers_copy() -> None:
      "which no control defines"),
     ({"data": {"d": {"values": []}}, "layers": [{"type": "regions", "data": "d", "key": "k", "color": {"type": "bivariate", "field": "a"}}]},
      "needs field and field2"),
+    ({"data": {"d": {"values": []}}, "layers": [{"type": "regions", "data": "d", "key": "k", "when": {"param": "m"}}]},
+     "when needs param and in"),
+    ({"data": {"d": {"values": []}}, "layers": [{"type": "regions", "data": "d", "key": "k", "when": {"param": "m", "in": ["a"]}}]},
+     "which no control defines"),
     ({"view": {"projection": "robinson"}, "layers": []}, "view.projection must be one of"),
     ({"data": {"d": {"values": []}}, "layers": [{"id": "a", "type": "points", "data": "d", "lon": "x", "lat": "y",
                                                "selectionFilter": {"layer": "zz", "field": "f"}}]}, "does not exist"),
@@ -117,11 +121,32 @@ def test_write_map_saves_validated_spec_and_reports_unmatched_keys(workspace) ->
     assert len(result["warnings"]) == 1 and "1 of 5" in result["warnings"][0] and "'World'" in result["warnings"][0]
 
 
+def test_legacy_us_boundaries_do_not_force_a_nationwide_view():
+    from data_formulator.analyst.skills.map.legacy import normalize_view
+    from data_formulator.analyst.skills.map.view import map_boundaries
+
+    for places in ("us-states", "us-counties"):
+        view = normalize_view({"basemap": places})
+        assert view == {"boundaries": places} and map_boundaries(view, []) == places
+        assert normalize_view({"borders": places}) == view
+        assert normalize_view(view) == view
+        assert normalize_view({"geography": places, "fit": "geography"}) == {"area": ["USA"]}
+        assert normalize_view({"basemap": places, "area": ["US-WA"]}) == {"area": ["US-WA"]}
+
+
 def test_write_map_saves_an_earlier_basemap_and_tiles_view_as_area_and_streets(workspace) -> None:
     legacy = _map(view={"basemap": "world", "tiles": "light", "fit": "basemap"})
     _run(workspace, {"filename": "legacy.map.json", "title": "Legacy", "map": legacy})
     _, content = workspace.read_workspace_file("legacy.map.json")
     assert json.loads(content)["view"] == {"area": "world", "streets": "light"}
+
+
+def test_write_map_keeps_us_boundaries_separate_from_the_extent(workspace) -> None:
+    legacy = {"template": "points", "view": {"basemap": "us-states", "style": "dark"},
+              "data": {"values": [{"lon": -121.5, "lat": 47.8}]}, "encoding": {"lon": "lon", "lat": "lat"}}
+    _run(workspace, {"filename": "hikes.map.json", "title": "Hikes", "map": legacy})
+    _, content = workspace.read_workspace_file("hikes.map.json")
+    assert json.loads(content)["view"] == {"boundaries": "us-states", "style": "dark"}
 
 
 @pytest.mark.parametrize("change, message", [

@@ -120,12 +120,15 @@
     "colorTheme": "颜色主题",
     "defaultChartTheme": "默认图表主题",
     "defaultChartThemeHint": "新建图表时使用的主题。可在图表工具栏中为每个图表单独更改。",
+    "sectionCharts": "图表",
+    "sectionData": "数据与智能体",
+    "defaultChartSize": "默认图表大小",
     "displaySize": "界面大小",
     "displaySizeAuto": "自动",
     "displaySizeSmall": "小",
     "displaySizeMedium": "中",
     "displaySizeLarge": "大",
-    "displaySizeHint": "自动模式随窗口宽度调整；选择具体大小可保持固定。",
+    "displaySizeHint": "自动模式根据屏幕选择大小。按 Ctrl/⌘ + 或 − 可进一步缩放。",
     "contrast": "外观",
     "contrastSoft": "柔和",
     "contrastSharp": "清晰",
@@ -154,7 +157,7 @@
     "demoBannerCta": "安装指南",
     "demoBannerSuffix": "。",
     "firstSelectModelPrefix": "首先，请",
-    "modelTip": "具备较强编程和多模态能力的模型可提供更好的 Data Formulator 使用体验。"
+    "modelTip": "建议从 GPT Sol 或 Claude Sonnet 这类模型开始，质量和速度都比较均衡。"
   },
   "footer": {
     "privacyCookies": "隐私与 Cookie",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "尝试失败：{{reason}}",
       "chartFailed": "图表尝试失败：{{reason}}",
+      "connectingSource": "正在连接 {{name}}…",
+      "indexingSource": "正在读取 {{name}} 的数据目录…",
       "stillWaiting": "仍在等待模型响应（{{seconds}} 秒）...",
       "designingChart": "设计图表中...",
       "writingCode": "编写 Python 代码中...",
@@ -733,6 +738,16 @@
     "tablePreviewSize": "{{rows}} 行 · {{columns}} 列",
     "addMoreData": "向工作区添加更多数据",
     "mentionTable": "添加表到上下文 (@)",
+    "mentionInContext": "已在上下文中",
+    "mentionNoMatch": "没有匹配的表",
+    "mentionNoTables": "还没有表",
+    "mentionGroup": {
+      "view": "当前",
+      "lineage": "来源",
+      "thread": "本线程",
+      "source": "源表",
+      "derived": "派生"
+    },
     "searchTables": "搜索表...",
     "noMoreTables": "没有更多可用的表",
     "getIdeaSuggestions": "获取建议",
@@ -831,15 +846,7 @@
     "ssoErrorGeneric": "SSO 登录失败，请重试或联系管理员。",
     "sessionExpired": "会话已过期，请重新登录。",
     "silentRenewFailed": "后台令牌刷新失败，正在跳转到登录页…",
-    "migration": {
-      "title": "是否导入之前的数据？",
-      "description": "检测到您之前以匿名身份使用，有 {{count}} 个工作区包含数据。是否将它们导入到当前账号？",
-      "importButton": "导入数据",
-      "freshButton": "全新开始",
-      "importing": "正在导入工作区…",
-      "success": "成功导入 {{count}} 个工作区。",
-      "failed": "导入失败：{{message}}"
-    }
+    "anonymousSessionsKept": "你已登录。登录前创建的会话保留在此浏览器中，而不在你的账户里；如需保留，请先退出登录并导出该会话，登录后再导入。"
   },
   "supersetPanel": {
     "datasets": "数据集",
@@ -1321,6 +1328,17 @@
     "repeat": "重复",
     "everyDay": "每天",
     "customDays": "自定义日期",
+    "interval": "按间隔",
+    "everyInterval": "每{{interval}}",
+    "unit": "间隔单位",
+    "minutes": "分钟",
+    "hours": "小时",
+    "window": "限定时段",
+    "startTime": "开始时间",
+    "endTime": "结束时间",
+    "monthly": "每月",
+    "dayOfMonth": "每月几号",
+    "monthlyDay": "每月{{day}}日",
     "time": "时间",
     "runOnSchedule": "按定时运行",
     "notScheduled": "未设定时",
@@ -1664,7 +1682,7 @@
     "intro": "工具让智能体超越你的工作区：在这台电脑上运行命令、浏览网页，或调用 MCP 服务器获取数据和文档。",
     "blocked": "部署策略已关闭用户连接和工具。",
     "localOnly": "工具仅在单用户本地应用中可用。",
-    "modeLabel": "审批",
+    "modeLabel": "权限",
     "mode": {
       "off": "关闭",
       "ask": "每次询问",
@@ -1695,7 +1713,7 @@
     },
     "addTool": "+ 添加工具",
     "home": {
-      "yours": "你的工具",
+      "signIns": "你的登录账号",
       "more": "添加更多",
       "setUp": "+ 设置并添加",
       "customAbout": "任意 MCP 服务器，通过其配置 JSON 添加。",

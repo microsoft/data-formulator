@@ -208,21 +208,8 @@ def save_session():
 
 @session_bp.route("/list", methods=["GET"])
 def list_sessions():
-    """List all workspaces for the current user.
-
-    Optional query param ``source_identity`` (e.g. ``browser:<uuid>``) lets an
-    authenticated ``user:`` identity peek at an anonymous identity's workspace
-    list — used by the migration dialog to check whether there is data to import.
-    """
+    """List all workspaces for the current user."""
     identity_id = get_identity_id()
-
-    source = request.args.get("source_identity", "").strip()
-    if source:
-        if not identity_id.startswith("user:"):
-            raise AppError(ErrorCode.ACCESS_DENIED, "source_identity requires authenticated user")
-        if not source.startswith("browser:"):
-            raise AppError(ErrorCode.INVALID_REQUEST, "source_identity must be a browser identity")
-        identity_id = source
 
     mgr = get_workspace_manager(identity_id)
     workspaces = mgr.list_workspaces()
@@ -563,73 +550,3 @@ def wormhole_dismiss():
     _require_wormhole_request()
     transfer_id = str(_wormhole_body().get("id") or "")
     return json_ok({"dismissed": session_wormhole.dismiss(get_identity_id(), transfer_id)})
-
-
-@session_bp.route("/migrate", methods=["POST"])
-def migrate_workspaces():
-    """Move workspaces from an anonymous browser identity to the current user.
-
-    Body: ``{ "source_identity": "browser:<uuid>" }``
-
-    Only allowed when the current identity is ``user:*`` and the source is
-    ``browser:*``.  New workspaces are moved; existing ones are merged
-    (new data files + metadata entries added).  The anonymous source
-    workspaces are deleted after a successful move.
-    """
-    target_id = get_identity_id()
-    if not target_id.startswith("user:"):
-        raise AppError(ErrorCode.ACCESS_DENIED, "Migration requires an authenticated user")
-
-    data = request.get_json(force=True)
-    source_id: str = (data.get("source_identity") or "").strip()
-    if not source_id.startswith("browser:"):
-        raise AppError(ErrorCode.INVALID_REQUEST, "source_identity must be a browser identity")
-
-    try:
-        source_mgr = get_workspace_manager(source_id)
-        target_mgr = get_workspace_manager(target_id)
-        moved = target_mgr.move_workspaces_from(source_mgr.root)
-        # Best-effort cleanup: remove any leftover anonymous entries that were
-        # not moved (e.g. stale non-workspace files or partial leftovers).
-        try:
-            source_mgr.delete_all_workspaces()
-        except Exception as cleanup_err:
-            logger.warning("Post-migrate cleanup failed (non-fatal): %s", cleanup_err)
-        logger.info(
-            "Migrated %d workspace(s) from %s to %s",
-            len(moved), source_id, target_id,
-        )
-        return json_ok({"moved": moved})
-    except Exception as e:
-        logger.error("Workspace migration failed", exc_info=e)
-        raise AppError(ErrorCode.INTERNAL_ERROR, "Workspace migration failed")
-
-
-@session_bp.route("/cleanup-anonymous", methods=["POST"])
-def cleanup_anonymous():
-    """Delete all workspaces belonging to an anonymous browser identity.
-
-    Body: ``{ "source_identity": "browser:<uuid>" }``
-
-    Used by the "Start Fresh" migration option so the anonymous data
-    does not linger and trigger another migration prompt later.
-    """
-    target_id = get_identity_id()
-    if not target_id.startswith("user:"):
-        raise AppError(ErrorCode.ACCESS_DENIED, "Cleanup requires an authenticated user")
-
-    data = request.get_json(force=True)
-    source_id: str = (data.get("source_identity") or "").strip()
-    if not source_id.startswith("browser:"):
-        raise AppError(ErrorCode.INVALID_REQUEST, "source_identity must be a browser identity")
-
-    try:
-        source_mgr = get_workspace_manager(source_id)
-        deleted = source_mgr.delete_all_workspaces()
-        logger.info("Cleaned up %d anonymous workspace(s) for %s", deleted, source_id)
-        return json_ok({"deleted": deleted})
-    except Exception as e:
-        # On Windows, files may be locked by other processes; treat as
-        # best-effort — the identity type flip prevents future prompts.
-        logger.warning("Anonymous cleanup partially failed (non-fatal)", exc_info=e)
-        return json_ok({"deleted": 0, "warning": "Cleanup partially failed; some files may still exist"})

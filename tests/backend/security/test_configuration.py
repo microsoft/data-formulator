@@ -1032,7 +1032,7 @@ def test_model_policy_snapshot_tracks_saved_and_deployment_values(config_client,
 
 @pytest.mark.parametrize('method,path', [
     ('POST', ''), ('POST', '/connections/github_copilot/start'), ('POST', '/connections/github_copilot/poll'),
-    ('POST', '/connections/chatgpt/start'), ('POST', '/connections/chatgpt/poll'),
+    ('POST', '/connections/chatgpt/start'),
     ('POST', '/connections/openrouter/start'), ('GET', '/connections/openrouter/callback'),
 ])
 def test_saved_model_policy_blocks_personal_connection_creation(config_client, monkeypatch, method, path):
@@ -1058,8 +1058,7 @@ def test_configuration_api_denies_reads_and_writes(config_client, monkeypatch):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize('small_passes', [True, False])
-def test_staged_model_requires_save_and_never_returns_credentials(config_client, monkeypatch, small_passes):
+def test_staged_model_requires_save_and_never_returns_credentials(config_client, monkeypatch):
     from types import SimpleNamespace
     from data_formulator.auth import vault
     from data_formulator.auth.vault.local_vault import LocalCredentialVault
@@ -1075,23 +1074,17 @@ def test_staged_model_requires_save_and_never_returns_credentials(config_client,
 
     def ping(client, **kwargs):
         checked.append(client.model)
-        if client.model == 'openai/small-test-model' and not small_passes:
-            raise ValueError('Small model unavailable')
 
     monkeypatch.setattr(agents.Client, 'ping', ping)
     headers = {'X-DF-Configuration': '1'}
     response = config_client.post('/api/configurations/test-connection', headers=headers, json={'section': 'models',
-        'definition': {'endpoint': 'openai', 'model': 'test-model', 'small_model': 'small-test-model', 'api_key': 'private-key'}}).get_json()
-    assert checked == ['openai/test-model', 'openai/small-test-model']
-    if not small_passes:
-        assert response['status'] == 'error'
-        assert read_configuration()['revision'] == 0
-        return
+        'definition': {'endpoint': 'openai', 'model': 'test-model', 'api_key': 'private-key'}}).get_json()
+    assert checked == ['openai/test-model']
     tested = response['data']
     assert 'private-key' not in str(tested)
     assert model_registry.get_config(tested['id']) is None
     staged_settings = {**tested['definition'], 'credential_ref': tested['reference']}
-    for changes in ({'model': 'untested-model'}, {'small_model': 'untested-small'}, {'api_base': 'https://untested.example'}, {'api_key': 'plaintext-key'}):
+    for changes in ({'model': 'untested-model'}, {'api_base': 'https://untested.example'}, {'api_key': 'plaintext-key'}):
         rejected = config_client.put('/api/configurations', headers=headers, json={'revision': 0,
             'overrides': {'connections': {'models': {tested['id']: {**staged_settings, **changes}}}}}).get_json()
         assert rejected['status'] == 'error'
@@ -1105,9 +1098,6 @@ def test_staged_model_requires_save_and_never_returns_credentials(config_client,
     connection = saved['data']['overrides']['connections']['models'][tested['id']]
     assert connection['endpoint'] == 'openai'
     assert connection['model'] == 'test-model'
-    assert connection['small_model'] == 'small-test-model'
-    assert model_registry.get_config(tested['id'])['small_model'] == 'small-test-model'
-    assert next(model for model in model_registry.list_public() if model['id'] == tested['id'])['small_model'] == 'small-test-model'
     assert protected.retrieve('installation:configuration', connection['credential_ref']) == {
         'id': tested['id'], 'section': 'models', 'secrets': {'api_key': 'private-key'}}
     for changes in ({'model': 'untested-model'}, {'api_base': 'https://untested.example'}):

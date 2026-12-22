@@ -32,8 +32,9 @@ from uuid import uuid4
 
 from flask import Blueprint, Flask, g, request
 
-from data_formulator.error_handler import json_ok
+from data_formulator.error_handler import json_ok, stream_step
 from data_formulator.errors import AppError, ErrorCode
+from data_formulator.routes import configurations as _configurations
 
 from data_formulator.data_loader.external_data_loader import (
     CatalogNode,
@@ -42,7 +43,6 @@ from data_formulator.data_loader.external_data_loader import (
 )
 from data_formulator.data_loader.connector_errors import classify_connector_error
 from data_formulator.datalake.parquet_utils import normalize_dtype_to_app_type, df_to_safe_records
-from data_formulator.security.path_safety import ConfinedDir
 
 logger = logging.getLogger(__name__)
 
@@ -455,8 +455,50 @@ def _resolve_connector_with_key(data: dict[str, Any]) -> tuple[str, "DataConnect
     raise AppError(ErrorCode.CONNECTOR_ERROR, "Connector not found")
 
 
-# Connector parameters that name a network host or URL.
-_HOST_PARAMS = ("host", "server", "endpoint", "url", "api_url")
+# Connector parameters that name a network host or URL, under every loader's own name for it
+# (Socrata domain, Databricks server_hostname, Kusto kusto_cluster); unlisted names skip the metadata check.
+_HOST_PARAMS = (
+    "host", "server", "endpoint", "url", "api_url",
+    "domain", "server_hostname", "kusto_cluster",
+)
+
+
+# Parameters that make the server use its own files or credentials. Outside local mode only an administrator may
+# set them; other users do not see them in connector forms.
+_SERVER_SIDE_PARAMS = {
+    "credentials_path": "Use the server's application default credentials, or run in local mode.",
+    "aws_profile": "Enter AWS access keys, or run in local mode.",
+}
+
+
+def server_side_params_allowed() -> bool:
+    """Whether this request may set _SERVER_SIDE_PARAMS: in local mode, or as an installation administrator."""
+    from data_formulator.auth.identity import is_local_mode
+
+    if is_local_mode():
+        return True
+    try:
+        return _configurations.can_configure()
+    except Exception:
+        return False
+
+
+def without_server_side_params(params: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A loader's form fields, leaving out _SERVER_SIDE_PARAMS for someone who may not set them."""
+    if server_side_params_allowed():
+        return params
+    return [param for param in params if param.get("name") not in _SERVER_SIDE_PARAMS]
+
+
+def _reject_server_side_params(user_params: dict[str, Any]) -> None:
+    """Refuse user-supplied parameters that would use the server's own files or credentials."""
+    if server_side_params_allowed():
+        return
+    for name, instead in _SERVER_SIDE_PARAMS.items():
+        if user_params.get(name):
+            raise AppError(ErrorCode.ACCESS_DENIED,
+                           f"{name} is not available in hosted (multi-user) mode: it would use the server's own "
+                           f"files or credentials. {instead}")
 
 
 def _reject_metadata_hosts(user_params: dict[str, Any]) -> None:
@@ -508,6 +550,9 @@ class DataConnector:
         # Admin connectors marked auto_connect connect with their configured (host) credentials when listed.
         self._auto_connect = False
         self._auto_connect_failed: dict[str, float] = {}
+        self._auto_connecting: set[str] = set()
+        # One reconnect at a time per connector: a use that arrives mid-reconnect waits for it.
+        self._reconnect_lock = threading.Lock()
 
     # -- Factory -----------------------------------------------------------
 
@@ -569,7 +614,7 @@ class DataConnector:
                 is surfaced via ``pinned_params`` for display.
         """
         shared = self._uses_configured_params()
-        all_params = self._loader_class.list_params()
+        all_params = without_server_side_params(self._loader_class.list_params())
         form_fields: list[dict] = []
         pinned_params: dict[str, Any] = {}
 
@@ -727,6 +772,7 @@ class DataConnector:
         configured_only = self._uses_configured_params()
         if not configured_only:
             _reject_metadata_hosts(user_params)
+            _reject_server_side_params(user_params)
         merged = dict(self._default_params) if configured_only else {**self._default_params, **user_params}
         self._inject_credentials(merged)
 
@@ -762,6 +808,12 @@ class DataConnector:
         if stored_params is None:
             # No vault creds — try SSO token exchange as last resort
             return self._try_sso_auto_connect(identity)
+        if not self._uses_configured_params():
+            try:
+                _reject_server_side_params(stored_params)
+            except AppError as exc:
+                logger.info("Not reconnecting '%s' for %s: %s", self._source_id, identity[:16], exc)
+                return None
 
         for attempt in range(_RECONNECT_MAX_ATTEMPTS):
             if attempt:
@@ -810,6 +862,12 @@ class DataConnector:
         if mode in ("token", "sso_exchange", "delegated", "oauth2"):
             return None
 
+        with self._reconnect_lock, stream_step("connecting", self._display_name):
+            if identity in self._loaders:
+                return self._loaders[identity]
+            return self._ambient_reconnect_attempts(identity)
+
+    def _ambient_reconnect_attempts(self, identity: str) -> ExternalDataLoader | None:
         for attempt in range(_RECONNECT_MAX_ATTEMPTS):
             if attempt:
                 time.sleep(_RECONNECT_BACKOFF_BASE * (2 ** (attempt - 1)))
@@ -1023,11 +1081,21 @@ def resolve_catalog_refresh_target(
 _AUTO_CONNECT_RETRY_SECONDS = 60
 
 
-def _auto_connect_now(connector: DataConnector, identity: str) -> bool:
+def _auto_connect_now(connector: DataConnector, identity: str, *, wait: bool = True) -> bool:
     """Connect an auto_connect admin connector with its configured credentials; after a failure, wait a minute
-    before trying again so listing connectors stays fast."""
+    before trying again so listing connectors stays fast.
+
+    With ``wait=False`` the connect runs in the background and the connector counts as available
+    meanwhile (a slow source must not hold up an agent run); using it waits for that connect.
+    """
     if time.time() - connector._auto_connect_failed.get(identity, 0) < _AUTO_CONNECT_RETRY_SECONDS:
         return False
+    if not wait:
+        if identity not in connector._auto_connecting:
+            connector._auto_connecting.add(identity)
+            threading.Thread(target=_auto_connect_in_background, args=(connector, identity),
+                             name=f"auto-connect-{connector._source_id}", daemon=True).start()
+        return True
     if connector._try_ambient_reconnect(identity) is not None:
         connector._auto_connect_failed.pop(identity, None)
         return True
@@ -1036,14 +1104,24 @@ def _auto_connect_now(connector: DataConnector, identity: str) -> bool:
     return False
 
 
+def _auto_connect_in_background(connector: DataConnector, identity: str) -> None:
+    try:
+        _auto_connect_now(connector, identity)
+    except Exception:
+        logger.debug("Background auto-connect failed for '%s'", connector._source_id, exc_info=True)
+    finally:
+        connector._auto_connecting.discard(identity)
+
+
 def _connector_connection_status(
     connector: DataConnector,
     identity: str | None,
     *,
     sso_token: Any = None,
     token_store: Any = None,
+    wait: bool = True,
 ) -> tuple[bool, bool, bool]:
-    """Return ``(connected, has_stored_credentials, sso_auto_connect)``."""
+    """Return ``(connected, has_stored_credentials, sso_auto_connect)``; ``wait`` as in :func:`_auto_connect_now`."""
     enabled = True
     if identity:
         from data_formulator.datalake.connector_preferences import connector_is_enabled
@@ -1062,7 +1140,7 @@ def _connector_connection_status(
     connected = connector._get_loader(identity) is not None or has_stored
     if connected:
         return True, has_stored, False
-    if getattr(connector, "_auto_connect", False) is True and _auto_connect_now(connector, identity):
+    if getattr(connector, "_auto_connect", False) is True and _auto_connect_now(connector, identity, wait=wait):
         return True, False, False
 
     sso_auto = False
@@ -1104,8 +1182,11 @@ def connector_is_available(source_id: str) -> bool | None:
         return None
 
 
-def list_available_connector_ids() -> list[str]:
-    """Return connector IDs the current identity can load from."""
+def list_available_connector_ids(*, wait: bool = False) -> list[str]:
+    """Return connector IDs the current identity can load from.
+
+    Auto-connect sources still connecting count as available unless ``wait`` (see :func:`_auto_connect_now`).
+    """
     try:
         identity = DataConnector._get_identity()
     except Exception:
@@ -1131,6 +1212,7 @@ def list_available_connector_ids() -> list[str]:
                 identity,
                 sso_token=sso_token,
                 token_store=token_store,
+                wait=wait,
             )
         except Exception:
             logger.debug("availability check failed for %s", public_id, exc_info=True)
@@ -1219,7 +1301,7 @@ def list_data_loaders():
         # sense in local mode — hide it in hosted/shared deployments.
         if key == "local_folder" and not is_local:
             continue
-        params = loader_class.list_params()
+        params = without_server_side_params(loader_class.list_params())
         # Append common table_filter param (same as DataConnector.get_frontend_config)
         params.append(DataConnector._TABLE_FILTER_PARAM)
         plugin_path = PLUGIN_LOADERS.get(key)
@@ -1289,6 +1371,7 @@ def discover_data_loader_options():
         params = dict(source._default_params) if configured_only else {**source._default_params, **stored, **supplied}
     if not configured_only:
         _reject_metadata_hosts(dict(data.get("params") or {}))
+        _reject_server_side_params(dict(data.get("params") or {}))
 
     try:
         options = loader_class.discover_param_options(param_name, params)
@@ -1732,9 +1815,10 @@ def _connectors_dir(identity: str) -> Path:
     return get_user_home(identity) / "connectors"
 
 
-def _connectors_jail(identity: str, *, mkdir: bool = True) -> ConfinedDir:
-    """Return a confined view of the per-user connectors directory."""
-    return ConfinedDir(_connectors_dir(identity), mkdir=mkdir)
+def _connector_files(identity: str):
+    """The user's connector definitions (``connectors/<source_id>.json``), through the state store."""
+    from data_formulator.state_store import HomeFiles
+    return HomeFiles(_connectors_dir(identity))
 
 
 _CONNECTOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
@@ -1767,8 +1851,7 @@ def _safe_source_filename(source_id: str) -> str:
 
 def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
     """Write a single connector spec to ``connectors/<source_id>.json``."""
-    jail = _connectors_jail(identity)
-    path = jail.resolve(f"{_safe_source_filename(spec.source_id)}.json")
+    filename = f"{_safe_source_filename(spec.source_id)}.json"
     entry = {
         "source_id": spec.source_id,
         "loader_type": spec.loader_type,
@@ -1777,9 +1860,8 @@ def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
         "icon": spec.icon,
     }
     try:
-        with open(path, "w", encoding="utf-8") as f:
-            _json.dump(entry, f, ensure_ascii=False, indent=2)
-        logger.info("Persisted connector spec '%s' to %s", spec.source_id, path)
+        _connector_files(identity).write_text(filename, _json.dumps(entry, ensure_ascii=False, indent=2))
+        logger.info("Persisted connector spec '%s'", spec.source_id)
     except Exception as e:
         logger.warning("Failed to persist connector spec '%s': %s", spec.source_id, e)
 
@@ -1787,11 +1869,10 @@ def _persist_user_connector(identity: str, spec: "SourceSpec") -> None:
 def _remove_user_connector(identity: str, connector_id: str) -> None:
     """Remove a connector spec from ``connectors/<source_id>.json``."""
     try:
-        jail = _connectors_jail(identity, mkdir=False)
+        files = _connector_files(identity)
         filename = f"{_safe_source_filename(connector_id)}.json"
-        path = jail.resolve(filename)
-        if path.exists():
-            jail.unlink(filename)
+        if files.exists(filename):
+            files.delete(filename)
             logger.info("Removed connector spec '%s'", connector_id)
     except Exception as e:
         logger.warning("Failed to remove connector spec '%s': %s", connector_id, e)
@@ -1799,13 +1880,12 @@ def _remove_user_connector(identity: str, connector_id: str) -> None:
 
 def _update_user_connector_display_name(identity: str, connector_id: str, display_name: str) -> None:
     connector_id = _validate_connector_id_for_fs(connector_id)
-    jail = _connectors_jail(identity, mkdir=False)
-    filename = f"{_safe_source_filename(connector_id)}.json"
-    if not jail.exists(filename):
-        raise AppError(ErrorCode.CONNECTOR_ERROR, f"Connector config not found: {connector_id}")
-    entry = _json.loads(jail.read_text(filename))
-    entry["display_name"] = display_name
-    jail.write_text(filename, _json.dumps(entry, ensure_ascii=False, indent=2))
+    def rename(entry):
+        if not isinstance(entry, dict):
+            raise AppError(ErrorCode.CONNECTOR_ERROR, f"Connector config not found: {connector_id}")
+        return {**entry, "display_name": display_name}
+
+    _connector_files(identity).update_json(f"{_safe_source_filename(connector_id)}.json", rename, None)
 
 
 @connectors_bp.route("/api/connectors/<path:connector_id>", methods=["PATCH"])
@@ -2976,27 +3056,26 @@ def _load_admin_specs() -> list[SourceSpec]:
 def _load_user_specs(identity: str) -> list[SourceSpec]:
     """Load user connectors from ``connectors/`` directory."""
     try:
-        cdir = _connectors_dir(identity)
+        files = _connector_files(identity)
+        names = files.names((".json",))
     except Exception as e:
-        logger.debug("Could not resolve connectors dir for %s", identity[:16], exc_info=e)
+        logger.debug("Could not read connectors for %s", identity[:16], exc_info=e)
         return []
 
     specs: list[SourceSpec] = []
-    if cdir.is_dir():
-        for json_file in sorted(cdir.glob("*.json")):
-            try:
-                with open(json_file, "r", encoding="utf-8") as f:
-                    entry = _json.load(f)
-                specs.append(SourceSpec(
-                    source_id=entry["source_id"],
-                    loader_type=entry["loader_type"],
-                    display_name=entry.get("display_name", ""),
-                    default_params=_resolve_env_refs(entry.get("default_params", {})),
-                    icon=entry.get("icon", ""),
-                    source="user",
-                ))
-            except Exception as e:
-                logger.warning("Failed to read connector spec %s: %s", json_file, e)
+    for name in names:
+        try:
+            entry = _json.loads(files.read_text(name) or "")
+            specs.append(SourceSpec(
+                source_id=entry["source_id"],
+                loader_type=entry["loader_type"],
+                display_name=entry.get("display_name", ""),
+                default_params=_resolve_env_refs(entry.get("default_params", {})),
+                icon=entry.get("icon", ""),
+                source="user",
+            ))
+        except Exception as e:
+            logger.warning("Failed to read connector spec %s: %s", name, e)
 
     return specs
 

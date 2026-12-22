@@ -49,11 +49,12 @@ export const toolsConfig = (policy: ToolsPolicy): Partial<ServerConfig> => ({
     TERMINAL_CONFIG_LOCKED: policy.locked,
 });
 
-type ToolsDialogListener = () => void;
+export type ToolsDialogPage = 'browser' | 'terminal';
+type ToolsDialogListener = (page?: ToolsDialogPage) => void;
 const toolsDialogListeners = new Set<ToolsDialogListener>();
 
 /** Open the Tools dialog. */
-export const requestToolsDialog = () => toolsDialogListeners.forEach(listener => listener());
+export const requestToolsDialog = (page?: ToolsDialogPage) => toolsDialogListeners.forEach(listener => listener(page));
 
 /** Subscribe the Tools dialog to open requests; returns the unsubscribe function. */
 export const onToolsDialogRequest = (listener: ToolsDialogListener) => {

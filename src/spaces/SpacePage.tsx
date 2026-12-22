@@ -3,6 +3,9 @@
 
 import React, { useEffect, useState } from 'react';
 import { Box, ButtonBase, Link, Typography } from '@mui/material';
+import GitHubIcon from '@mui/icons-material/GitHub';
+import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
+import { formatStars, useStarCount } from '../app/githubStars';
 import { apiRequest } from '../app/apiClient';
 import { textVar } from '../app/layout';
 import { SPACE_COLUMN, spaceText } from './layout';
@@ -116,23 +119,71 @@ const SpacePage: React.FC<SpaceLandingProps> = ({ space, sessions }) => {
 
         <Box component="section" aria-label="About this space" sx={{ mt: 6, pt: 3, borderTop: '1px solid', borderColor: 'divider',
             color: theme => inkColor(theme, 0.8), fontSize: spaceText.small, lineHeight: 1.65 }}>
-            {!!space.about?.length && <Box component="ul" sx={{ m: 0, pl: 2.5, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                {space.about.map(item => <li key={item}><LinkedText text={fillRelease(item, space.release)} /></li>)}
-            </Box>}
-            {space.intro && <Box component="p" sx={{ m: 0, mt: 1 }}><LinkedText text={fillRelease(space.intro, space.release)} /></Box>}
-            {space.attribution && <Box component="p" sx={{ m: 0, mt: 1.5 }}>{space.attribution}</Box>}
-            {!!space.links?.length && <Box sx={{ mt: 0.75, display: 'flex', flexWrap: 'wrap', columnGap: 2.5, rowGap: 0.5 }}>
-                {space.links.filter(link => safeUrl(link.url)).map(link => <Link key={link.url} href={safeUrl(link.url)}
-                    target="_blank" rel="noopener noreferrer" underline="hover">{link.label}</Link>)}
-            </Box>}
-            <Box component="p" sx={{ m: 0, mt: 1.5, fontSize: textVar.xs, color: 'text.secondary' }}>
-                Powered by{' '}
-                <Link href="https://github.com/microsoft/data-formulator" target="_blank" rel="noopener noreferrer" underline="hover">Data Formulator</Link>
-                .{' '}{space.disclaimer ? <LinkedText text={space.disclaimer} />
-                    : 'Example analyses were written by an AI analyst and can be wrong; check results against the source data.'}
+            {/* One labelled line each: the tool, what the space is, its data, who made it. */}
+            <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'max-content 1fr' },
+                columnGap: 3, rowGap: { xs: 0.25, sm: 1 } }}>
+                {aboutRows(space).map(([label, text]) => <React.Fragment key={label}>
+                    <Box component="dt" sx={{ fontWeight: weight(600), color: 'text.primary', mt: { xs: 0.75, sm: 0 } }}>{label}</Box>
+                    <Box component="dd" sx={{ m: 0 }}>{text}</Box>
+                </React.Fragment>)}
+            </Box>
+            <Box component="p" sx={{ m: 0, mt: 2, fontSize: textVar.xs, color: 'text.secondary' }}>
+                {space.disclaimer ? <LinkedText text={space.disclaimer} /> : 'AI analyses can be wrong; check them against the source data.'}
             </Box>
         </Box>
     </Box>;
+};
+
+const DATA_FORMULATOR_REPO = 'microsoft/data-formulator';
+
+/** Data Formulator: what it is, its repository (and stars, once GitHub answers) as a GitHub badge, and the desktop app. */
+const DataFormulatorIntro: React.FC = () => {
+    const stars = useStarCount(DATA_FORMULATOR_REPO);
+    // Each sentence starts its own line; the badge closes the first.
+    return <>
+        <Box component="span" sx={{ display: 'block' }}>
+            Data Formulator is an open-source AI-powered data exploration and analysis tool from Microsoft Research.{' '}
+            <Link href={`https://github.com/${DATA_FORMULATOR_REPO}`} target="_blank" rel="noopener noreferrer" underline="none"
+                aria-label={`Data Formulator on GitHub${stars === null ? '' : `, ${stars} stars`}`}
+                sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, verticalAlign: 'middle', ml: 0.5, px: 1, py: '1px',
+                    border: '1px solid', borderColor: 'divider', borderRadius: 999, color: 'text.primary', fontSize: textVar.xs,
+                    lineHeight: 1.6, whiteSpace: 'nowrap', '&:hover': { borderColor: 'text.secondary', bgcolor: 'action.hover' } }}>
+                <GitHubIcon sx={{ fontSize: 14 }} />
+                {DATA_FORMULATOR_REPO}
+                {stars !== null && <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25, ml: 0.25, pl: 0.75,
+                    borderLeft: '1px solid', borderColor: 'divider', color: 'text.secondary', fontVariantNumeric: 'tabular-nums' }}>
+                    <StarBorderRoundedIcon sx={{ fontSize: 14 }} />{formatStars(stars)}
+                </Box>}
+            </Link>
+        </Box>
+        <Box component="span" sx={{ display: 'block', mt: 0.5 }}>
+            You can{' '}
+            <Link href={`https://github.com/${DATA_FORMULATOR_REPO}/releases/latest`} target="_blank" rel="noopener noreferrer"
+                underline="hover">download the desktop app</Link>{' '}
+            (macOS and Windows) to enjoy the full, flexible Data Formulator with your own data, models and connectors.
+        </Box>
+    </>;
+};
+
+/** The foot of the page's lines, by label: who made the space (`collaboration`), what it is (`about`, `intro`),
+ *  Data Formulator, and its data (`attribution`, `links`; labelled `data_label`). */
+const aboutRows = (space: SpaceConfig): [string, React.ReactNode][] => {
+    const text = (value: string) => <LinkedText text={fillRelease(value, space.release)} />;
+    // Older profiles introduce Data Formulator themselves; its own line does that now.
+    const about = [...(space.about ?? []), ...(space.intro ? [space.intro] : [])]
+        .filter(item => !/^\s*\[?Data Formulator\]?(\([^)]*\))? is\b/.test(item));
+    const links = (space.links ?? []).filter(link => safeUrl(link.url));
+    return [
+        ...(space.collaboration ? [['Collaboration', text(space.collaboration)] as [string, React.ReactNode]] : []),
+        ...(about.length ? [['About', <>{about.map((item, index) => <React.Fragment key={index}>{index > 0 && ' '}{text(item)}</React.Fragment>)}</>] as [string, React.ReactNode]] : []),
+        ['Data Formulator', <DataFormulatorIntro />],
+        ...(space.attribution || links.length ? [[space.data_label || 'Data', <>
+            {/* Older profiles start the line with its label. */}
+            {space.attribution && text(space.attribution.replace(/^Data:\s*/i, ''))}
+            {links.map((link, index) => <React.Fragment key={link.url}>{index > 0 ? ' · ' : ' '}<Link href={safeUrl(link.url)}
+                target="_blank" rel="noopener noreferrer" underline="hover">{link.label}</Link></React.Fragment>)}
+        </>] as [string, React.ReactNode]] : []),
+    ];
 };
 
 export default SpacePage;

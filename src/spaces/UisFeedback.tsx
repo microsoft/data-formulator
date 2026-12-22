@@ -26,7 +26,7 @@ export const UisFeedbackButton: React.FC = () => {
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
     if (spaceId !== UIS_SPACE) return null;
     return <>
-        <ButtonBase onClick={event => setAnchor(anchor ? null : event.currentTarget)} aria-expanded={!!anchor} sx={{
+        <ButtonBase data-space-feedback onClick={event => setAnchor(anchor ? null : event.currentTarget)} aria-expanded={!!anchor} sx={{
             // Left of the system messages button (MessageSnackbar: 30px square, 16px from the corner), matching it.
             position: 'fixed', bottom: 16, right: 56, zIndex: 10, height: 30, px: 1.25, gap: 0.75,
             borderRadius: 15, border: '1px solid', borderColor: 'grey.400', backgroundColor: paper(),

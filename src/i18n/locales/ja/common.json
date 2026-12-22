@@ -120,12 +120,15 @@
     "colorTheme": "カラーテーマ",
     "defaultChartTheme": "既定のグラフテーマ",
     "defaultChartThemeHint": "新しく作成したグラフに適用されるテーマです。グラフごとにツールバーから変更できます。",
+    "sectionCharts": "グラフ",
+    "sectionData": "データとエージェント",
+    "defaultChartSize": "既定のグラフサイズ",
     "displaySize": "表示サイズ",
     "displaySizeAuto": "自動",
     "displaySizeSmall": "小",
     "displaySizeMedium": "中",
     "displaySizeLarge": "大",
-    "displaySizeHint": "自動はウィンドウの幅に合わせます。サイズを選ぶと固定されます。",
+    "displaySizeHint": "自動は画面に合わせてサイズを選びます。Ctrl/⌘ + または − でさらに拡大・縮小できます。",
     "contrast": "外観",
     "contrastSoft": "ソフト",
     "contrastSharp": "シャープ",
@@ -154,7 +157,7 @@
     "demoBannerCta": "インストールガイド",
     "demoBannerSuffix": "をご覧ください。",
     "firstSelectModelPrefix": "まず、",
-    "modelTip": "コーディングとマルチモーダル機能に優れたモデルを使うと、Data Formulatorをより快適に利用できます。"
+    "modelTip": "GPT Sol や Claude Sonnet などのモデルは、品質と速度のバランスが良い出発点です。"
   },
   "footer": {
     "privacyCookies": "プライバシーとCookie",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "失敗しました: {{reason}}",
       "chartFailed": "グラフの作成に失敗しました: {{reason}}",
+      "connectingSource": "{{name}} に接続しています…",
+      "indexingSource": "{{name}} のカタログを読み込んでいます…",
       "stillWaiting": "モデルの応答を待っています（{{seconds}}秒）...",
       "designingChart": "グラフを設計しています...",
       "writingCode": "Python コードを書いています...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} 行 · {{columns}} 列",
     "addMoreData": "ワークスペースにデータをさらに追加",
     "mentionTable": "テーブルをコンテキストに追加します (@)",
+    "mentionInContext": "コンテキスト内",
+    "mentionNoMatch": "一致するテーブルがありません",
+    "mentionNoTables": "テーブルはまだありません",
+    "mentionGroup": {
+      "view": "表示中",
+      "lineage": "元データ",
+      "thread": "このスレッド",
+      "source": "ソース",
+      "derived": "派生"
+    },
     "searchTables": "テーブルを検索します...",
     "noMoreTables": "利用可能なテーブルはこれ以上ありません",
     "getIdeaSuggestions": "アイデア提案を取得",
@@ -831,15 +846,7 @@
     "ssoErrorGeneric": "SSOログインに失敗しました。もう一度お試しいただくか、管理者にお問い合わせください。",
     "sessionExpired": "セッションの有効期限が切れました。もう一度サインインしてください。",
     "silentRenewFailed": "バックグラウンドのトークン更新に失敗しました。ログインにリダイレクトしています…",
-    "migration": {
-      "title": "以前のデータをインポートしますか？",
-      "description": "以前は匿名で作業し、データのあるワークスペースが {{count}} 件あります。アカウントにインポートしますか？",
-      "importButton": "データをインポート",
-      "freshButton": "新規開始します",
-      "importing": "ワークスペースをインポートしています…",
-      "success": "{{count}} ワークスペースを正常にインポートしました。",
-      "failed": "インポートに失敗しました: {{message}}"
-    }
+    "anonymousSessionsKept": "サインインしました。サインイン前に作成したセッションはアカウントではなくこのブラウザーに残ります。残したい場合は、サインアウトしてエクスポートし、サインイン後にインポートしてください。"
   },
   "supersetPanel": {
     "datasets": "データセット",
@@ -1321,6 +1328,17 @@
     "repeat": "繰り返し",
     "everyDay": "毎日",
     "customDays": "曜日を指定",
+    "interval": "間隔",
+    "everyInterval": "{{interval}}ごと",
+    "unit": "間隔の単位",
+    "minutes": "分",
+    "hours": "時間",
+    "window": "時間帯",
+    "startTime": "開始時刻",
+    "endTime": "終了時刻",
+    "monthly": "毎月",
+    "dayOfMonth": "日付",
+    "monthlyDay": "毎月{{day}}日",
     "time": "時刻",
     "runOnSchedule": "スケジュールで実行",
     "notScheduled": "スケジュールなし",
@@ -1664,7 +1682,7 @@
     "intro": "ツールを使うと、エージェントはワークスペースの外へ手を伸ばせます：このコンピューターでコマンドを実行し、Web を閲覧し、MCP サーバーからデータやドキュメントを取得します。",
     "blocked": "デプロイポリシーにより、ユーザー接続とツールはオフになっています。",
     "localOnly": "ツールはシングルユーザーのローカルアプリでのみ使えます。",
-    "modeLabel": "承認",
+    "modeLabel": "権限",
     "mode": {
       "off": "オフ",
       "ask": "毎回確認",
@@ -1695,7 +1713,7 @@
     },
     "addTool": "+ ツールを追加",
     "home": {
-      "yours": "あなたのツール",
+      "signIns": "サインイン一覧",
       "more": "さらに追加",
       "setUp": "+ 設定して追加",
       "customAbout": "構成 JSON から追加する任意の MCP サーバー。",

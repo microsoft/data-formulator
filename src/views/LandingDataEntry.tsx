@@ -1,5 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, Menu, MenuItem, Tooltip, Typography } from '@mui/material';
+import { useSelector } from 'react-redux';
+import type { DataFormulatorState } from '../app/dfSlice';
 import type { LiveQuestion, livePickCopy } from '../app/liveDataPick';
 import type { Theme } from '@mui/material/styles';
 import BoltOutlinedIcon from '@mui/icons-material/BoltOutlined';
@@ -8,9 +10,10 @@ import UploadFileIcon from '@mui/icons-material/UploadFile';
 import AddIcon from '@mui/icons-material/Add';
 import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder';
 import { useTranslation } from 'react-i18next';
+import { requestToolsDialog } from '../app/toolsSettings';
 import { AgentChatInput } from './AgentChatInput';
 import { ToolsAccessButton } from '../components/ToolsAccess';
-import { buildDataLoadingQuickActions, buildDataLoadingSuggestions, QuickActionContext } from './dataLoadingSuggestions';
+import { buildDataLoadingQuickActions, QuickActionContext } from './dataLoadingSuggestions';
 import { ConnectorInstance } from '../components/ComponentType';
 import { apiRequest } from '../app/apiClient';
 import { getUrls } from '../app/utils';
@@ -26,17 +29,24 @@ export interface LandingSpace {
     placeholder?: string;
 }
 
-/** How many chips, in order, fit on one row of ``available`` px with ``gap`` between them: all of them, else as many
- *  as fit beside the "More" chip (``more`` px wide), and always at least one. */
-export const chipsThatFit = (widths: number[], more: number, available: number, gap: number): number => {
-    const total = widths.reduce((sum, width) => sum + width, 0) + gap * Math.max(0, widths.length - 1);
-    if (total <= available) return widths.length;
-    let used = more;
+/** Pack in order, reserving space for More on the last row only if items overflow. */
+export const chipsThatFit = (widths: number[], more: number, available: number, gap: number, rows = 1): number => {
     let count = 0;
-    for (const width of widths) {
-        if (used + gap + width > available) break;
-        used += gap + width;
-        count += 1;
+    for (let row = 0; row < rows; row++) {
+        const start = count;
+        let used = 0;
+        while (count < widths.length) {
+            const width = Math.min(widths[count], available) + (count === start ? 0 : gap);
+            if (used + width > available) break;
+            used += width;
+            count++;
+        }
+        if (count === widths.length) return count;
+        if (row === rows - 1) {
+            while (count > start && used + gap + more > available) {
+                used -= widths[--count] + gap;
+            }
+        }
     }
     return Math.max(1, count);
 };
@@ -59,6 +69,29 @@ const chipSx = (space: boolean) => {
 
 const CHIP_GAP = 6;
 
+// The last child of the hidden row reserves space for the overflow control.
+const useRowFit = (items: readonly unknown[], moreText: string, gap: number, rows = 1) => {
+    const rowRef = useRef<HTMLDivElement>(null);
+    const measureRef = useRef<HTMLDivElement>(null);
+    const [shown, setShown] = useState(items.length);
+    useLayoutEffect(() => {
+        const row = rowRef.current;
+        const measure = measureRef.current;
+        if (!row || !measure) return;
+        const fit = () => {
+            const widths = [...measure.children].map(child => Math.ceil(child.getBoundingClientRect().width));
+            const more = widths.pop() ?? 0;
+            setShown(row.clientWidth ? chipsThatFit(widths, more, row.clientWidth, gap, rows) : items.length);
+        };
+        fit();
+        const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
+        observer?.observe(row);
+        observer?.observe(measure);
+        return () => observer?.disconnect();
+    }, [items, moreText, gap, rows]);
+    return { rowRef, measureRef, shown };
+};
+
 /**
  * A space's questions on one row, so every space's chat (and the title above it) sits at the same height: the ones
  * that fit, then "More" with the rest in a menu.
@@ -67,28 +100,12 @@ const SpaceSuggestions: React.FC<{ suggestions: string[]; disabled: boolean; onP
     suggestions, disabled, onPick,
 }) => {
     const { t } = useTranslation();
-    const rowRef = useRef<HTMLDivElement>(null);
-    const measureRef = useRef<HTMLDivElement>(null);
-    const [shown, setShown] = useState(suggestions.length);
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
     const moreText = t('landing.moreQuestions', { defaultValue: 'More' });
+    const { rowRef, measureRef, shown } = useRowFit(suggestions, moreText, CHIP_GAP);
     const moreLabel = <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
         {moreText}<KeyboardArrowDownIcon sx={{ fontSize: textVar.lg, color: 'text.disabled', mr: -0.5 }} />
     </Box>;
-    useLayoutEffect(() => {
-        const row = rowRef.current;
-        const measure = measureRef.current;
-        if (!row || !measure) return;
-        const fit = () => {
-            const widths = [...measure.children].map(child => (child as HTMLElement).offsetWidth);
-            const more = widths.pop() ?? 0;
-            setShown(row.clientWidth ? chipsThatFit(widths, more, row.clientWidth, CHIP_GAP) : suggestions.length);
-        };
-        fit();
-        const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
-        observer?.observe(row);
-        return () => observer?.disconnect();
-    }, [suggestions, moreText]);
     const hidden = suggestions.slice(shown);
     const chip = (text: string) => <Chip key={text} icon={<BoltOutlinedIcon />} label={text} title={text} onClick={() => onPick(text)}
         disabled={disabled} variant="outlined" size="small" sx={{ ...chipSx(true), minWidth: 0, flexShrink: 1 }} />;
@@ -124,11 +141,135 @@ interface LandingDataEntryProps {
     space?: LandingSpace;
 }
 
+const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: (prompt: string) => void }) => {
+    const { t } = useTranslation();
+    const config = useSelector((state: DataFormulatorState) => state.serverConfig);
+    const tips: { text: string; prompt?: string; setup?: () => void }[] = [
+        {
+            text: t('upload.tip.create', { defaultValue: 'Ask your agent to create interactive dashboards, maps, reports, or custom data apps.' }),
+            prompt: t('upload.tip.createPrompt', { defaultValue: 'Build an interactive dashboard to explore [topic].' }),
+        },
+    ];
+    if (!config.DISABLE_DATA_CONNECTORS) {
+        tips.push({
+            text: t('upload.tip.connectSources', { defaultValue: 'Your agent can help you connect to sources like PostgreSQL, Snowflake, or Power BI.' }),
+            prompt: t('upload.tip.connectPrompt', { defaultValue: 'Help me connect to [data source].' }),
+        });
+    } else if (context?.hasUserSources) {
+        tips.push({
+            text: t('upload.tip.sources', { defaultValue: 'You can ask your agent to combine and analyze data across multiple sources.' }),
+            prompt: t('upload.tip.sourcesPrompt', { defaultValue: 'Combine data from my connected sources to analyze [topic].' }),
+        });
+    }
+    if (context?.hasSessions) {
+        tips.push({
+            text: t('upload.tip.history', { defaultValue: 'You can ask your agent to reuse charts and data from earlier sessions.' }),
+            prompt: t('upload.tip.historyPrompt', { defaultValue: 'Find my previous analysis about [topic] and reuse its findings.' }),
+        });
+    }
+    if (context?.canWorkflow) {
+        tips.push({
+            text: context.canSchedule
+                ? t('upload.tip.scheduledWorkflow', { defaultValue: 'Your agent can turn an analysis into a workflow that runs automatically on a schedule.' })
+                : t('upload.tip.workflow', { defaultValue: 'Your agent can turn an analysis into a workflow you can run on fresh data.' }),
+            prompt: t('upload.tip.workflowPrompt', { defaultValue: 'Create a reusable workflow that [describe the task].' }),
+        });
+    }
+    if (config.MCP_AVAILABLE) {
+        tips.push({
+            text: t('upload.tip.mcp', { defaultValue: 'Your agent can help you set up new MCP connections to expand its capabilities.' }),
+            ...(config.TOOLS_MODE && !config.MCP_SERVERS_ON
+                ? { setup: () => requestToolsDialog() }
+                : { prompt: t('upload.tip.mcpPrompt', { defaultValue: 'Help me set up an MCP server for [tool or service].' }) }),
+        });
+    }
+    if (config.BROWSER_AVAILABLE) {
+        tips.push(config.BROWSER_ENABLED ? {
+            text: t('upload.tip.browser', { defaultValue: 'You can ask your agent to discover data on interactive websites.' }),
+            prompt: t('upload.tip.browserPrompt', { defaultValue: 'Find and analyze publicly available data about [topic].' }),
+        } : {
+            text: t('upload.tip.enableBrowser', { defaultValue: 'Enable browser access so your agent can find data on interactive websites.' }),
+            setup: () => requestToolsDialog('browser'),
+        });
+    }
+    if (config.IS_LOCAL_MODE && config.TERMINAL_AVAILABLE && (config.TERMINAL_ENABLED || !config.TERMINAL_CONFIG_LOCKED)) {
+        tips.push(config.TERMINAL_ENABLED ? {
+            text: t('upload.tip.terminal', { defaultValue: 'You can ask your agent to discover local files and data tools.' }),
+            prompt: t('upload.tip.terminalPrompt', { defaultValue: 'Help me discover data about [topic] using tools on my computer.' }),
+        } : {
+            text: t('upload.tip.enableTerminal', { defaultValue: 'Enable terminal access so your agent can directly find data and use tools installed on your computer.' }),
+            setup: () => requestToolsDialog('terminal'),
+        });
+    }
+    const [index, setIndex] = useState(() => Math.floor(Math.random() * tips.length));
+    const current = index % tips.length;
+    const [hovered, setHovered] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const count = tips.length;
+    useEffect(() => {
+        if (count < 2 || hovered || focused) return;
+        const timer = window.setInterval(() => setIndex(i => (i + 1) % count), 15_000);
+        return () => window.clearInterval(timer);
+    }, [count, hovered, focused]);
+    return <Box onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+        onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+        sx={{ mt: 1.25, display: 'flex', alignItems: 'center', gap: 0.75, color: 'text.secondary', fontSize: textVar.xs }}>
+        {/* Stack tips in one cell so even wrapped translations reserve the same height. */}
+        <Box sx={{ display: 'grid', flex: 1, minWidth: 0 }}>
+            {tips.map(({ text, prompt, setup }, i) => (
+                <Box key={text} aria-hidden={i !== current} sx={{ gridArea: '1 / 1', alignSelf: 'center',
+                    visibility: i === current ? 'visible' : 'hidden' }}>
+                    <span role="status" aria-live="off">{t('upload.tip.prefix', { defaultValue: 'Tips:' })} {text}</span>
+                    {(prompt || (setup && config.TOOLS_MODE)) &&
+                        <Button type="button" size="small" variant="text" color="primary" aria-haspopup={setup ? 'dialog' : undefined}
+                            onClick={setup ?? (() => prompt && onTry?.(prompt))}
+                            sx={{ ml: 0.75, minWidth: 0, minHeight: 22, p: 0, gap: 0.375, fontSize: 'inherit',
+                                visibility: setup || onTry ? 'inherit' : 'hidden',
+                                textTransform: 'none', whiteSpace: 'nowrap', verticalAlign: 'baseline',
+                                '&:hover, &.Mui-focusVisible': { bgcolor: 'transparent', textDecoration: 'underline' } }}>
+                            {setup ? t('upload.tip.setUp', { defaultValue: 'Set up' }) : t('upload.tip.tryIt', { defaultValue: 'Try' })}
+                            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden>
+                                <path d="M2 10 10 2M3 2h7v7" stroke="currentColor" fill="none" />
+                            </svg>
+                        </Button>}
+                </Box>
+            ))}
+        </Box>
+        {count > 1 && <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, fontVariantNumeric: 'tabular-nums',
+            '& button': { minWidth: 24, height: 24, p: 0 } }}>
+            <Button color="inherit" aria-label={t('app.back', { defaultValue: 'Back' })}
+                onMouseDown={event => event.preventDefault()} onClick={() => setIndex(i => (i + count - 1) % count)}>
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M8 2 4 6l4 4" fill="none" stroke="currentColor" /></svg>
+            </Button>
+            <span>{current + 1}</span>
+            <Button color="inherit" aria-label={t('upload.tip.next', { defaultValue: 'Next tip' })}
+                onMouseDown={event => event.preventDefault()} onClick={() => setIndex(i => (i + 1) % count)}>
+                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" /></svg>
+            </Button>
+        </Box>}
+    </Box>;
+};
+
 export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
     onStartChat, ensureActiveWorkspace, onUpload, onConnect, onLinkFolder, onSelectConnector, connectors, readOnly = false, quickActionContext, space,
 }) => {
     const { t } = useTranslation();
     const [input, setInput] = useState('');
+    const inputRef = useRef<HTMLTextAreaElement>(null);
+    const pendingTemplate = useRef<string | null>(null);
+    const tryPrompt = (prompt: string) => {
+        pendingTemplate.current = prompt;
+        setInput(prompt);
+    };
+    useLayoutEffect(() => {
+        if (pendingTemplate.current !== input) return;
+        pendingTemplate.current = null;
+        const field = inputRef.current;
+        if (!field) return;
+        field.focus();
+        const placeholder = /\[[^\]]+\]/.exec(input);
+        if (placeholder) field.setSelectionRange(placeholder.index, placeholder.index + placeholder[0].length);
+    }, [input]);
     const [images, setImages] = useState<string[]>([]);
     const [attachments, setAttachments] = useState<string[]>([]);
     const [uploadCount, setUploadCount] = useState(0);
@@ -143,21 +284,27 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
         setImages([]);
         setAttachments([]);
     };
-    const suggestionArgs = {
-        t, setInput, setImages, setAttachments, ensureActiveWorkspace,
-        requestAutoSend: (payload: { text: string; images: string[]; attachments: string[] }) =>
-            submit(payload.text, payload.images, payload.attachments),
-    };
+    // @ points the agent at a source: connected ones first, each keeping the status dot it has below.
+    const sourceMentions = React.useMemo(() => {
+        const ready = (connector: ConnectorInstance) => connector.connected || Boolean(connector.sso_auto_connect);
+        return [...connectors.filter(ready), ...connectors.filter(connector => !ready(connector))].map(connector => ({
+            id: connector.id,
+            label: connector.display_name,
+            detail: ready(connector) ? undefined : t('upload.mentionNotConnected', { defaultValue: 'not connected' }),
+            icon: <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
+                bgcolor: ready(connector) ? 'success.main' : 'error.main' }} />,
+        }));
+    }, [connectors, t]);
     return <Box sx={{ width: '100%', maxWidth: space ? SPACE_COLUMN : 800, mx: 'auto', textAlign: 'left' }}>
         {space
             ? <SpaceSuggestions suggestions={space.suggestions} disabled={disabled} onPick={text => submit(text, [], [])} />
             : <Box sx={{ mb: 1.75, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
-                {buildDataLoadingQuickActions(suggestionArgs, quickActionContext, quickActionSeed).map(action => <Chip key={action.kind}
-                    icon={<BoltOutlinedIcon />} label={action.label} onClick={action.onClick} disabled={disabled}
+                {buildDataLoadingQuickActions(t, quickActionContext, quickActionSeed).map(action => <Chip key={action.kind}
+                    icon={<BoltOutlinedIcon />} label={action.label} onClick={() => submit(action.label, [], [])} disabled={disabled}
                     variant="outlined" size="small" sx={chipSx(false)} />)}
             </Box>}
         {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1 }}>{error}</Alert>}
-        <AgentChatInput value={input} onChange={setInput} images={images} onImagesChange={setImages}
+        <AgentChatInput inputRef={inputRef} value={input} onChange={setInput} images={images} onImagesChange={setImages}
             trailingSlot={<ToolsAccessButton />}
             onSend={() => submit(input, images, attachments)} disabled={disabled} layout="stacked" minRows={space ? 3 : 4}
             attachments={attachments} onAttachmentsChange={setAttachments}
@@ -176,15 +323,18 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
                 finally { setUploadCount(count => count - 1); }
             }}
             tabSuggestion={space ? space.suggestions[0] : t('upload.agentChatTabSuggestion', { defaultValue: 'What dataset do we have here?' })}
-            focusSuggestionsLabel={t('upload.agentChatSuggestionsLabel', { defaultValue: 'Try asking' })}
-            focusSuggestions={space ? undefined : buildDataLoadingSuggestions(suggestionArgs)}
+            mentionOptions={space ? undefined : sourceMentions}
+            mentionLabel={t('upload.mentionSources', { defaultValue: 'Data sources' })}
+            mentionEmptyText={t('upload.mentionNoMatch', { defaultValue: 'No sources match' })}
             placeholder={space ? space.placeholder || t('upload.demoChatPlaceholder', { defaultValue: 'Ask a question about the data…' })
-                : t('upload.agentChatPlaceholder', { defaultValue: 'Load or connect data, then ask for charts, maps, dashboards or reports…' })}
+                : t('upload.agentChatPlaceholder', { defaultValue: 'What would you like to explore?' })}
             sendTooltip={t('upload.agentChatSendTooltip', { defaultValue: 'Start chatting with the agent' })}
             sx={{ borderColor: (theme: Theme) => heroInputLine(theme),
                 ...(space && { '& textarea': { fontSize: spaceText.input } }),
                 boxShadow: ambientShadow('0 5px 18px rgba(32, 33, 36, 0.11), 0 1px 4px rgba(32, 33, 36, 0.07)'),
                 '&:hover': { boxShadow: ambientShadow('0 6px 20px rgba(32, 33, 36, 0.11), 0 2px 6px rgba(32, 33, 36, 0.06)') } }} />
+        {!space && <LandingTip context={quickActionContext}
+            onTry={disabled || input || images.length || attachments.length ? undefined : tryPrompt} />}
         {!space && <LandingSources connectors={connectors} onSelectConnector={onSelectConnector} onUpload={onUpload}
             onLinkFolder={onLinkFolder} onConnect={onConnect} />}
     </Box>;
@@ -298,6 +448,13 @@ export const LiveQuestionCarousel: React.FC<{
  *  page places it after its centred chat, and gets only the space's sources (the server limits them). */
 export const LandingSources: React.FC<LandingSourcesProps> = ({ connectors, onSelectConnector, onUpload, onLinkFolder, onConnect }) => {
     const { t } = useTranslation();
+    const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+    const more = (count: number) => t('sidebar.andMore', { count, defaultValue: '+{{count}} more' });
+    const gap = 12;
+    const { rowRef, measureRef, shown } = useRowFit(connectors, more(connectors.length), gap, 2);
+    const hidden = connectors.slice(shown);
+    const dot = (connector: ConnectorInstance) => <Box component="span" sx={{ width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
+        bgcolor: connector.connected || connector.sso_auto_connect ? 'success.main' : 'error.main' }} />;
     const linkStyle = {
         display: 'inline-flex', alignItems: 'center', gap: 0.5, p: 0, border: 'none', borderRadius: 0,
         background: 'none', maxWidth: '100%', minWidth: 0, minHeight: 0, textTransform: 'none', whiteSpace: 'normal',
@@ -310,16 +467,36 @@ export const LandingSources: React.FC<LandingSourcesProps> = ({ connectors, onSe
         color: (theme: Theme) => inkColor(theme, 0.72), mr: 0.25, flexShrink: 0 } as const;
     if (!connectors.length && !onUpload && !onLinkFolder && !onConnect) return null;
     return <Box sx={{ mt: 4, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        {connectors.length > 0 && <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 0.75 }}>
+        {connectors.length > 0 && <Box sx={{ display: 'flex', alignItems: 'baseline', columnGap: 1.5 }}>
             <Typography variant="body2" sx={labelStyle}>
-                {t('upload.dataSourcesLabel', { defaultValue: 'Connected to:' })}
+                {t('upload.connectedLabel', { defaultValue: 'Connected:' })}
             </Typography>
-            {connectors.map(connector => <Button disableRipple key={connector.id} onClick={() => onSelectConnector(connector)}
-                title={connector.connection_identity || connector.display_name} sx={linkStyle}
-                startIcon={<Box sx={{ width: 7, height: 7, borderRadius: '50%',
-                    bgcolor: connector.connected || connector.sso_auto_connect ? 'success.main' : 'error.main' }} />}>
-                {connector.display_name}
-            </Button>)}
+            <Box ref={rowRef} sx={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap',
+                alignItems: 'center', columnGap: `${gap}px`, rowGap: 0.75 }}>
+                <Box aria-hidden sx={{ position: 'absolute', inset: 0, overflow: 'hidden', visibility: 'hidden' }}>
+                    <Box ref={measureRef} sx={{ display: 'flex', width: 'max-content' }}>
+                        {connectors.map(connector => <Button component="span" key={connector.id} startIcon={dot(connector)}
+                            sx={{ ...linkStyle, whiteSpace: 'nowrap' }}>{connector.display_name}</Button>)}
+                        <Button component="span" sx={{ ...linkStyle, whiteSpace: 'nowrap' }}>{more(connectors.length)}</Button>
+                    </Box>
+                </Box>
+                {connectors.slice(0, shown).map(connector => <Button disableRipple key={connector.id}
+                    onClick={() => onSelectConnector(connector)} title={connector.connection_identity || connector.display_name}
+                    sx={linkStyle} startIcon={dot(connector)}>
+                    <Box component="span" sx={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{connector.display_name}</Box>
+                </Button>)}
+                {hidden.length > 0 && <>
+                    <Button disableRipple aria-haspopup="menu" aria-expanded={!!anchor} onClick={event => setAnchor(event.currentTarget)}
+                        sx={{ ...linkStyle, flexShrink: 0, whiteSpace: 'nowrap', color: 'text.secondary' }}>{more(hidden.length)}</Button>
+                    <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
+                        {hidden.map(connector => <MenuItem key={connector.id} title={connector.connection_identity || connector.display_name}
+                            sx={{ gap: 1, fontSize: textVar.sm, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                            onClick={() => { setAnchor(null); onSelectConnector(connector); }}>
+                            {dot(connector)}{connector.display_name}
+                        </MenuItem>)}
+                    </Menu>
+                </>}
+            </Box>
         </Box>}
         {(onUpload || onLinkFolder || onConnect) && <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 0.75 }}>
             <Typography variant="body2" sx={labelStyle}>

@@ -32,6 +32,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -96,6 +102,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -139,6 +151,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -167,6 +185,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -187,6 +211,12 @@
           "type": "binary"
         },
         "includeZero_y": {
+          "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
           "type": "binary"
         }
       }
@@ -230,6 +260,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -238,6 +274,7 @@
         "x",
         "y",
         "color",
+        "detail",
         "opacity",
         "column",
         "row"
@@ -276,6 +313,7 @@
         "y",
         "group",
         "color",
+        "detail",
         "column",
         "row"
       ],
@@ -301,6 +339,7 @@
         "x",
         "y",
         "color",
+        "detail",
         "column",
         "row"
       ],
@@ -426,6 +465,12 @@
           "type": "binary"
         },
         "includeZero_y": {
+          "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
           "type": "binary"
         }
       }
@@ -598,6 +643,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -686,6 +737,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -725,6 +782,12 @@
           "type": "binary"
         },
         "includeZero_y": {
+          "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
           "type": "binary"
         }
       }
@@ -771,6 +834,12 @@
           "type": "binary"
         },
         "includeZero_y": {
+          "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
           "type": "binary"
         },
         "xAxisType": {
@@ -838,6 +907,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -879,6 +954,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -892,6 +973,9 @@
         "row"
       ],
       "options": {
+        "showPoints": {
+          "type": "binary"
+        },
         "showText": {
           "type": "binary"
         },
@@ -911,6 +995,12 @@
           "type": "binary"
         },
         "includeZero_y": {
+          "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
           "type": "binary"
         }
       }
@@ -1163,6 +1253,12 @@
         },
         "includeZero_y": {
           "type": "binary"
+        },
+        "zeroLine_x": {
+          "type": "binary"
+        },
+        "zeroLine_y": {
+          "type": "binary"
         }
       }
     },
@@ -1267,7 +1363,12 @@
         "latitude",
         "color",
         "size",
-        "opacity"
+        "shape",
+        "opacity",
+        "order",
+        "detail",
+        "strokeWidth",
+        "text"
       ],
       "options": {
         "region": {
@@ -1276,6 +1377,13 @@
             "auto",
             "us",
             "world"
+          ]
+        },
+        "boundaries": {
+          "type": "discrete",
+          "options": [
+            "world-bank",
+            "natural-earth"
           ]
         },
         "projection": {
@@ -1373,6 +1481,51 @@
               36
             ]
           ]
+        },
+        "fit": {
+          "type": "discrete",
+          "options": [
+            "auto",
+            "data",
+            "continent",
+            "whole"
+          ]
+        },
+        "mapStyle": {
+          "type": "discrete",
+          "options": [
+            "auto",
+            "light",
+            "muted",
+            "atlas",
+            "dark",
+            "minimal"
+          ]
+        },
+        "graticule": {
+          "type": "binary"
+        },
+        "borderWidth": {
+          "type": "continuous",
+          "min": 0,
+          "max": 2
+        },
+        "arrows": {
+          "type": "binary"
+        },
+        "curve": {
+          "type": "discrete",
+          "options": [
+            "auto",
+            "arc",
+            "great-circle",
+            "straight"
+          ]
+        },
+        "opacity": {
+          "type": "continuous",
+          "min": 0.1,
+          "max": 1
         }
       }
     },
@@ -1380,7 +1533,8 @@
       "channels": [
         "id",
         "color",
-        "detail"
+        "detail",
+        "text"
       ],
       "options": {
         "region": {
@@ -1389,6 +1543,18 @@
             "auto",
             "us",
             "world"
+          ]
+        },
+        "keyType": {
+          "type": "discrete",
+          "options": [
+            "auto",
+            "iso3",
+            "iso2",
+            "iso-numeric",
+            "country-name",
+            "us-state",
+            "fips"
           ]
         },
         "level": {
@@ -1399,6 +1565,13 @@
             "auto"
           ]
         },
+        "boundaries": {
+          "type": "discrete",
+          "options": [
+            "world-bank",
+            "natural-earth"
+          ]
+        },
         "projection": {
           "type": "discrete",
           "options": [
@@ -1494,6 +1667,49 @@
               36
             ]
           ]
+        },
+        "fit": {
+          "type": "discrete",
+          "options": [
+            "auto",
+            "data",
+            "continent",
+            "whole"
+          ]
+        },
+        "classes": {
+          "type": "discrete",
+          "options": [
+            "auto",
+            "quantile",
+            "equal",
+            "jenks",
+            "continuous"
+          ]
+        },
+        "classCount": {
+          "type": "continuous",
+          "min": 3,
+          "max": 9
+        },
+        "mapStyle": {
+          "type": "discrete",
+          "options": [
+            "auto",
+            "light",
+            "muted",
+            "atlas",
+            "dark",
+            "minimal"
+          ]
+        },
+        "graticule": {
+          "type": "binary"
+        },
+        "borderWidth": {
+          "type": "continuous",
+          "min": 0,
+          "max": 2
         }
       }
     }

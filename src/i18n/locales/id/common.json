@@ -120,12 +120,15 @@
     "colorTheme": "Tema Warna",
     "defaultChartTheme": "Tema grafik bawaan",
     "defaultChartThemeHint": "Tema yang diterapkan pada grafik baru. Ubah per grafik dari bilah alat grafik.",
+    "sectionCharts": "Grafik",
+    "sectionData": "Data & agen",
+    "defaultChartSize": "Ukuran grafik bawaan",
     "displaySize": "Ukuran tampilan",
     "displaySizeAuto": "Otomatis",
     "displaySizeSmall": "Kecil",
     "displaySizeMedium": "Sedang",
     "displaySizeLarge": "Besar",
-    "displaySizeHint": "Otomatis mengikuti lebar jendela. Pilih ukuran untuk menetapkannya.",
+    "displaySizeHint": "Otomatis memilih ukuran sesuai layar Anda. Tekan Ctrl/⌘ + atau − untuk memperbesar atau memperkecil.",
     "contrast": "Tampilan",
     "contrastSoft": "Lembut",
     "contrastSharp": "Tajam",
@@ -154,7 +157,7 @@
     "demoBannerCta": "panduan instalasi",
     "demoBannerSuffix": ".",
     "firstSelectModelPrefix": "Pertama, mari",
-    "modelTip": "Model dengan kemampuan pengodean dan multimodal yang kuat memberikan pengalaman terbaik dengan Data Formulator."
+    "modelTip": "Model seperti GPT Sol atau Claude Sonnet adalah titik awal yang baik yang menyeimbangkan kualitas dan kecepatan."
   },
   "footer": {
     "privacyCookies": "Privasi & Kuki",
@@ -517,6 +520,8 @@
     "status": {
       "actionFailed": "percobaan gagal: {{reason}}",
       "chartFailed": "percobaan bagan gagal: {{reason}}",
+      "connectingSource": "Menghubungkan ke {{name}}…",
+      "indexingSource": "Membaca katalog {{name}}…",
       "stillWaiting": "masih menunggu model ({{seconds}} dtk)...",
       "designingChart": "merancang bagan...",
       "writingCode": "menulis kode Python...",
@@ -678,6 +683,16 @@
     "tablePreviewSize": "{{rows}} baris · {{columns}} kolom",
     "addMoreData": "Tambah data lagi ke ruang kerja",
     "mentionTable": "Tambahkan tabel ke konteks (@)",
+    "mentionInContext": "dalam konteks",
+    "mentionNoMatch": "Tidak ada tabel yang cocok",
+    "mentionNoTables": "Belum ada tabel",
+    "mentionGroup": {
+      "view": "sedang dilihat",
+      "lineage": "sumbernya",
+      "thread": "utas ini",
+      "source": "sumber",
+      "derived": "turunan"
+    },
     "searchTables": "Cari tabel...",
     "noMoreTables": "Tidak ada tabel lain tersedia",
     "getIdeaSuggestions": "Dapatkan saran ide",
@@ -831,15 +846,7 @@
     "ssoErrorGeneric": "Masuk SSO gagal. Coba lagi atau hubungi administrator Anda.",
     "sessionExpired": "Sesi kedaluwarsa. Silakan masuk lagi.",
     "silentRenewFailed": "Penyegaran token latar gagal. Mengalihkan ke masuk…",
-    "migration": {
-      "title": "Impor Data Sebelumnya?",
-      "description": "Anda sebelumnya bekerja secara anonim dan memiliki {{count}} ruang kerja berisi data. Apakah Anda ingin mengimpornya ke akun Anda?",
-      "importButton": "Impor Data",
-      "freshButton": "Mulai Baru",
-      "importing": "Mengimpor ruang kerja…",
-      "success": "Berhasil mengimpor {{count}} ruang kerja.",
-      "failed": "Impor gagal: {{message}}"
-    }
+    "anonymousSessionsKept": "Anda sudah masuk. Sesi yang dibuat sebelum masuk tetap ada di browser ini, bukan di akun Anda; untuk menyimpannya, keluar, ekspor sesi tersebut, lalu impor setelah masuk."
   },
   "supersetPanel": {
     "datasets": "Kumpulan data",
@@ -1321,6 +1328,17 @@
     "repeat": "Ulangi",
     "everyDay": "Setiap hari",
     "customDays": "Hari tertentu",
+    "interval": "Interval",
+    "everyInterval": "Setiap {{interval}}",
+    "unit": "Satuan interval",
+    "minutes": "Menit",
+    "hours": "Jam",
+    "window": "Rentang waktu",
+    "startTime": "Waktu mulai",
+    "endTime": "Waktu selesai",
+    "monthly": "Bulanan",
+    "dayOfMonth": "Tanggal",
+    "monthlyDay": "Setiap tanggal {{day}}",
     "time": "Waktu",
     "runOnSchedule": "Jalankan sesuai jadwal",
     "notScheduled": "Tidak dijadwalkan",
@@ -1664,7 +1682,7 @@
     "intro": "Alat memungkinkan agen menjangkau di luar ruang kerja Anda: menjalankan perintah di komputer ini, menjelajahi web, atau memanggil server MCP untuk data dan dokumen.",
     "blocked": "Kebijakan penerapan menonaktifkan koneksi pengguna dan alat.",
     "localOnly": "Alat tersedia di aplikasi lokal pengguna tunggal.",
-    "modeLabel": "Persetujuan",
+    "modeLabel": "Izin",
     "mode": {
       "off": "Mati",
       "ask": "Tanya setiap kali",
@@ -1695,7 +1713,7 @@
     },
     "addTool": "+ Tambah alat",
     "home": {
-      "yours": "Alat Anda",
+      "signIns": "Akun Anda",
       "more": "Tambah lagi",
       "setUp": "+ Atur dan tambahkan",
       "customAbout": "Server MCP apa pun, dari JSON konfigurasinya.",

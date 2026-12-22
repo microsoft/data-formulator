@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import '../../../../src/i18n';
 import { boundarySet, loadGeoSet, type GeoSet } from '../../../../src/maps/geography';
-import { cullShape, MapRenderer, textWidth, viewProjection, type Scene } from '../../../../src/maps/MapRenderer';
+import { cullShape, MapRenderer, textWidth, type Scene } from '../../../../src/maps/MapRenderer';
+import { viewProjection } from '../../../../src/maps/view';
 import { controlWidth, MapView } from '../../../../src/maps/MapView';
 import { buildLayer } from '../../../../src/maps/model';
 import { parseMapSpec } from '../../../../src/maps/spec';
@@ -93,6 +94,35 @@ it('draws regions with a legend, a timeline, and controls that re-encode the map
     // Hover shows the tooltip with the aggregated value.
     fireEvent.mouseMove(regions[0]);
     expect(await screen.findByRole('tooltip')).toBeInTheDocument();
+});
+
+it('shows a layer only for the switch values its when lists, and leaves it out of the layers control', async () => {
+    const spec = parseMapSpec(JSON.stringify({
+        data: { d: { values: rows } },
+        layers: [
+            { id: 'c', type: 'regions', name: 'Shares', data: 'd', key: 'country', color: { field: { param: 'metric' } }, when: { param: 'metric', in: ['life'] } },
+            { id: 'b', type: 'bubbles', name: 'Counts', data: 'd', key: 'country', size: { field: 'gdp' }, when: { param: 'metric', in: ['gdp'] } },
+            { id: 'all', type: 'bubbles', name: 'Always', data: 'd', key: 'country' },
+        ],
+        controls: [
+            { type: 'select', param: 'metric', label: 'Measure', value: 'life', options: [{ label: 'GDP', value: 'gdp' }, { label: 'Life', value: 'life' }] },
+            { type: 'layers' },
+        ],
+    })).spec!;
+    const { container, unmount } = render(<MapView spec={spec} data={{ d: rows }} geoSets={{ countries }} />);
+    await flush();
+    expect(container.querySelectorAll('[data-layer="c"] path')).toHaveLength(2);
+    expect(container.querySelectorAll('[data-layer="b"] circle')).toHaveLength(0);
+    expect(screen.queryByRole('checkbox', { name: 'Counts' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'GDP' }));
+    await flush();
+    expect(container.querySelectorAll('[data-layer="c"] path')).toHaveLength(0);
+    expect(container.querySelectorAll('[data-layer="b"] circle.df-map-point')).toHaveLength(2);
+    expect(screen.getByRole('checkbox', { name: 'Counts' })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'Shares' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Always' })).toBeChecked();
+    unmount();
 });
 
 it('selects a region on click and shows its details', async () => {
@@ -424,22 +454,19 @@ it('points vector arrows along their heading and shows flow direction', async ()
         layers: [{ id: 'f', type: 'flows', data: 'f', from: { key: 'a' }, to: { key: 'b' }, size: { field: 'n' }, direction }] })).spec!;
     for (const [direction, check] of [
         ['arrow', (root: HTMLElement) => {
+            // A map with few places: a head where the flow ends, no casing or halo, and a hollow ring where it starts.
             expect(root.querySelectorAll('path.df-map-arrow')).toHaveLength(1);
-            expect(root.querySelectorAll('path.df-map-arrow-halo')).toHaveLength(1);
-            // Both places are named, so both get a node dot to anchor the name.
-            expect(root.querySelectorAll('circle.df-map-node')).toHaveLength(2);
-            // Halos, then dots, then heads: the head's halo never cuts the dot it lands on.
-            const order = Array.from(root.querySelectorAll('path.df-map-arrow-halo, circle.df-map-node, path.df-map-arrow')).map(node => node.getAttribute('class'));
-            expect(order).toEqual(['df-map-arrow-halo', 'df-map-node', 'df-map-node', 'df-map-arrow']);
-            // The line ends square at its head, whose tip is on the destination itself.
+            expect(root.querySelectorAll('path.df-map-arrow-halo, path.df-map-casing')).toHaveLength(0);
+            const rings = Array.from(root.querySelectorAll('circle.df-map-node'));
+            expect(rings).toHaveLength(1);
+            expect(rings[0].classList.contains('df-map-start-ring')).toBe(true);
+            // The line ends square at its head, whose tip is past the line's end, on the destination itself.
             const line = root.querySelector('path.df-map-line')!;
             expect(line.getAttribute('stroke-linecap')).toBe('butt');
             const tip = root.querySelector('path.df-map-arrow')!.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number).slice(0, 2);
             const lineEnd = line.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number).slice(-2);
-            const brazil = Array.from(root.querySelectorAll('circle.df-map-node')).map(node => [Number(node.getAttribute('cx')), Number(node.getAttribute('cy'))])
-                .sort((a, b) => Math.hypot(a[0] - tip[0], a[1] - tip[1]) - Math.hypot(b[0] - tip[0], b[1] - tip[1]))[0];
-            expect(Math.hypot(tip[0] - brazil[0], tip[1] - brazil[1])).toBeCloseTo(0, 0);
-            expect(Math.hypot(lineEnd[0] - brazil[0], lineEnd[1] - brazil[1])).toBeGreaterThan(9);
+            const france = [Number(rings[0].getAttribute('cx')), Number(rings[0].getAttribute('cy'))];
+            expect(Math.hypot(tip[0] - france[0], tip[1] - france[1])).toBeGreaterThan(Math.hypot(lineEnd[0] - france[0], lineEnd[1] - france[1]) + 9);
         }],
         ['taper', (root: HTMLElement) => expect(root.querySelector('path.df-map-line')!.getAttribute('fill')).not.toBe('none')],
         ['animate', (root: HTMLElement) => expect((root.querySelector('path.df-map-line') as SVGElement).style.animation).toContain('df-map-flow')],
@@ -489,7 +516,7 @@ it('checks every value of a checklist once its rows arrive, though it first drew
     view.unmount();
 });
 
-it('fans the heads of flows arriving at one place round a ring, and keeps heads for the largest twelve only', async () => {
+it('heads flows only where few arrive: lines converging on a place show the way, and a busy map fades them in', async () => {
     const spokes = (count: number) => Array.from({ length: count }, (_, index) => {
         const angle = (2 * Math.PI * index) / count;
         return { x0: 10 + 25 * Math.cos(angle), y0: 20 + 18 * Math.sin(angle), x1: 10, y1: 20, n: index + 1 };
@@ -499,16 +526,23 @@ it('fans the heads of flows arriving at one place round a ring, and keeps heads 
             layers: [{ id: 'f', type: 'flows', data: 'f', from: { lon: 'x0', lat: 'y0' }, to: { lon: 'x1', lat: 'y1' }, size: { field: 'n' }, direction: 'arrow' }] })).spec!;
         const view = render(<MapView spec={spec} data={{ f: rows }} geoSets={{ countries }} />);
         await flush();
-        const tips = Array.from(view.container.querySelectorAll('path.df-map-arrow')).map(head => head.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number).slice(0, 2));
+        const drawn = { heads: view.container.querySelectorAll('path.df-map-arrow').length, fades: view.container.querySelectorAll('.df-map-fade').length, strokes: Array.from(view.container.querySelectorAll('path.df-map-line')).slice(0, 2).map(line => line.getAttribute('stroke')),
+            dots: Array.from(view.container.querySelectorAll('circle.df-map-node')).map(dot => dot.classList.contains('df-map-start-ring')) };
         view.unmount();
-        return tips;
+        return drawn;
     };
-    const tips = await draw(spokes(4));
-    expect(tips).toHaveLength(4);
-    // Four arrivals: the tips stand on a ring round the place, apart from each other.
-    const [cx, cy] = [tips.reduce((sum, tip) => sum + tip[0], 0) / 4, tips.reduce((sum, tip) => sum + tip[1], 0) / 4];
-    for (const tip of tips) expect(Math.hypot(tip[0] - cx, tip[1] - cy)).toBeGreaterThan(3);
-    expect(await draw(spokes(20))).toHaveLength(12);
+    // Two arrivals keep their heads; four converging on one place (the hub, with its dot) take none.
+    expect((await draw(spokes(2))).heads).toBe(2);
+    const four = await draw(spokes(4));
+    expect(four.heads).toBe(0);
+    expect(four.dots.filter(ring => !ring)).toHaveLength(1);
+    // Few places: hollow rings where flows start, no fade. Many (60 spokes, 61 places): only the hub's dot, and each line fades in.
+    expect(four.dots.filter(ring => ring)).toHaveLength(4);
+    expect(four.fades).toBe(0);
+    const busy = await draw(spokes(60));
+    expect(busy.dots).toHaveLength(1);
+    expect(busy.fades).toBe(60);
+    expect(busy.strokes.every(stroke => stroke?.startsWith('url(#df-fade-'))).toBe(true);
 });
 
 it('names the most salient regions first, within a budget of the plot’s area', async () => {
@@ -632,6 +666,41 @@ it('stands points firmer over a street map: nearly opaque and ringed, where a dr
     };
     expect(await point({ streets: 'lines' })).toEqual(['0.95', '#ffffff']);
     expect(await point({ style: 'light' })).toEqual(['0.85', 'none']);
+});
+
+it('rounds a coast-to-coast fit out to the US outline without overriding explicit zoom', async () => {
+    const states = await loadGeoSet('us-states');
+    const cities = [{ lon: -122.33, lat: 47.61 }, { lon: -122.42, lat: 37.77 }, { lon: -71.06, lat: 42.36 }, { lon: -80.19, lat: 25.76 }];
+    const positions = async (view: object) => {
+        const spec = parseMapSpec(JSON.stringify({ template: 'points', view, data: { values: cities },
+            encoding: { lon: 'lon', lat: 'lat' } })).spec!;
+        const { container, unmount } = render(<MapView spec={spec} data={{ main: cities }} geoSets={{ 'us-states': states }} />);
+        await flush();
+        const xs = Array.from(container.querySelectorAll('circle.df-map-point'), point => Number(point.getAttribute('cx')));
+        unmount();
+        return xs;
+    };
+    const full = await positions({ area: ['USA'] });
+    expect(full).toHaveLength(cities.length);
+    expect(await positions({ boundaries: 'us-states' })).toEqual(full);
+    expect(await positions({ boundaries: 'us-states', zoom: 1.1 })).not.toEqual(full);
+});
+
+it('frames Washington hikes locally on a US basemap unless the whole country was requested', async () => {
+    const states = await loadGeoSet('us-states');
+    const hikes = [{ lon: -121.7, lat: 46.8 }, { lon: -120.8, lat: 48.5 }];
+    const span = async (view: object) => {
+        const spec = parseMapSpec(JSON.stringify({ template: 'points', view, data: { values: hikes },
+            encoding: { lon: 'lon', lat: 'lat' } })).spec!;
+        const { container, unmount } = render(<MapView spec={spec} data={{ main: hikes }} geoSets={{ 'us-states': states }} />);
+        await flush();
+        const y = Array.from(container.querySelectorAll('circle.df-map-point'), point => Number(point.getAttribute('cy')));
+        unmount();
+        expect(y).toHaveLength(2);
+        return Math.abs(y[0] - y[1]) / panelSize.height;
+    };
+    expect(await span({ basemap: 'us-states', projection: 'albersUsa' })).toBeGreaterThan(0.5);
+    expect(await span({ area: ['USA'] })).toBeLessThan(0.1);
 });
 
 it('frames a walk round a campus by itself, at street level', async () => {
@@ -837,6 +906,26 @@ it('slides or shrinks the map off data a panel would hide, rather than drawing u
         const [natural, column] = renderer.measureLayouts(scene, 900, 600, [[], [[0, 0, 180, 600]]]);
         expect(column!.covered).toBeLessThan(0.1);
         expect(column!.scale).toBeGreaterThanOrEqual(natural!.scale * 0.8 - 1e-6);
+    } finally {
+        renderer.destroy();
+    }
+});
+
+it('makes room for the title over data a panel would only partly hide', () => {
+    const grid = Array.from({ length: 100 }, (_, index) => ({ lon: -120 + (index % 10) * 6, lat: 10 + Math.floor(index / 10) * 5.5 }));
+    const spec = parseMapSpec(JSON.stringify({ view: { projection: 'mercator' }, data: { d: { values: grid } },
+        layers: [{ id: 'p', type: 'points', data: 'd', lon: 'lon', lat: 'lat' }] })).spec!;
+    const title: [number, number, number, number] = [16, 12, 316, 60];
+    const scene = (titled: boolean): Scene => ({ view: spec.view, geography: null, models: spec.layers.map(layer => buildLayer(spec, layer, { d: grid }, {}, {})),
+        selection: null, hidden: {}, highlight: null, interactive: true, title: titled ? title : undefined });
+    const renderer = new MapRenderer(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), document.createElement('canvas'),
+        { onHover: () => {}, onClick: () => {} });
+    try {
+        // As a panel the title box may cover a corner of the data; as the title it is kept clear.
+        const [panel] = renderer.measureLayouts(scene(false), 900, 600, [[title]]);
+        const [titled] = renderer.measureLayouts(scene(true), 900, 600, [[title]]);
+        expect(panel!.covered).toBeGreaterThan(0);
+        expect(titled!.covered).toBe(0);
     } finally {
         renderer.destroy();
     }
@@ -1051,7 +1140,7 @@ it('draws bubbles on a globe as circles on the sphere, clipped at the horizon', 
     expect(edgeWidth).toBeLessThan(edgeHeight * 0.6);
 });
 
-it('draws small flows over large ones, each on its own casing, and fades only crowded maps', async () => {
+it('draws small flows over large ones without casings, and fades lines where they crowd', async () => {
     const flowsOf = (rows: Record<string, unknown>[]) => parseMapSpec(JSON.stringify({ view: {}, data: { f: { values: rows } },
         layers: [{ id: 'f', type: 'flows', data: 'f', from: { lon: 'x0', lat: 'y0' }, to: { lon: 'x1', lat: 'y1' }, size: { field: 'n' }, direction: 'arrow' }] })).spec!;
     const few = [{ x0: 0, y0: 0, x1: 30, y1: 10, n: 4 }, { x0: 0, y0: 0, x1: 30, y1: -10, n: 10 }, { x0: 5, y0: 5, x1: -30, y1: 20, n: 7 }];
@@ -1059,23 +1148,27 @@ it('draws small flows over large ones, each on its own casing, and fades only cr
     await flush();
     const group = container.querySelector('[data-layer="f"]')!;
     const order = Array.from(group.children).filter(element => element.matches('path.df-map-line, path.df-map-casing'));
-    // Casing, line, casing, line…: widest first.
-    expect(order.map(element => element.getAttribute('class'))).toEqual(['df-map-casing', 'df-map-line', 'df-map-casing', 'df-map-line', 'df-map-casing', 'df-map-line']);
-    const widths = order.filter(element => element.matches('.df-map-line')).map(element => Number(element.getAttribute('stroke-width')));
+    // Lines alone, no casings: widest first.
+    expect(order.map(element => element.getAttribute('class'))).toEqual(['df-map-line', 'df-map-line', 'df-map-line']);
+    const widths = order.map(element => Number(element.getAttribute('stroke-width')));
     expect(widths).toEqual([...widths].sort((a, b) => b - a));
-    expect(Number(order[1].getAttribute('stroke-opacity'))).toBeCloseTo(0.92);
+    expect(Number(order[0].getAttribute('stroke-opacity'))).toBeCloseTo(0.92);
     unmount();
 
     const many = Array.from({ length: 120 }, (_, index) => ({ x0: index - 60, y0: 0, x1: index - 50, y1: 20, n: index + 1 }));
     const crowded = render(<MapView spec={flowsOf(many)} data={{ f: many }} geoSets={{ countries }} />);
     await flush();
-    const opacity = Number(crowded.container.querySelector('path.df-map-line')!.getAttribute('stroke-opacity'));
-    expect(opacity).toBeGreaterThanOrEqual(0.65);
-    expect(opacity).toBeLessThan(0.7);
-    // Lines under 1.5 px take no halo, so a crowd of hairlines does not darken the map.
-    const thin = Array.from(crowded.container.querySelectorAll('path.df-map-line')).filter(line => Number(line.getAttribute('stroke-width')) < 1.5).length;
-    expect(crowded.container.querySelectorAll('path.df-map-casing').length).toBe(120 - thin);
-    expect(thin).toBeGreaterThan(0);
+    // Lines fade where they crowd, down to 0.75: 60 flows running the same way fade; the three above did not.
+    const bundle = [...Array.from({ length: 60 }, (_, index) => ({ x0: 0, y0: 0, x1: 30 + (index % 6) * 0.3, y1: 10 + Math.floor(index / 6) * 0.3, n: 50 + index })),
+        { x0: -100, y0: -40, x1: -60, y1: -30, n: 55, lone: true }];
+    const bundled = render(<MapView spec={flowsOf(bundle)} data={{ f: bundle }} geoSets={{ countries }} />);
+    await flush();
+    const opacities = Array.from(bundled.container.querySelectorAll('path.df-map-line')).map(line => Number(line.getAttribute('stroke-opacity'))).sort((a, b) => a - b);
+    expect(opacities[0]).toBeGreaterThanOrEqual(0.75);
+    expect(opacities[Math.floor(opacities.length / 2)]).toBeLessThan(0.85);
+    // A line running alone in the same map stays nearly opaque: the fade is local, not the map's count.
+    expect(opacities[opacities.length - 1]).toBeGreaterThan(0.9);
+    bundled.unmount();
     // Its lines also thin: the widest of 120 is narrower than the widest of three.
     const widest = (root: HTMLElement) => Math.max(...Array.from(root.querySelectorAll('path.df-map-line')).map(line => Number(line.getAttribute('stroke-width'))));
     expect(widest(crowded.container)).toBeLessThan(Math.max(...widths));

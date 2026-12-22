@@ -110,10 +110,11 @@ restrictions.
 - Local-owner administration is only for genuine single-user localhost operation.
   A reverse proxy or a WSGI listener does not make local-owner identity safe for
   remote users. Explicitly configure hosted authentication.
-- For Azure EasyAuth, enable App Service Authentication with the approved issuer,
-  audience, and user/guest policy. Prevent direct access bypassing the trusted
-  ingress. The provider trusts platform-injected principal headers; client-supplied
-  headers are not authentication proof.
+- For Azure EasyAuth, enable Azure built-in authentication (App Service
+  Authentication or Container Apps built-in authentication) with the approved
+  issuer, audience, and user/guest policy. Prevent direct access bypassing the
+  trusted ingress. The provider trusts platform-injected principal headers;
+  client-supplied headers are not authentication proof.
 - `DF_ADMIN_EMAILS` must match the actual EasyAuth sign-in name, which can differ
   from a secondary email alias or guest user's home email. Missing names deny
   email-based admin access. Access follows an address if reassigned; maintain the
@@ -122,11 +123,27 @@ restrictions.
   explicitly supports authenticated email-based administration for that provider.
 - Never grant administration through an anonymous browser identity. Check for
   stale entries in both admin allowlists when removing access.
+- Azure Container Apps built-in authentication injects the same EasyAuth
+  principal headers as App Service, so `azure_easyauth` applies there too
+  (see DEVELOPMENT.md, Profile 4). Two platform differences matter: the
+  unauthenticated client action values are Container Apps' own
+  (`AllowAnonymous` to serve the app publicly while administrators sign in,
+  `RedirectToLoginPage` to force sign-in), and the token store persists
+  through the app's system-assigned managed identity, which needs Storage
+  Blob Data Contributor on the token-store storage account; without it the
+  sign-in callback can fail with HTTP 500 (a mismatched client-secret
+  setting produces the same symptom).
 
 ### Persistence and Isolation
 
 - Persist the installation home even with Blob-backed workspaces: configuration,
-  workflow files, credentials, and sessions are not all stored in Blob.
+  workflow files, credentials, and sessions are not all stored in Blob. Or set
+  `DF_STATE_STORE=azure_blob` (with `CREDENTIAL_VAULT_KEY`): installation
+  configuration, workflow files, share links, the credential vault and signed-in
+  users' saved models, workflows, themes and connector settings then live
+  under `_server/` in the blob container, survive redeploys, and can be shared
+  by instances (the multi-instance caveats below still apply to sessions and
+  other local state). Workspace scratch folders, logs and caches stay local.
 - For `azure_blob`, configure `AZURE_BLOB_ACCOUNT_URL` and `AZURE_BLOB_CONTAINER`
   with working runtime identity permissions, or an approved connection-string
   alternative. Use the actual endpoint, including sovereign-cloud suffixes.

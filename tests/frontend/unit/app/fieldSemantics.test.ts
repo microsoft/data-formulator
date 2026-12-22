@@ -4,6 +4,7 @@ import {
     applyAuthoredSemantics,
     authoredFieldSemantics,
     canonicalSemanticType,
+    inheritSourceScales,
     mergeInferredSemantics,
     normalizeFieldAnnotation,
 } from '../../../../src/app/fieldSemantics';
@@ -95,5 +96,26 @@ describe('authored and inferred merging', () => {
     it('keeps legacy top-level display names and drops removed columns', () => {
         const fields = mergeInferredSemantics(['band'], inferred, { band: { semanticType: 'Category', displayName: 'Band' }, gone: {} });
         expect(fields).toEqual({ band: { semanticType: 'Category', displayName: 'Band' } });
+    });
+});
+
+describe('inheritSourceScales', () => {
+    const papers = { tableId: 'papers', fields: { avg_rating: { semanticType: 'Score', intrinsicDomain: [1, 4] } } };
+    const derived = [{ id: 'by_area', derive: { source: ['papers'] } }, { id: 'binned', derive: { source: ['by_area'] } }];
+
+    it("gives a derived column its source column's scale over a guessed one, through derived tables", () => {
+        const semantics = [papers,
+            { tableId: 'by_area', fields: { avg_rating: { semanticType: 'Score', intrinsicDomain: [1, 10], authored: { semanticType: 'Score' } } } },
+            { tableId: 'binned', fields: { avg_rating: { semanticType: 'Score', intrinsicDomain: [1, 10] } } }];
+        const result = inheritSourceScales(semantics, derived);
+        expect(result[1].fields.avg_rating.intrinsicDomain).toEqual([1, 4]);
+        expect(result[2].fields.avg_rating.intrinsicDomain).toEqual([1, 4]);
+    });
+
+    it('keeps an authored scale, another semantic type, and unchanged semantics as they are', () => {
+        const authored = { tableId: 'by_area', fields: { avg_rating: { semanticType: 'Score', intrinsicDomain: [0, 100], authored: { semanticType: 'Score', intrinsicDomain: [0, 100] } } } };
+        const other = { tableId: 'binned', fields: { avg_rating: { semanticType: 'Number', intrinsicDomain: [1, 10] } } };
+        const semantics = [papers, authored, other];
+        expect(inheritSourceScales(semantics, derived)).toBe(semantics);
     });
 });

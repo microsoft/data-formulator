@@ -34,6 +34,8 @@ jobs:
       run: yarn install --frozen-lockfile
     - name: Build frontend
       run: yarn build
+    - name: Test frontend
+      run: yarn test
     - name: Build python artifact
       run: uv build
     - name: Validate python artifact

@@ -42,10 +42,11 @@
         "type": "object",
         "properties": {
           "tab": {"type": "string", "description": "The tab id from browser_open."},
+          "purpose": {"type": "string", "minLength": 1, "description": "Short progress label in the user's language describing the specific action and target, e.g. 'Extracting titles from page 2'. Omit the domain and private values."},
           "script": {"type": "string", "description": "An expression, or an async function body ending in `return value`."},
           "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 120, "description": "How long the script may run (default 30)."}
         },
-        "required": ["tab", "script"],
+        "required": ["tab", "purpose", "script"],
         "additionalProperties": false
       }
     }
