@@ -14,6 +14,7 @@ Notable changes to Data Formulator are documented here. The format follows
   passwords. Contributed by @syedataiba12311-coder (#503).
 - Spanish, Portuguese and Russian interface languages. Contributed by
   @fazelllyyy (#502).
+- Arabic interface language. Contributed by @oj9o (#543).
 - Sign-ins the agent can ask for. The agent reaches Hugging Face's APIs without a
   toolkit. For any service that needs a key (a Kaggle competition, an API
   key), it proposes a sign-in: which site the key goes to and how it is sent.
