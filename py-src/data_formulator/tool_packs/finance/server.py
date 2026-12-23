@@ -332,8 +332,16 @@ def _fourth_quarters(quarters: list[dict[str, Any]], years: list[dict[str, Any]]
     return derived
 
 
-def _quarter(end: str) -> str:
+def _label_day(end: str, metric: str) -> date:
+    """The day whose year and quarter name a period ending on ``end``: a week earlier. Companies with 52- or 53-week
+    years end periods on a weekday near the month's end, up to a few days into the next quarter: Apple's March quarter
+    of 2023 ended on April 1, Johnson & Johnson's 2022 on January 1, 2023."""
     day = date.fromisoformat(end)
+    # Shares are counted at a date of the filing's cover page, not at a period's end.
+    return day if metric == "shares_outstanding" else day - timedelta(days=7)
+
+
+def _quarter(day: date) -> str:
     return f"{day.year}Q{(day.month - 1) // 3 + 1}"
 
 
@@ -357,8 +365,9 @@ def company_financials(company: str, metrics: list[str] | None = None, period: L
     `metrics` from: revenue, gross_profit, operating_income, net_income, eps_diluted, rd_expense, operating_cash_flow,
     capital_expenditure, total_assets, total_liabilities, shareholders_equity, cash, long_term_debt, shares_outstanding
     (a common set if none). `company` is a ticker, name or CIK. Each row has the period's dates and its `year` (the year
-    the fiscal year ends) or `quarter` (the calendar quarter it ends in, so companies line up). `notes` says where a
-    filing reports two different revenue figures."""
+    the fiscal year ends) or `quarter` (the calendar quarter it ends in). A period ending in the first week of a year or
+    quarter counts as the one before, so that companies with 52- or 53-week years line up with the others. `notes` says
+    where a filing reports two different revenue figures."""
     chosen = list(dict.fromkeys(metrics or DEFAULT_METRICS))
     unknown = [metric for metric in chosen if metric not in METRICS]
     if unknown:
@@ -380,13 +389,14 @@ def company_financials(company: str, metrics: list[str] | None = None, period: L
         if not values:
             missing.append(metric)
             continue
-        latest = date.fromisoformat(values[-1]["end"]).year
+        latest = _label_day(values[-1]["end"], metric).year
         differing = []
         for item in values:
-            if date.fromisoformat(item["end"]).year <= latest - max(1, int(years)):
+            day = _label_day(item["end"], metric)
+            if day.year <= latest - max(1, int(years)):
                 continue
             rows.append({"metric": metric, "period_start": item.get("start"), "period_end": item["end"],
-                         **({"quarter": _quarter(item["end"])} if period == "quarterly" else {"year": int(item["end"][:4])}),
+                         **({"quarter": _quarter(day)} if period == "quarterly" else {"year": day.year}),
                          "value": item["val"], "unit": item["unit"], "form": item.get("form"), "filed": item.get("filed"),
                          "derived": bool(item.get("derived")), "concept": item["concept"]})
             if _differs(item):

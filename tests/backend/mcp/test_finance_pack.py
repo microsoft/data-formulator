@@ -91,6 +91,20 @@ REAL = {
                     ("0000935703-25-000015", "10-K", "2025-03-26", [
                         (TOTAL, "2022-01-30", "2023-01-28", 15411.5), (CONTRACT, "2022-01-30", "2023-01-28", 15405.7),
                         (CONTRACT, "2023-01-29", "2023-04-29", 3931.7)])),
+    # 52- or 53-week years: these end on the last Saturday of September, and the Sunday nearest the end of December.
+    320193: company("Apple Inc.",
+                    ("0000320193-24-000006", "10-Q", "2024-02-02", [(CONTRACT, "2022-09-25", "2022-12-31", 117154),
+                                                                    (CONTRACT, "2023-10-01", "2023-12-30", 119575)]),
+                    ("0000320193-24-000069", "10-Q", "2024-05-03", [(CONTRACT, "2023-01-01", "2023-04-01", 94836)]),
+                    ("0000320193-24-000081", "10-Q", "2024-08-02", [(CONTRACT, "2023-04-02", "2023-07-01", 81797)]),
+                    ("0000320193-24-000123", "10-K", "2024-11-01", [(CONTRACT, "2022-09-25", "2023-09-30", 383285)])),
+    # 2021 and 2022 were restated without Kenvue.
+    200406: company("Johnson & Johnson",
+                    ("0000200406-23-000016", "10-K", "2023-02-16", [(CONTRACT, "2021-01-04", "2022-01-02", 93775),
+                                                                    (CONTRACT, "2022-01-03", "2023-01-01", 94943)]),
+                    ("0000200406-24-000013", "10-K", "2024-02-16", [(CONTRACT, "2021-01-04", "2022-01-02", 78740),
+                                                                    (CONTRACT, "2022-01-03", "2023-01-01", 79990),
+                                                                    (CONTRACT, "2023-01-02", "2023-12-31", 85159)])),
     # A third concept, for finance and insurance commissions, in the same filing.
     1144980: company("ASBURY AUTOMOTIVE GROUP INC", ("0001144980-21-000102", "10-Q", "2021-04-27", [
         (TOTAL, "2021-01-01", "2021-03-31", 2192.9), (CONTRACT, "2021-01-01", "2021-03-31", 2192.9),
@@ -227,6 +241,33 @@ def test_no_fourth_quarter_from_two_kinds_of_revenue(finance, monkeypatch):
     monkeypatch.setitem(REAL, 1032208, company("SEMPRA", *filings, both))
     server._client._cache = server.DiskCache(None)
     assert [quarter for quarter, _ in revenue(1032208, "quarterly")[0]] == ["2024Q1", "2024Q2", "2024Q3"]
+
+
+def test_52_and_53_week_years_line_up_with_calendar_quarters_and_years(finance):
+    finance()
+    # Apple's quarters end on Dec 31, Apr 1, Jul 1, Sep 30 and Dec 30.
+    assert revenue(320193, "quarterly")[0] == [("2022Q4", 117154), ("2023Q1", 94836), ("2023Q2", 81797), ("2023Q3", 89498),
+                                               ("2023Q4", 119575)]
+    # Johnson & Johnson's years end on Jan 2, 2022, Jan 1, 2023 and Dec 31, 2023.
+    rows, found = revenue(200406)
+    assert found["notes"] == []  # It reports only contract revenue.
+    assert rows == [(2021, 78740), (2022, 79990), (2023, 85159)] and found["rows"][1]["period_end"] == "2023-01-01"
+    # `years` counts the same years: the last two are 2022 and 2023.
+    last = server.company_financials("200406", metrics=["revenue"], years=2)["rows"]
+    assert [row["year"] for row in last] == [2022, 2023]
+    # Others keep theirs, whatever month their quarters end in.
+    ends = {"2024-01-31": "2024Q1", "2024-03-31": "2024Q1", "2024-05-04": "2024Q2", "2024-12-31": "2024Q4"}
+    assert {end: server._quarter(server._label_day(end, "revenue")) for end in ends} == ends
+
+
+def test_balances_take_the_period_s_label_and_share_counts_their_own_date(finance, monkeypatch):
+    finance()
+    balance = {"start": None, "form": "10-Q", "filed": "2023-05-05"}
+    monkeypatch.setattr(server, "_facts", lambda cik: {"facts": {
+        "us-gaap": {"Assets": {"units": {"USD": [{**balance, "end": "2023-04-01", "val": 332160}]}}},
+        "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [{**balance, "end": "2023-04-05", "val": 1}]}}}}})
+    rows = server.company_financials("320193", metrics=["total_assets", "shares_outstanding"], period="quarterly")["rows"]
+    assert [(row["metric"], row["quarter"]) for row in rows] == [("total_assets", "2023Q1"), ("shares_outstanding", "2023Q2")]
 
 
 def test_filings_with_links(finance):
