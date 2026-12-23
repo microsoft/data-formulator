@@ -819,7 +819,7 @@ let SingleThreadGroupView: FC<{
 
     type TimelineItem = { outputNodeId?: string; turnId?: string; live?: LiveStatus; key: string; element: React.ReactNode; type: 'used-table' | 'trigger' | 'table' | 'chart' | 'leaf-trigger' | 'leaf-table' | 'artifact' | 'merge'; highlighted: boolean; tableId?: string; chartType?: string; isRunning?: boolean; isClarifying?: boolean; isCompleted?: boolean; interactionEntry?: InteractionEntry; reportId?: string; gutterIcon?: React.ReactNode; artifactTone?: 'agent' | 'error'; secondaryActivity?: boolean; memberKeys?: string[];
         /** A file row's file, for its rail mark's kind (StepMarker). */ filePath?: string;
-        /** Who a message row comes from, where its rail mark is just that (StepMarker). */ actor?: 'user' | 'agent' };
+        /** What a message row comes from, where its rail mark is just that (StepMarker). */ actor?: 'user' | 'agent' | 'workflow' };
     let timelineItems: (TimelineItem & { exchangeId?: string })[] = [];
     // The open row of consecutive tool-only steps (see activityRow).
     let toolGroup: { item: TimelineItem; steps: ToolStep[]; labels: TextTurn[] } | null = null;
@@ -1149,10 +1149,10 @@ let SingleThreadGroupView: FC<{
         // timeline can still recolour it when the chain reaches it); a reply waiting for an answer keeps its face.
         const quietReply = quietOffChainSteps(theme) && !workflow && !turn.form && !rowHL && !awaitingAnswer;
         const gutterIcon = workflow
-            ? <WorkflowIcon running={workflow.status === 'running'} color={workflow.status === 'paused'
+            ? <WorkflowIcon size={14} running={workflow.status === 'running'} color={workflow.status === 'paused'
                 ? theme.palette.warning.main : rowHL ? theme.palette.primary.main : theme.palette.text.secondary} />
             : turn.form?.kind === 'workflow'
-            ? <WorkflowIcon running={false} color={iconColor} />
+            ? <WorkflowIcon size={14} running={false} color={iconColor} />
             : turn.form?.kind === 'source'
             ? getConnectorIcon(turn.form.source.sourceType || '', { sx: { width: 14, height: 14, color: iconColor } })
             : turn.form
@@ -1199,8 +1199,9 @@ let SingleThreadGroupView: FC<{
         return {
             key: `textturn-${turn.id}`, turnId: turn.id, live, type: 'artifact' as const, highlighted: rowHL,
             artifactTone: 'agent' as const, gutterIcon,
-            // A plain reply is marked as the agent's; workflows, forms and replies waiting on the user keep their icons.
-            actor: !workflow && !turn.form && !live ? 'agent' as const : undefined,
+            // A plain reply is marked as the agent's and a settled workflow as one; live workflows, other forms and
+            // replies waiting on the user keep their icons.
+            actor: live ? undefined : workflow || turn.form?.kind === 'workflow' ? 'workflow' as const : turn.form ? undefined : 'agent' as const,
             element: <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: '6px', width: '100%', minWidth: 0 }}>
                 <Box sx={{ flex: 1, minWidth: 0 }}>{card}</Box>
             </Box>,

@@ -36,6 +36,11 @@ def test_profile_is_served_with_its_datasets_and_live_stories(tmp_path, monkeypa
     assert config["name"] == "UIS Data Explorer" and config["badge"] == "Beta" and config["disclaimer"]
     assert "{release}" in config["attribution"]
     assert config["suggestions"] == [] and config["chat_placeholder"]
+    # Under the chat: questions and tips that fit on its line, each a complete request about this data.
+    texts = [question for starter in config["starters"] for question in starter["questions"]] + [
+        text for tips in [config["tips"], *(starter["tips"] for starter in config["starters"])] for tip in tips for text in tip.values()]
+    assert all(starter["questions"] and starter["tips"] for starter in config["starters"])
+    assert all(len(text) <= 100 and "[" not in text for text in texts)
     assert config["starters"] and not any(starter["available"] for starter in config["starters"])
 
     stories = [story for starter in config["starters"] for story in starter["stories"]]
@@ -365,3 +370,10 @@ def test_un_boundaries_are_served_gzipped_once_installed(tmp_path, monkeypatch):
     response = app.test_client().get("/api/spaces/unesco/boundaries")
     assert response.status_code == 200 and response.headers["Content-Encoding"] == "gzip"
     assert json.loads(gzip.decompress(response.data))["lines"] == {}
+
+
+def test_a_tip_needs_a_text_and_a_prompt():
+    tip = {"text": "Your agent can draw maps.", "prompt": "Map research spending."}
+    assert spaces._profile_problem({"tips": [tip], "starters": [{"id": "a", "tips": [tip]}]}) is None
+    assert "tips" in spaces._profile_problem({"tips": ["Your agent can draw maps."]})
+    assert "tips" in spaces._profile_problem({"starters": [{"id": "a", "tips": [{"text": "Your agent can draw maps."}]}]})

@@ -517,3 +517,59 @@ export const SketchFrame: React.FC<{ color?: string; wash?: string; seed?: numbe
     }, [color, wash, seed]);
     return <canvas ref={ref} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />;
 };
+
+/** A loose shape, about `width` x `height`, coloured in by hand: slanted pencil strokes, uneven where they end, over a faint
+ *  wash. It has no outline, and fills its parent. `seed` varies the shape. */
+export const SketchShade: React.FC<{ width: number; height: number; color: string; seed?: number }> = ({ width, height, color, seed = 0 }) => {
+    const ref = useRef<HTMLCanvasElement>(null);
+    useEffect(() => {
+        const canvas = ref.current;
+        if (!canvas) return undefined;
+        const draw = () => {
+            const w = canvas.clientWidth, h = canvas.clientHeight;
+            if (!w || !h) return;
+            const dpr = Math.max(2, window.devicePixelRatio || 1);
+            canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+            const ctx = canvas.getContext('2d')!;
+            const k = Math.min(w / width, h / height);
+            ctx.setTransform(dpr * k, 0, 0, dpr * k, 0, 0);
+            ctx.clearRect(0, 0, width, height);
+            // A loose shape, no two alike: a rounded rectangle whose sides swell and dip a little. Its corners are round by a
+            // fixed amount, however tall it is, so they don't cut into what is set near its top and bottom.
+            const cx = width / 2, cy = height / 2, ragged = 6, rx = cx - 14, ry = cy - 14, radius = Math.min(rx, ry) * 0.5;
+            const jitter = rng(hash(seed, 11));
+            const waves = [2, 3, 5].map(n => ({ n, amp: 4 / Math.sqrt(n - 1), phase: jitter() * Math.PI * 2 }));
+            const inside = (x: number, y: number) => {
+                const qx = Math.abs(x - cx) - rx + radius, qy = Math.abs(y - cy) - ry + radius;
+                const distance = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - radius;
+                const angle = Math.atan2((y - cy) / ry, (x - cx) / rx);
+                return distance < waves.reduce((sum, { n, amp, phase }) => sum + amp * Math.sin(n * angle + phase), 0);
+            };
+            const outline = Array.from({ length: 72 }, (_, i): Pt => {
+                const angle = i / 72 * Math.PI * 2, dx = Math.cos(angle) * rx, dy = Math.sin(angle) * ry;
+                let near = 0, far = 2;
+                for (let step = 0; step < 12; step++) {
+                    const mid = (near + far) / 2;
+                    if (inside(cx + dx * mid, cy + dy * mid)) near = mid; else far = mid;
+                }
+                return [cx + dx * near, cy + dy * near];
+            });
+            wash(ctx, outline, color, { alpha: 0.035, seed: seed + 1, amp: 1 });
+            // Each stroke rises to the right across the shape and ends up to `ragged` inside or outside its edge.
+            const slope = 0.75;
+            for (let c = 0, i = 0; c < width + height / slope; c += 9 + jitter() * 3, i++) {
+                const yAt = (x: number) => (c - x) * slope;
+                let from = NaN, to = NaN;
+                for (let x = 0; x <= width; x += 2) if (inside(x, yAt(x))) { if (Number.isNaN(from)) from = x; to = x; }
+                const a = from + (jitter() - 0.5) * 2 * ragged, b = to + (jitter() - 0.5) * 2 * ragged;
+                if (!(b - a >= 8)) continue;
+                line(ctx, a, yAt(a), b, yAt(b), { w: 4.5, color, alpha: 0.045 + jitter() * 0.025, seed: seed + 20 + i, wobble: 1.6, bend: (jitter() - 0.5) * 5 });
+            }
+        };
+        draw();
+        const observer = new ResizeObserver(draw);
+        observer.observe(canvas);
+        return () => observer.disconnect();
+    }, [width, height, color, seed]);
+    return <canvas ref={ref} aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }} />;
+};

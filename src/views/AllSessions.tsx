@@ -8,17 +8,21 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, TextField, Tooltip,
+import { Box, Button, CircularProgress, Dialog, DialogContent, DialogTitle, IconButton, InputAdornment, ListItemIcon, ListItemText, ListSubheader, Menu, MenuItem, Select, TextField, Tooltip,
     Typography } from '@mui/material';
+import CheckIcon from '@mui/icons-material/Check';
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
 import EditIcon from '@mui/icons-material/Edit';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import SearchIcon from '@mui/icons-material/Search';
+import SortIcon from '@mui/icons-material/Sort';
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
+import type { SxProps, Theme } from '@mui/material';
 import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector } from 'react-redux';
@@ -26,7 +30,7 @@ import i18n from '../i18n';
 import { AppDispatch } from '../app/store';
 import { DataFormulatorState, dfActions } from '../app/dfSlice';
 import { iconVar, textVar } from '../app/layout';
-import { metaText, weight } from '../app/tokens';
+import { listGroupHeaderSx, sidebarMenuSx, weight } from '../app/tokens';
 import { openSession, renameSession } from '../app/sessionThunks';
 import { openSessionInNewTab } from '../app/sessionTabs';
 import { requestWormholeDialog } from '../app/wormholeService';
@@ -79,33 +83,33 @@ export const sessionGroupLabelsFor = (t: TFunction): Record<SessionDateGroup, st
     older: t('sidebar.groupOlder', { defaultValue: 'Older' }),
 });
 
-export const sessionGroupHeaderSx = { m: 0, pb: 0.5, fontWeight: weight(600), color: 'text.disabled',
-    ...metaText({ fontSize: textVar.xxs, textTransform: 'uppercase', letterSpacing: '0.04em' }) } as const;
-
 /**
- * All sessions in a searchable dialog. With `groupTime`, sessions (already sorted by that time)
- * fall under day ranges; without it (name order) they render as one grid. A star button filters to starred
- * sessions once any session is starred; `starredOnly` opens with it on.
+ * All sessions in a dialog that searches and sorts them, opening in `sort`'s order. By time, sessions fall under day
+ * ranges; by name they render as one grid. A star button filters to starred sessions once any session is starred;
+ * `starredOnly` opens with it on.
  */
 export const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; title: string; sessions: WorkspaceSummary[];
-    groupTime?: (session: WorkspaceSummary) => string | null | undefined; renderCard: (session: WorkspaceSummary) => React.ReactNode;
+    sort?: SessionSortKey; renderCard: (session: WorkspaceSummary, sort: SessionSortKey) => React.ReactNode;
     starredOnly?: boolean; loading?: boolean }>
-    = ({ open, onClose, title, sessions, groupTime, renderCard, starredOnly: initialStarredOnly = false, loading = false }) => {
+    = ({ open, onClose, title, sessions, sort: initialSort = 'updated_desc', renderCard, starredOnly: initialStarredOnly = false, loading = false }) => {
     const { t } = useTranslation();
     const wormholeAvailable = useSelector((state: DataFormulatorState) => state.serverConfig?.SESSION_WORMHOLE_AVAILABLE === true);
     const [query, setQuery] = useState('');
     const [starredOnly, setStarredOnly] = useState(initialStarredOnly);
-    useEffect(() => { if (open) setStarredOnly(initialStarredOnly); }, [open, initialStarredOnly]);
+    const [sort, setSort] = useState(initialSort);
+    useEffect(() => { if (open) { setStarredOnly(initialStarredOnly); setSort(initialSort); } }, [open, initialStarredOnly, initialSort]);
+    const sorted = useMemo(() => sortSessions(sessions, sort), [sessions, sort]);
+    const groupTime = sort === 'name_asc' ? undefined : sessionTimeFor(sort);
     const anyStarred = sessions.some(s => s.starred);
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matches = sessions.filter(s => (!starredOnly || !anyStarred || s.starred)
+    const matches = sorted.filter(s => (!starredOnly || !anyStarred || s.starred)
         && terms.every(term => `${s.display_name} ${s.scheduled_run?.scheduleName ?? ''}`.toLowerCase().includes(term)));
     const labels = sessionGroupLabelsFor(t);
     // Cards are built only while the dialog shows (including its closing transition), not on every sidebar render.
     const [shown, setShown] = useState(open);
     if (open && !shown) setShown(true);
     // Hundreds of cards would make opening and closing the dialog crawl; render them as the user scrolls.
-    const { count, sentinel } = useProgressiveCount(matches.length, { initial: 36, step: 36, resetKey: `${shown}|${starredOnly}|${query}` });
+    const { count, sentinel } = useProgressiveCount(matches.length, { initial: 36, step: 36, resetKey: `${shown}|${starredOnly}|${sort}|${query}` });
     const groups = (shown ? matches.slice(0, count) : []).reduce<{ group: SessionDateGroup | null; sessions: WorkspaceSummary[] }[]>((all, s) => {
         const group = groupTime ? sessionDateGroup(groupTime(s)) : null;
         const last = all[all.length - 1];
@@ -131,6 +135,15 @@ export const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; titl
                     {starredOnly ? <StarRoundedIcon sx={{ fontSize: iconVar.lg }} /> : <StarBorderRoundedIcon sx={{ fontSize: iconVar.lg }} />}
                 </IconButton>
             </Tooltip>}
+            <Select size="small" variant="standard" disableUnderline value={sort} onChange={event => setSort(event.target.value as SessionSortKey)}
+                inputProps={{ 'aria-label': t('sidebar.sortSessions', { defaultValue: 'Sort sessions' }) }}
+                IconComponent={props => <ExpandMoreIcon {...props} sx={{ fontSize: iconVar.md, color: 'text.disabled', right: 0 }} />}
+                sx={{ fontSize: textVar.sm, color: 'text.secondary',
+                    '& .MuiSelect-select': { py: 0.25, pl: 0, pr: '20px !important', minHeight: 0 } }}>
+                {([['updated_desc', t('sidebar.sortRecentlyModifiedFirst')], ['created_desc', t('sidebar.sortNewestFirst')],
+                    ['created_asc', t('sidebar.sortOldestFirst')], ['name_asc', t('sidebar.sortNameAsc')]] as [SessionSortKey, string][])
+                    .map(([key, label]) => <MenuItem key={key} value={key} sx={{ fontSize: textVar.sm }}>{label}</MenuItem>)}
+            </Select>
             <TextField size="small" value={query} onChange={event => setQuery(event.target.value)}
                 placeholder={t('sidebar.searchSessions', { defaultValue: 'Search sessions' })}
                 slotProps={{ htmlInput: { 'aria-label': t('sidebar.searchSessions', { defaultValue: 'Search sessions' }) },
@@ -150,8 +163,8 @@ export const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; titl
                     {t('sidebar.noMatchingSessions', { defaultValue: 'No matching sessions' })}</Typography>
                 : groups.map(({ group, sessions: groupSessions }, groupIndex) => <Box component="section" key={group ?? 'all'}
                     aria-label={group ? labels[group] : undefined} sx={{ mt: groupIndex === 0 ? 0 : 2.5 }}>
-                    {group && <Typography component="h3" sx={sessionGroupHeaderSx}>{labels[group]}</Typography>}
-                    <Box sx={itemCardGridSx}>{groupSessions.map(renderCard)}</Box>
+                    {group && <Typography component="h3" sx={listGroupHeaderSx}>{labels[group]}</Typography>}
+                    <Box sx={itemCardGridSx}>{groupSessions.map(s => renderCard(s, sort))}</Box>
                 </Box>)}
             {sentinel}
         </DialogContent>
@@ -181,6 +194,34 @@ export function sortSessions(sessions: WorkspaceSummary[], sort: SessionSortKey)
     }
 }
 
+/** The sort menu's button: a muted icon, its tooltip naming the order; `labelled` writes the order beside it. */
+export const SessionSortButton: React.FC<{ sort: SessionSortKey; onChange: (sort: SessionSortKey) => void; labelled?: boolean; sx?: SxProps<Theme> }>
+    = ({ sort, onChange, labelled = false, sx }) => {
+    const { t } = useTranslation();
+    const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+    const title = t('sidebar.sortSessions', { defaultValue: 'Sort sessions' });
+    const current = { created_desc: t('sidebar.sortNewest'), created_asc: t('sidebar.sortOldest'),
+        updated_desc: t('sidebar.sortRecentlyModified'), name_asc: t('sidebar.sortName') }[sort];
+    const button = { 'aria-label': title, 'aria-haspopup': 'menu', 'aria-expanded': anchor ? true : undefined,
+        onClick: (event: React.MouseEvent<HTMLElement>) => setAnchor(event.currentTarget) } as const;
+    return <>
+        <Tooltip title={`${title}: ${current}`}>
+            {labelled ? <Button size="small" disableRipple startIcon={<SortIcon />} {...button} sx={sx}>{current}</Button>
+                : <IconButton size="small" {...button} sx={sx}><SortIcon sx={{ fontSize: iconVar.md }} /></IconButton>}
+        </Tooltip>
+        <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)} sx={sidebarMenuSx}
+            anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }} transformOrigin={{ vertical: 'top', horizontal: 'left' }}>
+            <ListSubheader sx={{ fontSize: textVar.xxs, lineHeight: '28px', color: 'text.disabled' }}>{title}</ListSubheader>
+            {([['updated_desc', t('sidebar.sortRecentlyModifiedFirst')], ['created_desc', t('sidebar.sortNewestFirst')],
+                ['created_asc', t('sidebar.sortOldestFirst')], ['name_asc', t('sidebar.sortNameAsc')]] as [SessionSortKey, string][])
+                .map(([key, label]) => <MenuItem key={key} selected={sort === key} onClick={() => { onChange(key); setAnchor(null); }}>
+                    <ListItemIcon>{sort === key && <CheckIcon />}</ListItemIcon>
+                    <ListItemText primary={label} />
+                </MenuItem>)}
+        </Menu>
+    </>;
+};
+
 /** The time a sort orders by; time sorts group under day ranges, name order keeps a stamp per session. */
 export const sessionTimeFor = (sort: SessionSortKey) => (s: WorkspaceSummary) =>
     sort === 'created_desc' || sort === 'created_asc' ? s.created_at : (s.saved_at || s.created_at);
@@ -196,6 +237,34 @@ export const SessionBadges: React.FC<{ session: WorkspaceSummary }> = ({ session
         <ScheduleOutlinedIcon sx={{ fontSize: 13 }} />
     </Box>}
 </>;
+
+/** A session's name on a card. A workflow's run is named after it and its time ("Usage (Dec 21, 13:55)"); a card shows
+ *  the time on its own line, so only the workflow's name is left here, unless the user renamed the run. */
+export const sessionCardTitle = ({ display_name, scheduled_run }: WorkspaceSummary) =>
+    scheduled_run && !scheduled_run.forked && display_name.startsWith(`${scheduled_run.scheduleName} (`) && display_name.endsWith(')')
+        ? scheduled_run.scheduleName : display_name;
+
+/** When a card's session was saved: "Dec 21, 2:06 PM", with the year when it is not this one. */
+export const cardDate = (iso: string) => {
+    const date = new Date(iso);
+    return date.toLocaleString(i18n.language, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        ...(date.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) });
+};
+
+/** The sessions with only the latest run of each workflow; runs the user continued are sessions of their own. */
+export function latestRuns(sessions: WorkspaceSummary[]): WorkspaceSummary[] {
+    const workflowOf = ({ scheduled_run: run }: WorkspaceSummary) => run && !run.forked ? run.workflow || run.scheduleId : undefined;
+    const latest = new Map<string, WorkspaceSummary>();
+    for (const session of sessions) {
+        const workflow = workflowOf(session);
+        const known = workflow && latest.get(workflow);
+        if (workflow && (!known || Date.parse(session.scheduled_run!.scheduledFor) > Date.parse(known.scheduled_run!.scheduledFor))) latest.set(workflow, session);
+    }
+    return sessions.filter(session => {
+        const workflow = workflowOf(session);
+        return !workflow || latest.get(workflow) === session;
+    });
+}
 
 // ── Actions ──────────────────────────────────────────────────────────────────
 
@@ -273,8 +342,8 @@ export function useSessionActions(setSessions: React.Dispatch<React.SetStateActi
 
 // ── All sessions ─────────────────────────────────────────────────────────────
 
-/** Every session in a dialog, opened by the caller's own `trigger`; it fetches the list when it opens, in `sort`'s
- *  order. */
+/** Every session in a dialog, opened by the caller's own `trigger`; it fetches the list when it opens, first in
+ *  `sort`'s order. */
 export const AllSessions: React.FC<{ trigger: (open: () => void) => React.ReactNode; sort?: SessionSortKey }>
     = ({ trigger, sort = 'created_desc' }) => {
     const { t } = useTranslation();
@@ -300,17 +369,13 @@ export const AllSessions: React.FC<{ trigger: (open: () => void) => React.ReactN
         setRenaming(null);
         if (current && next && next !== current.display_name) void actions.rename(current.id, next);
     };
-    const sorted = useMemo(() => sortSessions(sessions, sort), [sessions, sort]);
-    const grouped = sort !== 'name_asc';
-    const sessionTime = sessionTimeFor(sort);
     const close = () => { setRenaming(null); setOpen(false); };
 
     return <>
         {trigger(() => setOpen(true))}
         <SessionsDialog open={open} onClose={close} loading={loading}
-            title={t('sidebar.sessions', { defaultValue: 'Sessions' })} sessions={sorted}
-            groupTime={grouped ? sessionTime : undefined}
-            renderCard={s => {
+            title={t('sidebar.sessions', { defaultValue: 'Sessions' })} sessions={sessions} sort={sort}
+            renderCard={(s, order) => {
                 const isCurrent = activeWorkspace?.id === s.id;
                 return <ItemCard key={s.id}
                     titleLines={2}
@@ -324,7 +389,7 @@ export const AllSessions: React.FC<{ trigger: (open: () => void) => React.ReactN
                         onCancel: () => setRenaming(null) } : undefined}
                     badges={<SessionBadges session={s} />}
                     captions={[isCurrent ? t('sidebar.currentSession') : '', sessionCountsText(t, s),
-                        grouped ? '' : formatCompactTime(sessionTime(s))]}
+                        order === 'name_asc' ? formatCompactTime(sessionTimeFor(order)(s)) : '']}
                     actions={(!s.read_only || !isCurrent) ? <>
                         {!isCurrent && <ItemCardAction label={t('sidebar.openInNewTab', { defaultValue: 'Open in new tab' })}
                             icon={<OpenInNewIcon />} onClick={() => openSessionInNewTab(s.id)} />}

@@ -29,7 +29,9 @@ import {
 } from '@mui/material';
 
 import { useDispatch, useSelector, useStore } from 'react-redux';
-import { canvasBehindMessage, DataFormulatorState, dfActions, dfSelectors, type FocusedId, explanationContent, fetchCodeExpl, fetchColumnStats, fetchFieldSemanticType, generateFreshChart, generateStarterQuestions, GeneratedReport } from '../app/dfSlice';
+import { inferFieldSemantics } from '../app/semanticInference';
+import { listWorkspaceTables } from '../app/workspaceTables';
+import { canvasBehindMessage, DataFormulatorState, dfActions, dfSelectors, type FocusedId, explanationContent, fetchCodeExpl, fetchColumnStats, generateFreshChart, generateStarterQuestions, GeneratedReport } from '../app/dfSlice';
 import { AppDispatch } from '../app/store';
 import { resolveRecommendedChart, getUrls, translateBackend } from '../app/utils';
 import { authoredFieldSemantics } from '../app/fieldSemantics';
@@ -652,11 +654,13 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         }),
         [inputTables, externalReferences]
     );
+    const sessionLoading = useSelector((state: DataFormulatorState) => state.sessionLoading);
     const focusedRootTableId = (focusedTableId && inputTables.some(t => t.id === focusedTableId))
         ? focusedTableId
         : focusedExternalReferenceId;
     React.useEffect(() => {
-        if (!focusedRootTableId || workspaceReadOnly) return;
+        // While a session opens, its tables and focus still change; ask once, for what it opens on.
+        if (!focusedRootTableId || workspaceReadOnly || sessionLoading) return;
         const entry = starterQuestions[focusedRootTableId];
         if (entry && entry.signature === rootTableSignature) return;        // already fresh
         if (starterQuestionsStatus[focusedRootTableId] === 'loading') return; // in flight
@@ -668,7 +672,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             }));
         }, 500);
         return () => clearTimeout(timer);
-    }, [focusedRootTableId, rootTableSignature, inputTables, starterQuestions, starterQuestionsStatus, workspaceReadOnly, dispatch]);
+    }, [focusedRootTableId, rootTableSignature, inputTables, starterQuestions, starterQuestionsStatus, workspaceReadOnly, sessionLoading, dispatch]);
 
 
     // Helper: confirm selection of a mention (table only)
@@ -1844,11 +1848,9 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     if (!operation.resultTableIds.length && operation.resultReferences?.length) {
                         followFocus({ type: 'external-table', referenceId: operation.resultReferences[0].id });
                     }
-                    const { data } = operation.resultTableIds.length
-                        ? await apiRequest(getUrls().LIST_TABLES, { method: 'GET' }) : { data: { tables: [] } };
                     const publishedIds = new Set(operation.resultTableIds);
-                    const publishedTables = (data.tables || [])
-                        .filter((table: any) => publishedIds.has(table.name));
+                    const publishedTables = (await listWorkspaceTables({ names: operation.resultTableIds }))
+                        .filter(table => publishedIds.has(table.name));
                     const loadedTables: DictTable[] = [];
                     for (const workspaceTable of publishedTables) {
                         const existing = tables.find(table => table.id === workspaceTable.name);
@@ -1857,7 +1859,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                         if (!existing) dispatch(dfActions.addTableToStore(table));
                         loadedTables.push(table);
                         if (!existing) {
-                            dispatch(fetchFieldSemanticType(table));
+                            dispatch(inferFieldSemantics(table));
                             dispatch(fetchColumnStats(table));
                         }
                     }
@@ -2098,9 +2100,9 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     }
                 }
                 if (madeTables.length > 0) {
-                    const { data } = await apiRequest(getUrls().LIST_TABLES, { method: 'GET' });
+                    const listing = await listWorkspaceTables({ names: madeTables.map(output => output.table_name) });
                     for (const output of madeTables) {
-                        const workspaceTable = (data.tables || []).find((item: any) => item.name === output.table_name);
+                        const workspaceTable = listing.find(item => item.name === output.table_name);
                         if (workspaceTable) {
                             const table = buildDictTableFromWorkspace(workspaceTable, undefined);
                             const existing = runSourceTables.get(table.id) || tables.find(item => item.id === table.id);
@@ -2113,7 +2115,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                                 dispatch(dfActions.applyAuthoredFieldSemantics({ tableId: table.id, fields: semanticFields }));
                             }
                             addLoadedItem(`data-reference-${runKey}-${table.id}`, table.id);
-                            dispatch(fetchFieldSemanticType(table));
+                            dispatch(inferFieldSemantics(table));
                             dispatch(fetchColumnStats(table));
                         }
                     }
@@ -2383,7 +2385,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     dispatch(dfActions.addConceptItems(conceptsToAdd));
                 }
                 dispatch(dfActions.insertDerivedTables(candidateTable));
-                dispatch(fetchFieldSemanticType(candidateTable));
+                dispatch(inferFieldSemantics(candidateTable));
                 dispatch(fetchCodeExpl(candidateTable));
 
                 itemProduced(candidateTableId);

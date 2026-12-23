@@ -47,6 +47,9 @@ export interface SpaceChapter {
     message?: string;
 }
 
+/** What a space's visitors can do, and a request that does it (what trying it puts in the chat). */
+export interface SpaceTip { text: string; prompt: string }
+
 /** A dataset on the space's front page, with a starter session (see spaces/README.md). */
 export interface SpaceStarter {
     id: string;
@@ -56,7 +59,10 @@ export interface SpaceStarter {
     /** What the dataset holds, in a couple of plain sentences for the page; the description (for the analyst)
      *  shows on hover. */
     summary?: string;
+    /** Short questions to start from. */
     questions: string[];
+    /** What visitors can do with this dataset. */
+    tips?: SpaceTip[];
     /** False until the starter-session ZIP has been built into the space's content folder. */
     available: boolean;
     /** URL of the starter-session ZIP. */
@@ -82,8 +88,10 @@ export interface SpaceConfig {
     /** A small label beside the title, e.g. "Beta". */
     badge?: string;
     tagline?: string;
-    /** Short questions offered as chips above the chat; sending one starts the analyst on it. */
+    /** Questions about the whole space, offered under the chat after those of the dataset in the tab. */
     suggestions?: string[];
+    /** What visitors can do here, shown in turn with the questions; `prompt` is what trying one puts in the chat. */
+    tips?: SpaceTip[];
     /** The chat box's placeholder. */
     chat_placeholder?: string;
     /** Short points on what the space is built from, shown as bullets before the intro; [text](url) is a link. */
@@ -119,6 +127,6 @@ export interface SpaceConfig {
 
 export interface SpaceLandingProps {
     space: SpaceConfig;
-    /** The visitor's saved sessions on this space, already rendered. */
+    /** The visitor's saved sessions on this space, already rendered with their heading. */
     sessions?: ReactNode;
 }

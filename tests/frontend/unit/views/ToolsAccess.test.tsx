@@ -105,6 +105,21 @@ it('manages sign-ins inline and preserves the other row when a custom key is rem
     expect(screen.getByRole('button', { name: 'Your sign-ins' })).toBeVisible();
 });
 
+it('hands tool setup to the agent in one click, unless the session is read-only', async () => {
+    serve(policy(), []);
+    const view = open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask the agent to help you set up a tool' }));
+    expect(store.getState().analystChatPending?.text).toBe("I'd like help setting up a new tool or MCP server.");
+    expect(store.getState().activeWorkspace).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    view.unmount();
+
+    open();
+    act(() => { store.dispatch(dfActions.setActiveWorkspace({ id: 'old', displayName: 'Old', readOnly: true })); });
+    await screen.findByRole('button', { name: 'Custom MCP server' });
+    expect(screen.queryByRole('button', { name: 'Ask the agent to help you set up a tool' })).toBeNull();
+});
+
 it('shows MCP examples outside the setup panel', async () => {
     serve(policy(), []);
     open();

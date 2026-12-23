@@ -54,6 +54,7 @@ import { DataFormulatorState, dfActions, dfSelectors, explanationContent } from 
 import { FLINT_INPUT, Size, assembleVegaChart, chartCanvasBox, containScale, extractFieldsFromEncodingMap, getUrls, prepVisTable, fetchWithIdentity } from '../app/utils';
 import { displayRowsCache, computeDisplayRowsCacheKey, displayRowsBaseKey, displayRowBudget } from '../app/displayRowsCache';
 import { apiRequest } from '../app/apiClient';
+import { listWorkspaceTables } from '../app/workspaceTables';
 import { buildDictTableFromWorkspace } from '../app/tableThunks';
 import embed from 'vega-embed';
 import { Chart, DictTable, EncodingItem, EncodingMap, FieldItem, FieldSemanticsInfo, FormArtifact, TextTurn, chartTitleFits } from '../components/ComponentType';
@@ -1711,11 +1712,8 @@ const TableActionDock: FC<{
     useEffect(() => {
         if (!table || table.source?.loadQuery || table.source?.type !== 'database' || table.derive) return;
         let cancelled = false;
-        void apiRequest(getUrls().LIST_TABLES, { method: 'GET',
-            ...(workspaceId ? { headers: { 'X-Workspace-Id': workspaceId } } : {}),
-        }).then(({ data }) => {
+        void listWorkspaceTables({ names: [table.virtual?.tableId || table.id], sampleRows: 0, workspaceId }).then(([listing]) => {
             if (cancelled) return;
-            const listing = (data.tables || []).find((item: any) => item.name === (table.virtual?.tableId || table.id));
             setSavedQuery({ key: queryKey, query: listing ? buildDictTableFromWorkspace(listing, undefined).source?.loadQuery : undefined });
         }).catch(() => { if (!cancelled) setSavedQuery({ key: queryKey, query: undefined }); });
         return () => { cancelled = true; };

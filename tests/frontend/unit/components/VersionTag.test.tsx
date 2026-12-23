@@ -17,11 +17,11 @@ const load = async () => {
 describe('VersionTag', () => {
     beforeEach(() => mocks.apiRequest.mockReset());
 
-    it('shows the version quietly when it is current', async () => {
-        mocks.apiRequest.mockResolvedValue({ data: { current: '0.8.0b1', update_available: false } });
+    it.each([['0.9.0b1', 'v0.9b'], ['0.9.0b2', 'v0.9.0b2'], ['0.9.0', 'v0.9.0']])('shows a compact first beta label and keeps the full version for %s', async (version, label) => {
+        mocks.apiRequest.mockResolvedValue({ data: { current: version, update_available: false } });
         const VersionTag = await load();
-        render(<VersionTag version="0.8.0b1" />);
-        expect(await screen.findByText('v0.8.0b1')).toBeTruthy();
+        render(<VersionTag version={version} />);
+        expect(await screen.findByText(label)).toHaveAttribute('title', `Data Formulator ${version}`);
         expect(document.querySelector('[data-update-available]')).toBeNull();
     });
 

@@ -126,7 +126,8 @@ Text fields marked *links* may contain `[text](url)` links to `https://`, `http:
 | `badge` | A small label beside the title, e.g. `Beta` |
 | `headline_note` | A line under the title with the Data Formulator logo (*links*) |
 | `tagline` | The line under the title; also replaces the app's tagline |
-| `suggestions` | More questions as chips above the chat, after "What datasets do we have here?" and "Show me your analysis of <the dataset in the tab>" |
+| `suggestions` | Questions about the whole space, shown under the chat ("Try asking: …") after those of the dataset in the tab |
+| `tips` | What visitors can do here, shown in turn with the questions, after the tips of the dataset in the tab: each a `text` and the `prompt` that **Try** puts in the chat box |
 | `chat_placeholder` | The chat box's placeholder (default "Ask a question about the data…") |
 | `about` | What the space is: the foot of the page's **About** line (a list of points reads as one paragraph; *links*, `{release}`) |
 | `intro` | Added to the **About** line (*links*) |
@@ -162,7 +163,8 @@ Text fields marked *links* may contain `[text](url)` links to `https://`, `http:
 | `icon` | Its tab's icon: `school`, `science`, `landmark`, `chart` or `table` (default) |
 | `file` | The dataset session ZIP in the release folder: what **Analyze in Data Formulator** opens and the analyst loads; until it exists, the dataset shows "Not available yet" |
 | `start_note` | A line on the new-session card (default "With <kicker> loaded") |
-| `questions` | Questions to start from, shown while the dataset has no stories |
+| `questions` | Questions to start from, shown under the chat while its tab is open (and in the tab while the dataset has no stories). Keep each to one short line ("Who pays for heritage?"): trying one puts it in the chat box as it is |
+| `tips` | What visitors can do with this dataset, as for the space. Let each `text` say what they get, with an example from the data ("Your agent can turn an indicator into an interactive map, such as who spends most on research."). Make each `prompt` a short, complete request that names what is in the data ("Map research spending as a share of GDP."), since visitors do not know it yet. A dataset and space without any get one built from the dataset's name |
 | `stories` | Example analyses, below |
 
 ### Each example analysis (`stories`)

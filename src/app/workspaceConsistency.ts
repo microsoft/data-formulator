@@ -17,8 +17,7 @@ import { useDispatch, useSelector, useStore } from 'react-redux';
 import { DictTable, InputTable } from '../components/ComponentType';
 import { DataFormulatorState, dfActions } from './dfSlice';
 import { workspaceTableIdOf } from './tableResolution';
-import { apiRequest } from './apiClient';
-import { getUrls } from './utils';
+import { listWorkspaceTables } from './workspaceTables';
 import i18n from '../i18n';
 
 const CHECK_DELAY_MS = 1500;
@@ -67,11 +66,9 @@ export function useWorkspaceConsistency() {
         let cancelled = false;
         const timer = setTimeout(async () => {
             try {
-                const { data } = await apiRequest<{ tables: { name: string }[] }>(getUrls().LIST_TABLES, {
-                    method: 'GET', headers: { 'X-Workspace-Id': workspaceId },
-                });
+                const tables = await listWorkspaceTables({ sampleRows: 0, workspaceId });
                 if (cancelled) return;
-                const missing = tablesMissingFrom(expected, new Set((data.tables || []).map(table => table.name)));
+                const missing = tablesMissingFrom(expected, new Set(tables.map(table => table.name)));
                 dispatch(dfActions.setTablesMissingData(missing));
                 if (missing.length === 0) return;
                 const names = missing.map(id => expected.get(id)?.displayId || id).join(', ');

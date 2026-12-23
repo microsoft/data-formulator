@@ -12,6 +12,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, IconButton,
     LinearProgress, Radio, RadioGroup, TextField, Tooltip, Typography } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import ArrowForwardIcon from '@mui/icons-material/ArrowForward';
 import { McpIcon } from './look/SharpGlyphs';
 import TerminalIcon from '@mui/icons-material/Terminal';
 import LanguageIcon from '@mui/icons-material/Language';
@@ -21,6 +22,8 @@ import EditIcon from '@mui/icons-material/Edit';
 import { useTranslation } from 'react-i18next';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import { dfActions, type DataFormulatorState } from '../app/dfSlice';
+import { ensureActiveWorkspace } from '../app/sessionThunks';
+import type { AppDispatch } from '../app/store';
 import { iconVar, textVar } from '../app/layout';
 import { ink, weight } from '../app/tokens';
 import { loadToolsPolicy, onToolsDialogRequest, saveToolsPolicy, toolsConfig, type ToolsChange, type ToolsMode, type ToolsPolicy } from '../app/toolsSettings';
@@ -148,9 +151,10 @@ const ACCOUNT_ABOUT: Record<string, string> = {
 /** The composer's Tools chip: the shared approval mode, the terminal, and the user's MCP servers. */
 export const ToolsAccessButton = () => {
     const { t } = useTranslation();
-    const dispatch = useDispatch();
+    const dispatch = useDispatch<AppDispatch>();
     const reduxStore = useStore<DataFormulatorState>();
     const config = useSelector((state: DataFormulatorState) => state.serverConfig);
+    const readOnly = useSelector((state: DataFormulatorState) => state.activeWorkspace?.readOnly);
     const [open, setOpen] = useState(false);
     const [page, setPage] = useState<Page>();
     // A toolkit's settings typed before it is added, and a custom server's configuration being written.
@@ -253,6 +257,13 @@ export const ToolsAccessButton = () => {
         onRemove: () => { if (server) void removeServer(server); },
         onSignOut: () => { if (server) void mcp.signOut(server); },
     });
+    const askAgent = () => {
+        setOpen(false);
+        // Queuing the request is what turns a provisional workspace into a session; open one first if there is none.
+        dispatch(ensureActiveWorkspace());
+        dispatch(dfActions.queueAnalystTask({ text: t('tools.home.askAgentPrompt', { defaultValue: "I'd like help setting up a new tool or MCP server." }),
+            images: [], attachments: [] }));
+    };
     const textButton = { textTransform: 'none' } as const;
     return <>
         <Tooltip describeChild title={t('tools.chipDetails', { defaultValue: 'Tools the agent can use: the terminal, the browser and MCP servers' })}>
@@ -386,6 +397,11 @@ export const ToolsAccessButton = () => {
                                     onOpen={() => go('custom')} />
                             </>}
                         </Box>
+                        {/* As in Load Data: the agent can do it with the user, in the chat. */}
+                        {canAdd && !readOnly && <Button variant="text" endIcon={<ArrowForwardIcon />} disabled={busy}
+                            sx={{ alignSelf: 'center', textTransform: 'none' }} onClick={askAgent}>
+                            {t('tools.home.askAgent', { defaultValue: 'Ask the agent to help you set up a tool' })}
+                        </Button>}
                     </>}
                 </>}
             </DialogContent>
@@ -408,16 +424,16 @@ export const ToolsChipFace = ({ count, mode }: { count: number; mode: ToolsMode 
     const { t } = useTranslation();
     const off = mode === 'off' || count === 0;
     const label = t('tools.count', { count, defaultValue_one: '{{count}} tool', defaultValue_other: '{{count}} tools' });
-    return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: textVar.xxs, whiteSpace: 'nowrap',
+    return <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.875, fontSize: textVar.xxs, whiteSpace: 'nowrap',
         fontWeight: weight(400), textTransform: 'none', letterSpacing: 'normal',
         lineHeight: 1, color: off ? 'text.disabled' : 'primary.main' }}>
-        <Box component="span" sx={{ position: 'relative', display: 'inline-flex' }}>
+        {/* The gap around the mark follows its shape, so it takes little of the icon's outline. */}
+        <Box component="span" sx={{ position: 'relative', display: 'inline-flex', '& > svg + svg': { position: 'absolute', overflow: 'visible' },
+            '& > svg + svg path': { stroke: theme => theme.palette.background.paper, strokeWidth: 5, strokeLinejoin: 'round', paintOrder: 'stroke' } }}>
             <McpIcon sx={{ fontSize: iconVar.md }} />
-            <Box component="span" aria-hidden sx={{ position: 'absolute', right: -4, bottom: -3, width: 11, height: 11, borderRadius: '50%',
-                bgcolor: 'background.paper', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {off ? <BlockIcon sx={{ fontSize: 9 }} />
-                    : mode === 'auto' ? <BoltIcon sx={{ fontSize: 10 }} /> : <EditIcon sx={{ fontSize: 8 }} />}
-            </Box>
+            {off ? <BlockIcon aria-hidden sx={{ fontSize: 9, right: -4, bottom: -3 }} />
+                : mode === 'auto' ? <BoltIcon aria-hidden sx={{ fontSize: 11, right: -5, bottom: -4 }} />
+                    : <EditIcon aria-hidden sx={{ fontSize: 9, right: -4, bottom: -3 }} />}
         </Box>
         <span>{label}</span>
     </Box>;

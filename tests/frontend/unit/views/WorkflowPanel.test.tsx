@@ -12,7 +12,7 @@ import { store } from '../../../../src/app/store';
 import { dfActions, dfSelectors, fetchGlobalModelList } from '../../../../src/app/dfSlice';
 import { apiRequest, streamRequest } from '../../../../src/app/apiClient';
 import { getUrls } from '../../../../src/app/utils';
-import { pauseWorkflowRun, publishWorkflowRun, sendWorkflowMessage, WorkflowProgress, WorkflowPanel, WorkflowRunObserver, Run, selectChatWorkflow, workflowRequestId } from '../../../../src/views/WorkflowPanel';
+import { pauseWorkflowRun, publishWorkflowRun, publishWorkflowRuns, sendWorkflowMessage, WorkflowProgress, WorkflowPanel, WorkflowRunObserver, Run, selectChatWorkflow, workflowRequestId } from '../../../../src/views/WorkflowPanel';
 import { SimpleChartRecBox } from '../../../../src/views/SimpleChartRecBox';
 import { FreeDataViewFC } from '../../../../src/views/DataView';
 import { DataThread } from '../../../../src/views/DataThread';
@@ -152,7 +152,7 @@ describe('Workflow session publication', () => {
             // A card has one action, Run, and shows its schedule on the bottom line; opening it opens its page.
             expect(await screen.findByRole('button', { name: 'Run Review values' })).toBeInTheDocument();
             expect(screen.queryByRole('button', { name: 'Schedule Review values' })).toBeNull();
-            expect(await screen.findByText(/^Weekdays at 9:00 AM \(next: Oct 1/)).toBeInTheDocument();
+            expect(await screen.findByText('Runs weekdays at 9:00 AM')).toBeInTheDocument();
             const openSchedule = async (name: string) => {
                 fireEvent.click(screen.getByRole('button', { name: `Open ${name}` }));
                 const editor = await screen.findByRole('dialog', { name: 'Workflows' });
@@ -165,7 +165,7 @@ describe('Workflow session publication', () => {
             // The page: the description, the default inputs, the deliverables, then the schedule box at the bottom.
             let editor = await openSchedule('Review values');
             const list = within(editor).getByRole('navigation', { name: 'Workflow list' });
-            expect(within(list).getByText('Weekdays at 9:00 AM')).toBeInTheDocument();
+            expect(within(list).getByText('Runs weekdays at 9:00 AM')).toBeInTheDocument();
             expect(within(list).queryByText('review.yaml')).toBeNull();
             const inputs = within(editor).getByRole('region', { name: 'Default inputs' });
             for (const text of ['Subscription', 'Days', '28']) expect(within(inputs).getByText(text)).toBeInTheDocument();
@@ -332,6 +332,30 @@ describe('Workflow session publication', () => {
         expect(streamRequest).not.toHaveBeenCalled();
     });
 
+    it('lists the user’s own workflows for the landing page, the last run first, each opening its latest result still there', async () => {
+        const past = (id: string, day: number, status = 'completed') => ({ id, scheduled_for: `2026-09-0${day}T09:00:00Z`, status, message: '', attempts: 1 });
+        const state = (history: object[]) => ({ id: 's', scheduled: false, enabled: false, next_at: null, history });
+        vi.mocked(apiRequest).mockImplementation(async url => ({ data: url === '/api/workflows/read' ? { content: 'name: Never run' }
+            : { items: [{ path: 'never.yaml', name: 'Never run', origin: 'user', overview: 'Checks prices.' }, { path: 'old.yaml', name: 'Older', origin: 'user' },
+                { path: 'new.yaml', name: 'Newer', origin: 'user' }, { path: 'demo/a.yaml', name: 'Demo', origin: 'demo' }],
+                runs: [], scheduling: true, schedules: { 'old.yaml': state([past('o1', 1)]),
+                    'new.yaml': state([past('missed', 6, 'missed'), past('n2', 5, 'failed'), past('n1', 4)]) } } }) as any);
+        const openSession = vi.fn();
+        render(<Provider store={store}><WorkflowPanel onCreateSession={vi.fn()} onOpenSession={openSession}
+            landing={{ hasSession: id => id !== 'scheduled-n2', render: ({ items, examples, renderCard }) => [...items, ...examples].map(renderCard) }} /></Provider>);
+        const cards = await screen.findAllByRole('button', { name: /^Open / });
+        expect(cards.map(card => card.textContent)).toEqual(['Newer', 'Older', 'Never run', 'Demo']);
+        expect(screen.getByText('Failed ·', { exact: false })).toBeVisible();
+        expect(screen.getByText('Checks prices.')).toBeVisible();
+        fireEvent.click(cards[0]);
+        expect(openSession).toHaveBeenCalledExactlyOnceWith('scheduled-n1');
+        fireEvent.click(cards[2]);
+        expect(await screen.findByRole('dialog', { name: 'Workflows' })).toBeVisible();
+        fireEvent.click(cards[3]);
+        expect(await screen.findByRole('dialog', { name: /^Run workflow: Demo/ })).toBeVisible();
+        expect(openSession).toHaveBeenCalledTimes(1);
+    });
+
     it('offers no schedule controls where the server cannot schedule', async () => {
         vi.mocked(apiRequest).mockImplementation(async () => ({ data: { items: [{ path: 'review.yaml', name: 'Review', origin: 'user' }],
             runs: [], scheduling: false, schedules: {} } }) as any);
@@ -384,6 +408,23 @@ describe('Workflow session publication', () => {
         await publishWorkflowRun({ ...snapshot, outputs: snapshot.outputs!.map(output => output.id === 'data'
             ? { ...output, tool: 'update_data', version: 'updated' } : output) }, 'session');
         expect(inferenceCalls()).toHaveLength(3);
+    });
+
+    it('publishes the runs a session gathered from one table listing, focused on the latest', async () => {
+        const snapshotOf = (id: string, startedAt: string) => ({ ...run(), id, started_at: startedAt,
+            outputs: [{ ...run().outputs![0], stdout: JSON.stringify({ table_name: 'measurements' }) }] });
+        const progress: number[] = [];
+        // The canvas draws after each run, and loads what it shows then.
+        store.dispatch(dfActions.setFocused({ type: 'text', textId: 'opened-on' }));
+        const drawn: unknown[] = [];
+        await publishWorkflowRuns([snapshotOf('first', '2026-09-17T00:00:00Z'), snapshotOf('second', '2026-09-17T01:00:00Z')],
+            'session', done => { progress.push(done); drawn.push(store.getState().focusedId); });
+        const listings = vi.mocked(apiRequest).mock.calls.filter(([url]) => url === getUrls().LIST_TABLES);
+        expect(listings.map(([, options]) => JSON.parse(options!.body as string).names)).toEqual([['measurements']]);
+        expect(progress).toEqual([1, 2]);
+        expect(store.getState().loadedTableNodes.map(node => node.id))
+            .toEqual(['workflow-data-first-measurements', 'workflow-data-second-measurements']);
+        expect(drawn).toEqual([{ type: 'text', textId: 'opened-on' }, { type: 'reference', referenceId: 'workflow-data-second-measurements' }]);
     });
 
     it('applies the semantic types a workflow declared with its data at once, without waiting for inference', async () => {
@@ -1424,14 +1465,17 @@ describe('Workflow session publication', () => {
         const cards = within(workflows).getAllByRole('article');
         expect(cards).toHaveLength(3);
         expect(cards[0]).toHaveTextContent(user.name);
-        expect(screen.getByRole('button', { name: `Open ${demo.name}` })).toHaveTextContent(`(Demo) ${demo.name}`);
-        expect(screen.getByRole('button', { name: `Open ${user.name}` })).not.toHaveTextContent(/Demo/);
+        // The user's own and the shared ones, then the examples under their own heading.
+        const inGroup = (name: string) => within(within(workflows).getByRole('region', { name })).getAllByRole('button', { name: /^Open / }).map(button => button.textContent);
+        expect(inGroup('Recent')).toEqual([user.name, server.name]);
+        expect(inGroup('Examples')).toEqual([demo.name]);
         expect(screen.queryByText('Workspace workflows')).not.toBeInTheDocument();
         expect(screen.queryByText('Demo workflows')).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Workflows' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: `Open ${user.name}` }));
         expect(await screen.findByRole('button', { name: `Delete ${user.path}` })).toBeTruthy();
         const workflowList = screen.getByRole('navigation', { name: 'Workflow list' });
+        expect(within(workflowList).getAllByRole('heading').map(heading => heading.textContent)).toEqual(['Recent', 'Examples']);
         fireEvent.click(within(workflowList).getByRole('button', { name: new RegExp(demo.name) }));
         // The workflow's page comes first; the source is a secondary view, where a demo is edited as a copy.
         fireEvent.click(await screen.findByRole('button', { name: 'View source' }));
@@ -1442,42 +1486,6 @@ describe('Workflow session publication', () => {
         await waitFor(() => expect(apiRequest).toHaveBeenCalledWith('/api/workflows/save', expect.anything()));
         expect(JSON.parse(vi.mocked(apiRequest).mock.calls.find(([url]) => url === '/api/workflows/save')![1]!.body as string).path).toBe('household-cost-review-copy-2.yaml');
         expect(JSON.parse(vi.mocked(apiRequest).mock.calls.find(([url]) => url === '/api/workflows/save')![1]!.body as string).content_hash).toBeUndefined();
-    });
-
-    it.each([false, true])('shows example workflow cards before user workflows and opens setup (composed: %s)', async composed => {
-        vi.mocked(apiRequest).mockResolvedValue({ data: { items: [
-            { path: 'mine.yaml', name: 'My review', origin: 'user', overview: 'My saved analysis' },
-            { path: 'demo/prices.yaml', name: 'Price review', origin: 'demo', overview: 'Compare prices' },
-        ], runs: [] } });
-        render(<Provider store={store}><WorkflowPanel presentation="landing" onCreateSession={vi.fn()}
-            renderLanding={composed ? ({ examples, saved, toolbar }) => <>
-                <section aria-label="Examples">{examples}</section>
-                <section aria-label="Saved library">{toolbar}{saved}</section>
-            </> : undefined} /></Provider>);
-        const demo = await screen.findByRole('button', { name: 'Run Price review' });
-        const examples = screen.getByRole('region', { name: 'Example workflows' });
-        const user = screen.getByRole('region', { name: 'Your workflows' });
-        expect(examples.compareDocumentPosition(user) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(examples).toHaveTextContent('Compare prices');
-        expect(within(user).getByRole('article')).toHaveTextContent('My review');
-        expect(within(examples).getByRole('article').querySelector('[data-workflow-icon="idle"]')).toBeInTheDocument();
-        expect(within(user).getByRole('article').querySelector('[data-workflow-icon="idle"]')).toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Example workflows' })).toBeNull();
-        expect(screen.queryByRole('button', { name: 'Customize Price review' })).toBeNull();
-        expect(screen.queryByRole('button', { name: 'Edit My review' })).toBeNull();
-        expect(within(examples).getByRole('article')).toContainElement(demo);
-        expect(demo).toHaveTextContent('Compare prices');
-        expect(within(demo).queryByTestId('PlayArrowIcon')).toBeNull();
-        expect(within(examples).getAllByRole('button')).toHaveLength(1);
-        expect(within(user).getByRole('button', { name: 'Delete mine.yaml' })).toBeInTheDocument();
-        expect(screen.getAllByRole('button', { name: 'New workflow' })).toHaveLength(1);
-        if (composed) expect(within(screen.getByRole('region', { name: 'Saved library' })).getByRole('button', { name: 'New workflow' })).toBeTruthy();
-        expect(screen.queryByRole('button', { name: 'Delete demo/prices.yaml' })).toBeNull();
-        fireEvent.click(demo);
-        const setup = await screen.findByRole('dialog', { name: 'Run workflow: Price review' });
-        expect(within(setup).getByRole('heading', { name: 'Run workflow: Price review' })).toBeInTheDocument();
-        expect(within(setup).getAllByText('Price review', { exact: true })).toHaveLength(1);
-        expect(streamRequest).not.toHaveBeenCalled();
     });
 
     it('runs a server demo by its namespaced path in the current session', async () => {
@@ -1548,7 +1556,7 @@ describe('Workflow session publication', () => {
         });
     });
 
-    it('starts a landing workflow when creating a session unmounts the library', async () => {
+    it('starts a workflow when creating a session unmounts the panel', async () => {
         store.dispatch(dfActions.setActiveWorkspace(null));
         store.dispatch(dfActions.addModel({ id: 'test-model', model: 'test', endpoint: '', api_key: '' } as any));
         store.dispatch(dfActions.selectModel('test-model'));
@@ -1558,7 +1566,7 @@ describe('Workflow session publication', () => {
         });
         const HomeLibrary = () => {
             const inSession = useSelector(dfSelectors.selectInSession);
-            return inSession ? <div>Session opened</div> : <WorkflowPanel presentation="landing" onCreateSession={displayName => {
+            return inSession ? <div>Session opened</div> : <WorkflowPanel onCreateSession={displayName => {
                 store.dispatch(dfActions.resetForNewWorkspace({ id: 'landing-run', displayName }));
             }} />;
         };
@@ -1573,10 +1581,7 @@ describe('Workflow session publication', () => {
         });
     });
 
-    it.each([
-        { hasWorkspace: true, presentation: 'sidebar' as const },
-        { hasWorkspace: false, presentation: 'landing' as const },
-    ])('preserves setup until a new workspace is ready ($presentation, existing workspace: $hasWorkspace)', async ({ hasWorkspace, presentation }) => {
+    it.each([true, false])('preserves setup until a new workspace is ready (existing workspace: %s)', async hasWorkspace => {
         if (!hasWorkspace) store.dispatch(dfActions.setActiveWorkspace(null));
         store.dispatch(dfActions.setDataSourceSidebarOpen(true));
         store.dispatch(dfActions.addModel({ id: 'test-model', model: 'test', endpoint: '', api_key: '' } as any));
@@ -1586,7 +1591,7 @@ describe('Workflow session publication', () => {
             yield { type: 'workflow_state', run: { ...run(), status: 'completed', outputs: [] } } as any;
         });
         const createSession = vi.fn();
-        render(<Provider store={store}><WorkflowPanel presentation={presentation} onCreateSession={createSession} /></Provider>);
+        render(<Provider store={store}><WorkflowPanel onCreateSession={createSession} /></Provider>);
         fireEvent.click(await screen.findByRole('button', { name: 'Run Prices' }));
         expect(screen.queryByRole('button', { name: 'Current session' }) !== null).toBe(hasWorkspace);
         fireEvent.change(screen.getByLabelText('Additional instructions'), { target: { value: 'Compare the latest year.' } });

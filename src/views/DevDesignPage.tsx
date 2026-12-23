@@ -491,38 +491,38 @@ const DesignHeader: React.FC = () => {
     </Box>;
 };
 
-/** A design page: the grid background, the dev nav (and an optional bar under it), and a stage that scales its
- *  DW x DH frame with the window height. The header (unless `header` is false) is drawn in the frame; `children`
- *  lay out under it, in design units (`u`). With an aspect ratio, the stage keeps that shape and fits both viewport
- *  dimensions; it stays DH units tall, and the DW-wide frame is centred in it. */
-export const DesignFrame: React.FC<{ bar?: React.ReactNode; barHeight?: number; header?: boolean; aspectRatio?: number; children: React.ReactNode }> = ({
-    bar, barHeight = 0, header = true, aspectRatio, children,
-}) => {
-    const stageHeight = `(100vh - ${DEV_NAV_HEIGHT + barHeight + 32}px)`;
-    return <Box sx={{
-        height: '100vh', overflowY: 'auto', fontFamily: fontSans, color: INK, WebkitFontSmoothing: 'antialiased', bgcolor: 'background.paper',
-        backgroundImage: theme => `linear-gradient(90deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px), linear-gradient(0deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px)`,
-        backgroundSize: '24px 24px',
-    }}>
-        <DevNav />
-        {bar}
-        <Box component="section" sx={{ height: `calc(100vh - ${DEV_NAV_HEIGHT + barHeight}px)`, overflowX: 'auto', p: 2, boxSizing: 'border-box' }}>
-            <Box sx={{
-                position: 'relative', mx: 'auto', containerType: 'size',
-                ...(aspectRatio === undefined ? {
-                    height: `calc${stageHeight}`, width: '100%',
-                    minWidth: `calc(${stageHeight} * ${DW / DH})`, maxWidth: `calc(${stageHeight} * ${DW_MAX / DH})`,
-                } : {
-                    aspectRatio, width: '100%', maxWidth: `calc(${stageHeight} * ${aspectRatio})`, overflow: 'hidden',
-                }),
-            }}>
-                <Box sx={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: u(DW), transform: 'translateX(-50%)' }}>
-                    {header && <DesignHeader />}
-                    {children}
-                </Box>
-            </Box>
-        </Box>
+/** A design page: the grid background under the dev nav (and an optional bar under it). It scrolls. */
+export const DesignPage: React.FC<{ bar?: React.ReactNode; scrollRef?: React.Ref<HTMLDivElement>; sx?: object; children: React.ReactNode }> = ({
+    bar, scrollRef, sx, children,
+}) => <Box ref={scrollRef} sx={{
+    height: '100vh', overflowY: 'auto', fontFamily: fontSans, color: INK, WebkitFontSmoothing: 'antialiased', bgcolor: 'background.paper',
+    backgroundImage: theme => `linear-gradient(90deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px), linear-gradient(0deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px)`,
+    backgroundSize: '24px 24px', ...sx,
+}}>
+    <DevNav />
+    {bar}
+    {children}
+</Box>;
+
+/** A stage DH design units (`u`) tall, with its DW-wide frame centred in it. */
+export const DesignStage: React.FC<{ sx: object; children: React.ReactNode }> = ({ sx, children }) =>
+    <Box sx={{ position: 'relative', mx: 'auto', containerType: 'size', ...sx }}>
+        <Box sx={{ position: 'absolute', top: 0, bottom: 0, left: '50%', width: u(DW), transform: 'translateX(-50%)' }}>{children}</Box>
     </Box>;
+
+/** A design page with one stage, which scales its DW x DH frame with the window height: the header, and `children` laid out
+ *  under it in design units. */
+export const DesignFrame: React.FC<{ bar?: React.ReactNode; barHeight?: number; children: React.ReactNode }> = ({ bar, barHeight = 0, children }) => {
+    const stageHeight = `(100vh - ${DEV_NAV_HEIGHT + barHeight + 32}px)`;
+    return <DesignPage bar={bar}>
+        <Box component="section" sx={{ height: `calc(100vh - ${DEV_NAV_HEIGHT + barHeight}px)`, overflowX: 'auto', p: 2, boxSizing: 'border-box' }}>
+            <DesignStage sx={{ height: `calc${stageHeight}`, width: '100%',
+                minWidth: `calc(${stageHeight} * ${DW / DH})`, maxWidth: `calc(${stageHeight} * ${DW_MAX / DH})` }}>
+                <DesignHeader />
+                {children}
+            </DesignStage>
+        </Box>
+    </DesignPage>;
 };
 
 export default function DevDesignPage() {

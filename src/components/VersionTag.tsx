@@ -45,7 +45,7 @@ export const VersionTag: FC<{ version?: string }> = ({ version }) => {
     if (!update?.latest) {
         return <Box component="span" data-app-version title={`Data Formulator ${version}`}
             sx={{ ml: 1, fontSize: 12, ...identText, lineHeight: 1, color: 'text.disabled', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
-            v{version}
+            v{version.replace(/^(\d+\.\d+)\.0b1$/, '$1b')}
         </Box>;
     }
     return <>

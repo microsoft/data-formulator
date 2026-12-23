@@ -4,8 +4,6 @@ import { useSelector } from 'react-redux';
 import type { DataFormulatorState } from '../app/dfSlice';
 import type { LiveQuestion, livePickCopy } from '../app/liveDataPick';
 import type { Theme } from '@mui/material/styles';
-import BoltOutlinedIcon from '@mui/icons-material/BoltOutlined';
-import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
 import AddIcon from '@mui/icons-material/Add';
 import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder';
@@ -13,19 +11,35 @@ import { useTranslation } from 'react-i18next';
 import { requestToolsDialog } from '../app/toolsSettings';
 import { AgentChatInput } from './AgentChatInput';
 import { ToolsAccessButton } from '../components/ToolsAccess';
-import { buildDataLoadingQuickActions, QuickActionContext } from './dataLoadingSuggestions';
 import { ConnectorInstance } from '../components/ComponentType';
 import { apiRequest } from '../app/apiClient';
 import { getUrls } from '../app/utils';
 import { iconVar, textVar } from '../app/layout';
 import { frameColor, heroInputLine, inkColor } from '../app/look';
-import { SPACE_COLUMN, spaceText } from '../spaces/layout';
+import { SPACE_COLUMN } from '../spaces/layout';
+import type { SpaceTip } from '../spaces/types';
 import { ambientShadow, cardRadius, metaText, paper, weight } from '../app/tokens';
 
-/** A space's landing (design-docs/69): its own suggested questions and chat placeholder. */
+/** What the user and the deployment have, so the landing tips only suggest what applies. */
+export interface LandingTipContext {
+    hasUserSources: boolean;
+    /** The name of the user's latest session, for prompts about their own work. */
+    recentSession?: string;
+    /** Whether the deployment offers workflows at all. */
+    canWorkflow: boolean;
+    canSchedule: boolean;
+}
+
+/** A space's landing (design-docs/69): what it offers to ask and to try under its chat, and its chat placeholder. */
 export interface LandingSpace {
-    /** Short questions offered as chips; sending one starts the chat with it. */
-    suggestions: string[];
+    /** Example questions, those of the dataset in the tab first. */
+    questions: string[];
+    /** What visitors can do, that of the dataset in the tab first. */
+    tips: SpaceTip[];
+    /** The name of the dataset in the tab; the tips start over when it changes. */
+    dataset?: string;
+    /** What Tab fills in the empty chat. */
+    tabSuggestion: string;
     placeholder?: string;
 }
 
@@ -51,24 +65,6 @@ export const chipsThatFit = (widths: number[], more: number, available: number, 
     return Math.max(1, count);
 };
 
-const chipSx = (space: boolean) => {
-    // Opaque, so the canvas behind doesn't show through; hover and focus tint it from above.
-    const tinted = { bgcolor: paper(), backgroundImage: (theme: Theme) => `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})` };
-    return {
-        fontSize: space ? spaceText.body : textVar.md, minHeight: space ? 34 : 30, height: { xs: 'auto', sm: space ? 34 : 30 }, maxWidth: '100%',
-        borderRadius: cardRadius('8px'), bgcolor: paper(),
-        // Sharp: the input below is the one near-black box; its suggestions sit a level lighter, as in the workspace.
-        color: space ? (theme: Theme) => inkColor(theme, 0.8) : 'text.secondary', borderColor: (theme: Theme) => frameColor(theme, 0.12, 'divider'),
-        '& .MuiChip-label': space ? { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : { whiteSpace: 'normal' },
-        '& .MuiChip-icon': { fontSize: textVar.lg, ml: 0.5, color: 'text.disabled' },
-        // `&&` outranks MUI's clickable-chip hover and focus fills, which are translucent.
-        '&&:hover': { ...tinted, borderColor: (theme: Theme) => frameColor(theme, 0.2) },
-        '&&.Mui-focusVisible': tinted,
-    };
-};
-
-const CHIP_GAP = 6;
-
 // The last child of the hidden row reserves space for the overflow control.
 const useRowFit = (items: readonly unknown[], moreText: string, gap: number, rows = 1) => {
     const rowRef = useRef<HTMLDivElement>(null);
@@ -92,42 +88,6 @@ const useRowFit = (items: readonly unknown[], moreText: string, gap: number, row
     return { rowRef, measureRef, shown };
 };
 
-/**
- * A space's questions on one row, so every space's chat (and the title above it) sits at the same height: the ones
- * that fit, then "More" with the rest in a menu.
- */
-const SpaceSuggestions: React.FC<{ suggestions: string[]; disabled: boolean; onPick: (text: string) => void }> = ({
-    suggestions, disabled, onPick,
-}) => {
-    const { t } = useTranslation();
-    const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-    const moreText = t('landing.moreQuestions', { defaultValue: 'More' });
-    const { rowRef, measureRef, shown } = useRowFit(suggestions, moreText, CHIP_GAP);
-    const moreLabel = <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.25 }}>
-        {moreText}<KeyboardArrowDownIcon sx={{ fontSize: textVar.lg, color: 'text.disabled', mr: -0.5 }} />
-    </Box>;
-    const hidden = suggestions.slice(shown);
-    const chip = (text: string) => <Chip key={text} icon={<BoltOutlinedIcon />} label={text} title={text} onClick={() => onPick(text)}
-        disabled={disabled} variant="outlined" size="small" sx={{ ...chipSx(true), minWidth: 0, flexShrink: 1 }} />;
-    return <Box ref={rowRef} sx={{ position: 'relative', mb: 1.75, display: 'flex', alignItems: 'center', flexWrap: 'nowrap', gap: `${CHIP_GAP}px`, minWidth: 0 }}>
-        {/* Every chip at its full width, unseen, to work out how many fit. */}
-        <Box ref={measureRef} aria-hidden sx={{ position: 'absolute', visibility: 'hidden', pointerEvents: 'none', display: 'flex', gap: `${CHIP_GAP}px`, top: 0, left: 0 }}>
-            {suggestions.map(text => <Chip key={text} icon={<BoltOutlinedIcon />} label={text} variant="outlined" size="small" sx={{ ...chipSx(true), flexShrink: 0, maxWidth: 'none' }} />)}
-            <Chip label={moreLabel} variant="outlined" size="small" sx={{ ...chipSx(true), flexShrink: 0 }} />
-        </Box>
-        {suggestions.slice(0, shown).map(chip)}
-        {hidden.length > 0 && <>
-            <Chip label={moreLabel} aria-label={moreText} variant="outlined" size="small" disabled={disabled} aria-haspopup="menu"
-                onClick={event => setAnchor(event.currentTarget)} sx={{ ...chipSx(true), flexShrink: 0 }} />
-            <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-                {hidden.map(text => <MenuItem key={text} sx={{ fontSize: spaceText.body }} onClick={() => { setAnchor(null); onPick(text); }}>
-                    <BoltOutlinedIcon sx={{ fontSize: textVar.lg, mr: 1, color: 'text.disabled' }} />{text}
-                </MenuItem>)}
-            </Menu>
-        </>}
-    </Box>;
-};
-
 interface LandingDataEntryProps {
     onStartChat: (prompt: string, images: string[], attachments: string[]) => void;
     ensureActiveWorkspace: () => void;
@@ -137,34 +97,44 @@ interface LandingDataEntryProps {
     onSelectConnector: (connector: ConnectorInstance) => void;
     connectors: ConnectorInstance[];
     readOnly?: boolean;
-    quickActionContext?: QuickActionContext;
+    tipContext?: LandingTipContext;
     space?: LandingSpace;
 }
 
-const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: (prompt: string) => void }) => {
+interface LandingTipItem {
+    text: string;
+    /** An example question, not something the app can do. */
+    question?: boolean;
+    /** What trying it puts in the chat. */
+    prompt?: string;
+    setup?: () => void;
+}
+
+/** What the app can do, as far as the user and the deployment allow. */
+const useAppTips = (context?: LandingTipContext): LandingTipItem[] => {
     const { t } = useTranslation();
     const config = useSelector((state: DataFormulatorState) => state.serverConfig);
-    const tips: { text: string; prompt?: string; setup?: () => void }[] = [
+    const tips: LandingTipItem[] = [
         {
             text: t('upload.tip.create', { defaultValue: 'Ask your agent to create interactive dashboards, maps, reports, or custom data apps.' }),
-            prompt: t('upload.tip.createPrompt', { defaultValue: 'Build an interactive dashboard to explore [topic].' }),
+            prompt: t('upload.tip.createPrompt', { defaultValue: 'Build a dashboard of US household income by state from the example datasets.' }),
         },
     ];
     if (!config.DISABLE_DATA_CONNECTORS) {
         tips.push({
             text: t('upload.tip.connectSources', { defaultValue: 'Your agent can help you connect to sources like PostgreSQL, Snowflake, or Power BI.' }),
-            prompt: t('upload.tip.connectPrompt', { defaultValue: 'Help me connect to [data source].' }),
+            prompt: t('upload.tip.connectPrompt', { defaultValue: 'Which data sources can I connect to, and what do I need for each?' }),
         });
     } else if (context?.hasUserSources) {
         tips.push({
             text: t('upload.tip.sources', { defaultValue: 'You can ask your agent to combine and analyze data across multiple sources.' }),
-            prompt: t('upload.tip.sourcesPrompt', { defaultValue: 'Combine data from my connected sources to analyze [topic].' }),
+            prompt: t('upload.tip.sourcesPrompt', { defaultValue: 'What data is in my connected sources, and what could I learn by combining it?' }),
         });
     }
-    if (context?.hasSessions) {
+    if (context?.recentSession) {
         tips.push({
             text: t('upload.tip.history', { defaultValue: 'You can ask your agent to reuse charts and data from earlier sessions.' }),
-            prompt: t('upload.tip.historyPrompt', { defaultValue: 'Find my previous analysis about [topic] and reuse its findings.' }),
+            prompt: t('upload.tip.historyPrompt', { session: context.recentSession, defaultValue: 'What did I find in “{{session}}”, and what should I look at next?' }),
         });
     }
     if (context?.canWorkflow) {
@@ -172,7 +142,9 @@ const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: 
             text: context.canSchedule
                 ? t('upload.tip.scheduledWorkflow', { defaultValue: 'Your agent can turn an analysis into a workflow that runs automatically on a schedule.' })
                 : t('upload.tip.workflow', { defaultValue: 'Your agent can turn an analysis into a workflow you can run on fresh data.' }),
-            prompt: t('upload.tip.workflowPrompt', { defaultValue: 'Create a reusable workflow that [describe the task].' }),
+            prompt: context.recentSession
+                ? t('upload.tip.workflowPrompt', { session: context.recentSession, defaultValue: 'Turn “{{session}}” into a workflow I can run again.' })
+                : t('upload.tip.workflowIdeasPrompt', { defaultValue: 'What kinds of workflows can you build for me?' }),
         });
     }
     if (config.MCP_AVAILABLE) {
@@ -180,13 +152,13 @@ const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: 
             text: t('upload.tip.mcp', { defaultValue: 'Your agent can help you set up new MCP connections to expand its capabilities.' }),
             ...(config.TOOLS_MODE && !config.MCP_SERVERS_ON
                 ? { setup: () => requestToolsDialog() }
-                : { prompt: t('upload.tip.mcpPrompt', { defaultValue: 'Help me set up an MCP server for [tool or service].' }) }),
+                : { prompt: t('upload.tip.mcpPrompt', { defaultValue: 'Which tools could I add through MCP, and what would each let me do?' }) }),
         });
     }
     if (config.BROWSER_AVAILABLE) {
         tips.push(config.BROWSER_ENABLED ? {
             text: t('upload.tip.browser', { defaultValue: 'You can ask your agent to discover data on interactive websites.' }),
-            prompt: t('upload.tip.browserPrompt', { defaultValue: 'Find and analyze publicly available data about [topic].' }),
+            prompt: t('upload.tip.browserPrompt', { defaultValue: 'Find this year\'s global temperatures and chart how they compare with past years.' }),
         } : {
             text: t('upload.tip.enableBrowser', { defaultValue: 'Enable browser access so your agent can find data on interactive websites.' }),
             setup: () => requestToolsDialog('browser'),
@@ -195,13 +167,50 @@ const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: 
     if (config.IS_LOCAL_MODE && config.TERMINAL_AVAILABLE && (config.TERMINAL_ENABLED || !config.TERMINAL_CONFIG_LOCKED)) {
         tips.push(config.TERMINAL_ENABLED ? {
             text: t('upload.tip.terminal', { defaultValue: 'You can ask your agent to discover local files and data tools.' }),
-            prompt: t('upload.tip.terminalPrompt', { defaultValue: 'Help me discover data about [topic] using tools on my computer.' }),
+            prompt: t('upload.tip.terminalPrompt', { defaultValue: 'Which data files are in my Downloads folder, and what\'s in them?' }),
         } : {
             text: t('upload.tip.enableTerminal', { defaultValue: 'Enable terminal access so your agent can directly find data and use tools installed on your computer.' }),
             setup: () => requestToolsDialog('terminal'),
         });
     }
-    const [index, setIndex] = useState(() => Math.floor(Math.random() * tips.length));
+    return tips;
+};
+
+/** A question short enough for the line under the chat: its opening question ("Who pays for heritage? Compare public
+ *  spending…" gives "Who pays for heritage?"); undefined when even that is long. */
+export const openingQuestion = (text: string): string | undefined => {
+    const opening = text.slice(0, text.indexOf('?') + 1) || text;
+    return opening.length <= 100 ? opening : undefined;
+};
+
+/** A space's tips: its questions, in turn with what its visitors can do there. */
+const useSpaceTips = (space: LandingSpace): LandingTipItem[] => {
+    const { t } = useTranslation();
+    const questions = space.questions.map(openingQuestion).filter((text): text is string => !!text)
+        .map(text => ({ text, prompt: text, question: true }));
+    const tips: LandingTipItem[] = space.tips.length || !space.dataset ? space.tips : [{
+        text: t('upload.tip.create', { defaultValue: 'Ask your agent to create interactive dashboards, maps, reports, or custom data apps.' }),
+        prompt: t('upload.tip.createFromPrompt', { dataset: space.dataset, defaultValue: 'Build a dashboard from the “{{dataset}}” data.' }),
+    }];
+    return Array.from({ length: Math.max(questions.length, tips.length) }, (_, i) => [questions[i], tips[i]]).flat().filter(Boolean);
+};
+
+const AppTips = ({ context, onTry }: { context?: LandingTipContext; onTry?: (prompt: string) => void }) => {
+    const tips = useAppTips(context);
+    const [start] = useState(() => Math.floor(Math.random() * tips.length));
+    return <LandingTips tips={tips} start={start} onTry={onTry} />;
+};
+
+const SpaceTips = ({ space, onTry }: { space: LandingSpace; onTry?: (prompt: string) => void }) =>
+    <LandingTips tips={useSpaceTips(space)} onTry={onTry} />;
+
+/** One tip at a time under the chat, changing by itself while the user isn't on it. */
+const LandingTips = ({ tips, start = 0, onTry }: {
+    tips: LandingTipItem[]; start?: number; onTry?: (prompt: string) => void;
+}) => {
+    const { t } = useTranslation();
+    const config = useSelector((state: DataFormulatorState) => state.serverConfig);
+    const [index, setIndex] = useState(start);
     const current = index % tips.length;
     const [hovered, setHovered] = useState(false);
     const [focused, setFocused] = useState(false);
@@ -213,13 +222,13 @@ const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: 
     }, [count, hovered, focused]);
     return <Box onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-        sx={{ mt: 1.25, display: 'flex', alignItems: 'center', gap: 0.75, color: 'text.secondary', fontSize: textVar.xs }}>
+        sx={{ mt: 0.75, display: 'flex', alignItems: 'center', gap: 0.75, color: 'text.secondary', fontSize: textVar.sm }}>
         {/* Stack tips in one cell so even wrapped translations reserve the same height. */}
         <Box sx={{ display: 'grid', flex: 1, minWidth: 0 }}>
-            {tips.map(({ text, prompt, setup }, i) => (
+            {tips.map(({ text, question, prompt, setup }, i) => (
                 <Box key={text} aria-hidden={i !== current} sx={{ gridArea: '1 / 1', alignSelf: 'center',
                     visibility: i === current ? 'visible' : 'hidden' }}>
-                    <span role="status" aria-live="off">{t('upload.tip.prefix', { defaultValue: 'Tips:' })} {text}</span>
+                    <span role="status" aria-live="off">{question ? t('upload.tip.tryAsking', { defaultValue: 'Try asking:' }) : t('upload.tip.prefix', { defaultValue: 'Tips:' })} {text}</span>
                     {(prompt || (setup && config.TOOLS_MODE)) &&
                         <Button type="button" size="small" variant="text" color="primary" aria-haspopup={setup ? 'dialog' : undefined}
                             onClick={setup ?? (() => prompt && onTry?.(prompt))}
@@ -236,7 +245,8 @@ const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: 
             ))}
         </Box>
         {count > 1 && <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, fontVariantNumeric: 'tabular-nums',
-            '& button': { minWidth: 24, height: 24, p: 0 } }}>
+            // The arrow itself, not its button, ends at the input's edge.
+            mr: '-10px', '& button': { minWidth: 24, minHeight: 0, height: 24, p: 0 } }}>
             <Button color="inherit" aria-label={t('app.back', { defaultValue: 'Back' })}
                 onMouseDown={event => event.preventDefault()} onClick={() => setIndex(i => (i + count - 1) % count)}>
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden><path d="M8 2 4 6l4 4" fill="none" stroke="currentColor" /></svg>
@@ -251,31 +261,27 @@ const LandingTip = ({ context, onTry }: { context?: QuickActionContext; onTry?: 
 };
 
 export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
-    onStartChat, ensureActiveWorkspace, onUpload, onConnect, onLinkFolder, onSelectConnector, connectors, readOnly = false, quickActionContext, space,
+    onStartChat, ensureActiveWorkspace, onUpload, onConnect, onLinkFolder, onSelectConnector, connectors, readOnly = false, tipContext, space,
 }) => {
     const { t } = useTranslation();
     const [input, setInput] = useState('');
     const inputRef = useRef<HTMLTextAreaElement>(null);
-    const pendingTemplate = useRef<string | null>(null);
+    const tried = useRef<string | null>(null);
     const tryPrompt = (prompt: string) => {
-        pendingTemplate.current = prompt;
+        tried.current = prompt;
         setInput(prompt);
     };
+    // Once the prompt is in the chat, put the cursor after it, ready to send or change.
     useLayoutEffect(() => {
-        if (pendingTemplate.current !== input) return;
-        pendingTemplate.current = null;
-        const field = inputRef.current;
-        if (!field) return;
-        field.focus();
-        const placeholder = /\[[^\]]+\]/.exec(input);
-        if (placeholder) field.setSelectionRange(placeholder.index, placeholder.index + placeholder[0].length);
+        if (tried.current !== input) return;
+        tried.current = null;
+        inputRef.current?.focus();
+        inputRef.current?.setSelectionRange(input.length, input.length);
     }, [input]);
     const [images, setImages] = useState<string[]>([]);
     const [attachments, setAttachments] = useState<string[]>([]);
     const [uploadCount, setUploadCount] = useState(0);
     const [error, setError] = useState('');
-    // One pick per visit, so the second quick action doesn't change while the user reads it.
-    const [quickActionSeed] = useState(() => Math.random());
     const disabled = readOnly || uploadCount > 0;
     const submit = (text: string, imageValues: string[], attachmentValues: string[]) => {
         if (disabled || (!text.trim() && !imageValues.length && !attachmentValues.length)) return;
@@ -295,14 +301,8 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
                 bgcolor: ready(connector) ? 'success.main' : 'error.main' }} />,
         }));
     }, [connectors, t]);
+    const onTry = disabled || input || images.length || attachments.length ? undefined : tryPrompt;
     return <Box sx={{ width: '100%', maxWidth: space ? SPACE_COLUMN : 800, mx: 'auto', textAlign: 'left' }}>
-        {space
-            ? <SpaceSuggestions suggestions={space.suggestions} disabled={disabled} onPick={text => submit(text, [], [])} />
-            : <Box sx={{ mb: 1.75, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 0.75 }}>
-                {buildDataLoadingQuickActions(t, quickActionContext, quickActionSeed).map(action => <Chip key={action.kind}
-                    icon={<BoltOutlinedIcon />} label={action.label} onClick={() => submit(action.label, [], [])} disabled={disabled}
-                    variant="outlined" size="small" sx={chipSx(false)} />)}
-            </Box>}
         {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1 }}>{error}</Alert>}
         <AgentChatInput inputRef={inputRef} value={input} onChange={setInput} images={images} onImagesChange={setImages}
             trailingSlot={<ToolsAccessButton />}
@@ -322,7 +322,7 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
                 } catch (reason) { setError(String(reason)); }
                 finally { setUploadCount(count => count - 1); }
             }}
-            tabSuggestion={space ? space.suggestions[0] : t('upload.agentChatTabSuggestion', { defaultValue: 'What dataset do we have here?' })}
+            tabSuggestion={space ? space.tabSuggestion : t('upload.agentChatTabSuggestion', { defaultValue: 'What dataset do we have here?' })}
             mentionOptions={space ? undefined : sourceMentions}
             mentionLabel={t('upload.mentionSources', { defaultValue: 'Data sources' })}
             mentionEmptyText={t('upload.mentionNoMatch', { defaultValue: 'No sources match' })}
@@ -330,11 +330,10 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
                 : t('upload.agentChatPlaceholder', { defaultValue: 'What would you like to explore?' })}
             sendTooltip={t('upload.agentChatSendTooltip', { defaultValue: 'Start chatting with the agent' })}
             sx={{ borderColor: (theme: Theme) => heroInputLine(theme),
-                ...(space && { '& textarea': { fontSize: spaceText.input } }),
                 boxShadow: ambientShadow('0 5px 18px rgba(32, 33, 36, 0.11), 0 1px 4px rgba(32, 33, 36, 0.07)'),
                 '&:hover': { boxShadow: ambientShadow('0 6px 20px rgba(32, 33, 36, 0.11), 0 2px 6px rgba(32, 33, 36, 0.06)') } }} />
-        {!space && <LandingTip context={quickActionContext}
-            onTry={disabled || input || images.length || attachments.length ? undefined : tryPrompt} />}
+        {space ? <SpaceTips key={space.dataset} space={space} onTry={onTry} />
+            : <AppTips context={tipContext} onTry={onTry} />}
         {!space && <LandingSources connectors={connectors} onSelectConnector={onSelectConnector} onUpload={onUpload}
             onLinkFolder={onLinkFolder} onConnect={onConnect} />}
     </Box>;
@@ -345,9 +344,14 @@ type LandingSourcesProps = Pick<LandingDataEntryProps, 'connectors' | 'onSelectC
 /** Up to four things to ask the agent, as a block of chips two to a row, in equal columns so the block stays
  *  balanced (a long one wraps in its chip); picking one sends it. */
 export const QuickChatOptions: React.FC<{ onPick: (text: string) => void; suggestions: string[] }> = ({ onPick, suggestions }) => {
+    // Opaque, so the canvas behind doesn't show through; hover and focus tint it from above.
+    const tinted = { bgcolor: paper(), backgroundImage: (theme: Theme) => `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})` };
     return <Box sx={{ mt: 1.5, display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 0.75 }}>
         {suggestions.slice(0, 4).map(text => <Chip key={text} label={text} title={text} onClick={() => onPick(text)}
-            variant="outlined" size="small" sx={{ ...chipSx(false), fontSize: textVar.xs, minHeight: 26, height: 'auto', py: 0.5,
+            variant="outlined" size="small" sx={{ fontSize: textVar.xs, minHeight: 26, height: 'auto', py: 0.5, maxWidth: '100%',
+                borderRadius: cardRadius('8px'), bgcolor: paper(), color: 'text.secondary', borderColor: (theme: Theme) => frameColor(theme, 0.12, 'divider'),
+                // `&&` outranks MUI's clickable-chip hover and focus fills, which are translucent.
+                '&&:hover': { ...tinted, borderColor: (theme: Theme) => frameColor(theme, 0.2) }, '&&.Mui-focusVisible': tinted,
                 justifyContent: 'flex-start', textAlign: 'left',
                 '& .MuiChip-label': { whiteSpace: 'normal', lineHeight: 1.4, px: 1.25 } }} />)}
     </Box>;
@@ -464,14 +468,16 @@ export const LandingSources: React.FC<LandingSourcesProps> = ({ connectors, onSe
         '&:hover': { background: 'none', color: 'primary.main', textDecoration: 'underline', textUnderlineOffset: 2 },
     } as const;
     const labelStyle = { fontWeight: weight(600), ...metaText({ fontSize: '0.8rem' }),
-        color: (theme: Theme) => inkColor(theme, 0.72), mr: 0.25, flexShrink: 0 } as const;
+        // As tall as a line of items, so the label centres on the first one.
+        lineHeight: 'calc(0.8125rem * 1.4)', color: (theme: Theme) => inkColor(theme, 0.72) } as const;
     if (!connectors.length && !onUpload && !onLinkFolder && !onConnect) return null;
-    return <Box sx={{ mt: 4, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        {connectors.length > 0 && <Box sx={{ display: 'flex', alignItems: 'baseline', columnGap: 1.5 }}>
+    // One label column, so both rows' items start together; rows sit further apart than a row's own wrapped lines.
+    return <Box sx={{ mt: 4, display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', alignItems: 'start', columnGap: 1.5, rowGap: 1.5 }}>
+        {connectors.length > 0 && <>
             <Typography variant="body2" sx={labelStyle}>
                 {t('upload.connectedLabel', { defaultValue: 'Connected:' })}
             </Typography>
-            <Box ref={rowRef} sx={{ position: 'relative', flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap',
+            <Box ref={rowRef} sx={{ position: 'relative', minWidth: 0, display: 'flex', flexWrap: 'wrap',
                 alignItems: 'center', columnGap: `${gap}px`, rowGap: 0.75 }}>
                 <Box aria-hidden sx={{ position: 'absolute', inset: 0, overflow: 'hidden', visibility: 'hidden' }}>
                     <Box ref={measureRef} sx={{ display: 'flex', width: 'max-content' }}>
@@ -497,20 +503,22 @@ export const LandingSources: React.FC<LandingSourcesProps> = ({ connectors, onSe
                     </Menu>
                 </>}
             </Box>
-        </Box>}
-        {(onUpload || onLinkFolder || onConnect) && <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.5, rowGap: 0.75 }}>
+        </>}
+        {(onUpload || onLinkFolder || onConnect) && <>
             <Typography variant="body2" sx={labelStyle}>
                 {t('upload.addSourceLabel', { defaultValue: 'Add data:' })}
             </Typography>
-            {onUpload && <Button disableRipple startIcon={<UploadFileIcon />} onClick={onUpload} sx={linkStyle}>
-                {t('upload.uploadData', { defaultValue: 'Upload data' })}
-            </Button>}
-            {onLinkFolder && <Button disableRipple startIcon={<CreateNewFolderIcon />} onClick={onLinkFolder} sx={linkStyle}>
-                {t('upload.localFolder', { defaultValue: 'Link local folder' })}
-            </Button>}
-            {onConnect && <Button disableRipple startIcon={<AddIcon />} onClick={onConnect} sx={linkStyle}>
-                {t('upload.addConnection', { defaultValue: 'Connect databases' })}
-            </Button>}
-        </Box>}
+            <Box sx={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: `${gap}px`, rowGap: 0.75 }}>
+                {onUpload && <Button disableRipple startIcon={<UploadFileIcon />} onClick={onUpload} sx={linkStyle}>
+                    {t('upload.uploadData', { defaultValue: 'Upload data' })}
+                </Button>}
+                {onLinkFolder && <Button disableRipple startIcon={<CreateNewFolderIcon />} onClick={onLinkFolder} sx={linkStyle}>
+                    {t('upload.localFolder', { defaultValue: 'Link local folder' })}
+                </Button>}
+                {onConnect && <Button disableRipple startIcon={<AddIcon />} onClick={onConnect} sx={linkStyle}>
+                    {t('upload.addConnection', { defaultValue: 'Connect databases' })}
+                </Button>}
+            </Box>
+        </>}
     </Box>;
 };

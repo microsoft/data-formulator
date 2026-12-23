@@ -712,6 +712,8 @@ export interface FieldSemanticsInfo {
 export interface TableSemanticsInfo {
     tableId: string;
     fields: Record<string, FieldSemanticsInfo>;
+    /** Background inference has covered this table (absent on tables it has not, and on sessions saved before this was recorded). */
+    inferred?: boolean;
 }
 
 export interface InputTableSnapshot {

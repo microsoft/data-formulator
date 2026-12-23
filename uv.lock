@@ -1002,7 +1002,7 @@ wheels = [
 
 [[package]]
 name = "data-formulator"
-version = "0.8.0b1"
+version = "0.9.0b1"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

@@ -52,7 +52,7 @@ describe('SpacePage', () => {
 
     it("shows the visitor's sessions and the footer note from the profile", () => {
         page({ ...space(), disclaimer: 'Check the [source](https://data.example/).' }, { sessions: 'My session' });
-        expect(screen.getByRole('region', { name: 'Your sessions' })).toHaveTextContent('My session');
+        expect(screen.getByText('My session')).toBeVisible();
         expect(screen.getByRole('link', { name: 'source' })).toHaveAttribute('href', 'https://data.example/');
     });
 

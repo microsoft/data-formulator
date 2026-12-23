@@ -8,7 +8,7 @@ import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
 import { formatStars, useStarCount } from '../app/githubStars';
 import { apiRequest } from '../app/apiClient';
 import { textVar } from '../app/layout';
-import { SPACE_COLUMN, spaceText } from './layout';
+import { SPACE_COLUMN } from './layout';
 import { inkColor } from '../app/look';
 
 import { safeUrl } from './links';
@@ -104,21 +104,17 @@ export const SpaceInstall: React.FC<{ space: SpaceConfig }> = ({ space }) => {
     </Box>;
 };
 
-const sectionTitleSx = { fontSize: textVar.xl, fontWeight: weight(400), minHeight: 40, display: 'flex', alignItems: 'center' } as const;
-
 const SpacePage: React.FC<SpaceLandingProps> = ({ space, sessions }) => {
     const installed = !space.status || space.status === 'ready';
-    // The chat's column, so everything on the page shares one centre line and one pair of edges.
-    return <Box data-space-library sx={{ mx: 'auto', width: '100%', maxWidth: SPACE_COLUMN, textAlign: 'left' }}>
-        {!installed && <SpaceInstall space={space} />}
+    // Text keeps to the chat's column; the sessions take the page's width, four to a row as on the main page.
+    const column = { mx: 'auto', width: '100%', maxWidth: SPACE_COLUMN };
+    return <Box data-space-library sx={{ textAlign: 'left' }}>
+        {!installed && <Box sx={column}><SpaceInstall space={space} /></Box>}
 
-        {sessions && <Box component="section" aria-labelledby="space-sessions" sx={{ mt: installed ? 2 : 5 }}>
-            <Typography component="h2" id="space-sessions" sx={{ ...sectionTitleSx, mb: 1.5 }}>Your sessions</Typography>
-            {sessions}
-        </Box>}
+        {sessions && <Box sx={{ mt: 5 }}>{sessions}</Box>}
 
-        <Box component="section" aria-label="About this space" sx={{ mt: 6, pt: 3, borderTop: '1px solid', borderColor: 'divider',
-            color: theme => inkColor(theme, 0.8), fontSize: spaceText.small, lineHeight: 1.65 }}>
+        <Box component="section" aria-label="About this space" sx={{ ...column, mt: 6, pt: 3, borderTop: '1px solid', borderColor: 'divider',
+            color: theme => inkColor(theme, 0.8), fontSize: textVar.md, lineHeight: 1.65 }}>
             {/* One labelled line each: the tool, what the space is, its data, who made it. */}
             <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'max-content 1fr' },
                 columnGap: 3, rowGap: { xs: 0.25, sm: 1 } }}>

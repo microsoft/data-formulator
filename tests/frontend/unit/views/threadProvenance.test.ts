@@ -1581,6 +1581,16 @@ it('draws setup files with their own icons (design-docs/82)', () => {
   expect(['file-0', 'file-1', 'file-2'].map(mark)).toEqual(['connection', 'mcp', 'workflow']);
 });
 
+it('marks a finished workflow on the rail at the size of the other steps', () => {
+  const store = configureStore({ reducer: dataFormulatorReducer });
+  store.dispatch(userMessage('ask', 'Show the trend', CONVERSATION_ROOT_ID, 1));
+  store.dispatch(agentMessage('run', 'Checked the outages.', 'ask', 2, { workflow: {
+    runId: 'run', path: 'outages.workflow.yaml', status: 'completed', steps: [], outputs: [] } } as any));
+  const { container } = render(threadElement(store, {}, createTheme({ palette: { custom: { main: '#a34d16' } }, look: 'sharp' } as any)));
+  const size = (selector: string) => getComputedStyle(container.querySelector(`[data-thread-item] ${selector}`)!).width;
+  expect(size('[data-domain-icon="workflow"]')).toBe(size('[data-domain-icon="user"]'));
+});
+
 it('leaves a settled step\'s thinking out of the thread', () => {
   const store = configureStore({ reducer: dataFormulatorReducer });
   store.dispatch(userMessage('ask', 'Extend the trend', CONVERSATION_ROOT_ID, 1));

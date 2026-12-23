@@ -8,9 +8,13 @@ headline: "UNESCO Institute for Statistics\nData Formulator"
 # A small label beside the title, e.g. while the site is still being tried out.
 badge: Beta
 tagline: Explore data on education, science and culture with AI.
-# The chat box's placeholder. (Above it, the page asks "What datasets do we have here?" and
-# "Show me your analysis of <the dataset in the tab>"; `suggestions` would add more.)
+# The chat box's placeholder.
 chat_placeholder: Ask about education, science or culture around the world…
+# Under the chat box, tips (what visitors can do) take turns with questions: those of the dataset in the tab, then these.
+# Trying one puts its prompt in the chat box, so a prompt names real things in the data: visitors do not know it yet.
+tips:
+  - text: Your agent can combine datasets, such as education spending with the number of researchers.
+    prompt: Do countries that spend more on education also have more researchers?
 # The foot of the page is labelled lines (Collaboration, Data Formulator, UIS Data), then the disclaimer in small print.
 # [text](url) is a link.
 release: "2026-11"
@@ -148,19 +152,18 @@ starters:
       with deeper policy insights.
     file: education-opri.zip
     questions:
-      - >-
-        Profile the primary teaching workforce in the ten most populous
-        countries: compute pupil-teacher ratios from enrolment and teacher
-        counts, show how they changed over the last decade, and compare the
-        share of female teachers.
-      - >-
-        Where does government education money go? Compare spending on each level
-        from pre-primary to tertiary as a share of GDP across countries, show how
-        the mix has shifted over time, and highlight countries that stand out.
-      - >-
-        Map out-of-school children in absolute numbers: which countries account
-        for most out-of-school primary-age children, how has that changed since
-        2000, and what share of them are girls?
+      - How many pupils does each teacher have around the world?
+      - Where does government education money go?
+      - Where do most out-of-school children live?
+      - Which countries host the most international students?
+      - Where do students from India go to study?
+      - Where are most primary school teachers women?
+      - Where do the most teenagers learn a trade at school?
+    tips:
+      - text: Your agent can turn an indicator into an interactive map, such as where children are out of school.
+        prompt: Map the number of out-of-school children by country.
+      - text: Your agent can build an interactive dashboard, such as education spending by level and country.
+        prompt: Build a dashboard of education spending by level and country.
     stories:
       - id: education-opri-o20
         label: Out of school
@@ -235,20 +238,18 @@ starters:
       learning outcomes, finance, and equity across 200+ countries.
     file: education-sdg4.zip
     questions:
-      - >-
-        Analyse out-of-school children in sub-Saharan Africa: trace the primary
-        out-of-school rate since 2000 against the world, compare girls and boys,
-        then find the countries with the highest rates today and summarise what
-        stands out.
-      - >-
-        Who is being left behind in finishing school? Compare upper secondary
-        completion rates across regions, break them down by sex and for the
-        poorest wealth quintile, and highlight the countries with the widest gaps.
-      - >-
-        How much do governments invest in education? Compare government education
-        spending as a share of GDP across countries and how it changed since 2010,
-        check it against the 4–6% benchmark, and see whether higher spending goes
-        with higher completion.
+      - How many children are out of school in sub-Saharan Africa?
+      - Who is being left behind in finishing school?
+      - How much do governments invest in education?
+      - Where do primary schools still lack internet access?
+      - How much does family wealth affect finishing school?
+      - Where are girls less likely than boys to finish school?
+      - Where is bullying at school most common?
+    tips:
+      - text: Your agent can compare a country with its region and the world, such as Brazil on finishing school.
+        prompt: How does Brazil compare with its region on finishing school?
+      - text: Your agent can build an interactive dashboard, such as how many girls and boys finish school.
+        prompt: Build a dashboard of school completion for girls and boys.
     stories:
       - id: education-sdg4-e20
         label: Finishing school
@@ -325,16 +326,17 @@ starters:
       supporting policy analysis of national innovation systems.
     file: science.zip
     questions:
-      - >-
-        Give me an overview of research capacity: compare R&D spending as a share
-        of GDP across regions over time, relate it to researchers per million
-        inhabitants, and identify countries with many researchers for their
-        spending, or few.
-      - >-
-        Analyse gender balance in research: compare the share of female
-        researchers across countries and regions, break it down by sector
-        (business, government, higher education), and check whether it relates
-        to R&D intensity.
+      - Which regions invest the most in research?
+      - Where do women make up more of the researchers?
+      - Which countries have the most researchers per person?
+      - Do richer countries spend a larger share of GDP on research?
+      - Has the share of women in research grown since 2000?
+      - Are women researchers more common in universities or in companies?
+    tips:
+      - text: Your agent can turn an indicator into an interactive map, such as who spends most on research.
+        prompt: Map research spending as a share of GDP.
+      - text: Your agent can write up its findings as a short report with charts, such as on women in research.
+        prompt: Write a short report on women in research.
     stories:
       - id: science-s20
         label: The world's research
@@ -408,14 +410,15 @@ starters:
       sector (public/private), level of government, and type of heritage.
     file: culture.zip
     questions:
-      - >-
-        Give me an overview of heritage spending: compare total spending per
-        capita across countries, split it into public and private and into
-        cultural and natural heritage, and note where coverage is thin.
-      - >-
-        Who pays for heritage? Compare public spending at national, regional and
-        local levels across countries, see how it has changed in recent years,
-        and relate it to GDP per capita.
+      - How much do countries spend on heritage?
+      - Who pays for heritage?
+      - Has public spending on heritage grown since 2017?
+      - Do richer countries spend more on heritage?
+      - Do countries spend more on cultural or natural heritage?
+      - Where do cities spend more on heritage than national governments?
+    tips:
+      - text: Your agent can build an interactive dashboard, such as public and private spending on heritage.
+        prompt: Build a dashboard of public and private heritage spending by country.
     stories:
       - id: culture-c20
         label: Spending on heritage

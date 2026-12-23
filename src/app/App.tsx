@@ -69,6 +69,7 @@ import { MIN_SUPPORTED } from './layout';
 import { useAutoSave } from './useAutoSave';
 import { SESSION_PARAM } from './sessionTabs';
 import { useWorkspaceConsistency } from './workspaceConsistency';
+import { useFieldSemanticsQueue } from './semanticInference';
 import { useWorkspaceAutoName } from './useWorkspaceAutoName';
 
 import GridViewIcon from '@mui/icons-material/GridView';
@@ -926,6 +927,7 @@ const AppShell: FC = () => {
     useAutoSave();
     // Flag session tables whose data the workspace does not hold
     useWorkspaceConsistency();
+    useFieldSemanticsQueue();
     // Auto-name workspace after first table + model are available
     useWorkspaceAutoName();
     const generatedReports = useSelector((state: DataFormulatorState) => state.generatedReports);

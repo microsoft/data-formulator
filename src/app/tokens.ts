@@ -97,13 +97,17 @@ export const sidebarToolbarSx = {
     backgroundColor: paper(0.5), borderBottom: `1px solid ${ink(0.06)}`,
 } as const;
 
-/** The tab's main action in `sidebarToolbarSx` (Add connector, New session, ...). */
+/** A text action in `sidebarToolbarSx`, without a box, as on the landing page: the tab's main one (Add connector, New
+ *  session, ...) in the accent colour, the others (`sidebarActionSx`) muted. */
 export const sidebarPrimaryActionSx = {
-    flexShrink: 0, minWidth: 0, height: 30, px: 1, borderRadius: 1, borderColor: borderColor.view,
-    fontSize: textVar.xs, fontWeight: 500, textTransform: 'none', whiteSpace: 'nowrap', color: 'primary.main',
-    '& .MuiButton-startIcon': { ml: -0.25, mr: 0.5 },
+    flexShrink: 0, minWidth: 0, height: 24, p: 0,
+    fontSize: textVar.sm, fontWeight: 500, textTransform: 'none', whiteSpace: 'nowrap', color: 'primary.main',
+    '& .MuiButton-startIcon': { ml: 0, mr: 0.5 },
     '& .MuiButton-startIcon .MuiSvgIcon-root': { fontSize: iconVar.sm },
-    '&:hover': { borderColor: 'primary.main', bgcolor: 'transparent' },
+    '&:hover': { bgcolor: 'transparent', color: 'primary.dark' },
+} as const;
+export const sidebarActionSx = {
+    ...sidebarPrimaryActionSx, fontWeight: 400, color: 'text.secondary', '&:hover': { bgcolor: 'transparent', color: 'primary.main' },
 } as const;
 
 /** One item in a sidebar list (sessions, knowledge, schedules). Children may use:
@@ -245,6 +249,10 @@ export const metaText = (soft: { fontSize?: string; textTransform?: string; lett
     textTransform: `var(--df-meta-case, ${soft.textTransform ?? 'none'})`,
     ...(soft.fontSize ? { fontSize: `calc(${soft.fontSize} * var(--df-meta-scale, 1))` } : {}),
 });
+
+/** The heading of a section in a list (Starred, Yesterday, Examples). */
+export const listGroupHeaderSx = { m: 0, pb: 0.5, fontWeight: weight(600), color: 'text.disabled',
+    ...metaText({ fontSize: textVar.xxs, textTransform: 'uppercase', letterSpacing: '0.04em' }) } as const;
 
 /** A name that is data (a field, table, model): in the meta font where the look has one, never re-cased. */
 export const identText = { fontFamily: `var(--df-meta-font, ${fontSans})` } as const;

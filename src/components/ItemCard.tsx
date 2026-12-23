@@ -124,23 +124,26 @@ export const ViewAllButton: React.FC<{ label: string; onClick: () => void; disab
 
 /** Grid for item cards: as many ~220px columns as fit. */
 const ITEM_CARD_MIN_WIDTH_PX = 220;
-const ITEM_CARD_GAP_PX = 16;
 export const itemCardGridSx = {
     display: 'grid',
     gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${ITEM_CARD_MIN_WIDTH_PX}px), 1fr))`,
-    gap: `${ITEM_CARD_GAP_PX}px`,
+    gap: '16px',
 } as const;
+/** The landing pages' grid: closer together, for more sessions in the same height (with `dense` cards). */
+const DENSE_CARD_GAP_PX = 10;
+export const denseCardGridSx = { ...itemCardGridSx, gap: `${DENSE_CARD_GAP_PX}px` } as const;
 
-/** Column count an `itemCardGridSx` grid lays out at its current width, e.g. to cap a grid at whole rows. */
-export function useItemCardGridColumns(): [(element: HTMLElement | null) => void, number] {
-    const [columns, setColumns] = useState(1);
+/** Column count a `denseCardGridSx` grid lays out at its current width, e.g. to cap a grid at whole rows. */
+export function useDenseCardGridColumns(): [(element: HTMLElement | null) => void, number] {
+    // A common desktop count until the grid is measured (a hidden tab has no width).
+    const [columns, setColumns] = useState(4);
     const observerRef = React.useRef<ResizeObserver | null>(null);
     const ref = useCallback((element: HTMLElement | null) => {
         observerRef.current?.disconnect();
         observerRef.current = null;
         if (!element) return;
-        const measure = () => setColumns(Math.max(1,
-            Math.floor((element.clientWidth + ITEM_CARD_GAP_PX) / (ITEM_CARD_MIN_WIDTH_PX + ITEM_CARD_GAP_PX))));
+        const measure = () => element.clientWidth > 0 && setColumns(Math.max(1,
+            Math.floor((element.clientWidth + DENSE_CARD_GAP_PX) / (ITEM_CARD_MIN_WIDTH_PX + DENSE_CARD_GAP_PX))));
         measure();
         if (typeof ResizeObserver === 'undefined') return;
         observerRef.current = new ResizeObserver(measure);
@@ -148,6 +151,27 @@ export function useItemCardGridColumns(): [(element: HTMLElement | null) => void
     }, []);
     return [ref, columns];
 }
+
+/** A dense grid of cards kept to `rows` rows: when there are more, the last place is a "Show all" card. `always` shows it
+ *  even when these fit, as the full list has others. */
+export const CappedCardGrid = <T,>({ items, rows, renderCard, showAllLabel, onShowAll, opensDialog = false, always = false, id }: {
+    items: T[]; rows: number; renderCard: (item: T) => React.ReactNode; showAllLabel: string; onShowAll: () => void;
+    opensDialog?: boolean; always?: boolean; id?: string;
+}) => {
+    const [gridRef, columns] = useDenseCardGridColumns();
+    const places = rows * columns;
+    const capped = items.length + (always ? 1 : 0) > places;
+    const showAll = capped || always;
+    return <Box ref={gridRef} id={id} sx={denseCardGridSx}>
+        {(capped ? items.slice(0, places - 1) : items).map(renderCard)}
+        {showAll && <ButtonBase onClick={onShowAll} aria-haspopup={opensDialog ? 'dialog' : undefined}
+            sx={{ minHeight: 48, px: 1.5, py: 1, border: '1px dashed', borderColor: borderColor.card, borderRadius: 1, bgcolor: 'background.paper',
+                ...cardTitleType, color: 'text.secondary', '&:hover': { color: 'text.primary', borderColor: borderColor.view },
+                '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main' } }}>
+            {showAllLabel}
+        </ButtonBase>}
+    </Box>;
+};
 
 /** Gold accent for starred items. */
 export const starredColor = '#e0a526';
@@ -209,6 +233,10 @@ export interface ItemCardProps {
     active?: boolean;
     /** Sidebar-sized card with wrapping titles. */
     compact?: boolean;
+    /** With `compact`: a row of a flat sidebar list, without a box. */
+    flat?: boolean;
+    /** Cards: less room above and below, for a landing page's grid. */
+    dense?: boolean;
     /** One-line sidebar row. */
     mini?: boolean;
     /** Starred by the user: a gold star before the title and, on cards, a faint warm surface. */
@@ -240,7 +268,7 @@ const revealSx = {
 const stopClick = (event: React.MouseEvent) => event.stopPropagation();
 
 export const ItemCard: React.FC<ItemCardProps> = ({ title, badges, captions = [], meta, rename, actions, persistentActions = false,
-    onOpen, openLabel, onOpenInNewTab, tooltip, inactive = false, current = false, active = false, compact = false, mini = false, starred = false,
+    onOpen, openLabel, onOpenInNewTab, tooltip, inactive = false, current = false, active = false, compact = false, flat = false, dense = false, mini = false, starred = false,
     titleLines = 1 }) => {
     const clickable = !!onOpen && !rename && !inactive && !current;
     const handleClick = (event: React.MouseEvent) => {
@@ -287,7 +315,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({ title, badges, captions = []
                 : { minWidth: 0, ...cardTitleType }) }}>{title}</Typography>
         {badges}
     </Box>;
-    const baseSurfaceSx: Record<string, any> = compact
+    const baseSurfaceSx: Record<string, any> = flat ? { ...(clickable ? { '&:hover, &.item-active': { bgcolor: ink(0.045) } } : {}) } : compact
         ? { border: 1, borderColor: 'divider', borderRadius: 1, bgcolor: 'background.paper', ...(clickable ? cardHoverSx : {}) }
         : exampleCardSx(!clickable);
     // Starred: a faint warm wash and a warm-tinted outline; hover keeps the card's own outline. `--item-surface` is the
@@ -301,13 +329,13 @@ export const ItemCard: React.FC<ItemCardProps> = ({ title, badges, captions = []
         ...surfaceSx,
         ...currentSx,
         position: 'relative', minWidth: 0, textAlign: 'left', fontFamily: theme => theme.typography.fontFamily,
-        px: compact ? 1 : 1.5, py: compact ? 0.75 : 1.5, display: 'flex', flexDirection: 'column', gap: 0.25,
+        px: flat ? 1.25 : compact ? 1 : 1.5, py: flat ? 0.5 : compact ? 0.75 : dense ? 1 : 1.5, display: 'flex', flexDirection: 'column', gap: 0.25,
         cursor: clickable ? 'pointer' : 'default', opacity: inactive ? 0.55 : 1,
         '& .item-overlay-actions': { opacity: 0, transition: 'opacity 90ms' },
         '&:hover .item-overlay-actions, &:has(:focus-visible) .item-overlay-actions, &.item-active .item-overlay-actions': { opacity: 1 },
         '@media (hover: none)': { '& .item-overlay-actions': { opacity: 1 } },
     }}>
-        <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 0.5, minWidth: 0 }}>
+        <Box sx={{ display: 'flex', alignItems: flat ? 'center' : 'flex-start', gap: 0.5, minWidth: 0 }}>
             {rename ? <RenameField rename={rename} mini={false} />
                 : clickable ? <ButtonBase aria-label={openLabel} onClick={event => { event.stopPropagation(); handleClick(event); }}
                     sx={{ flex: 1, minWidth: 0, display: 'block', textAlign: 'left', borderRadius: 0.5,
@@ -324,7 +352,8 @@ export const ItemCard: React.FC<ItemCardProps> = ({ title, badges, captions = []
             {/* No box: the card fades to its own background behind the buttons, so captions under them don't read through. */}
             <Box className="item-overlay-actions" onClick={stopClick} onAuxClick={stopClick}
                 sx={{ position: 'absolute', bottom: 0, right: 0, display: 'flex', alignItems: 'center', gap: 0.25, cursor: 'default',
-                    pl: 4, pr: 0.5, py: 0.5, borderBottomRightRadius: 'inherit',
+                    // A dense card has no room to spare over the buttons, where the title is.
+                    pl: 4, pr: 0.5, py: dense ? 0 : 0.5, borderBottomRightRadius: 'inherit',
                     background: theme => `linear-gradient(to right, transparent, var(--item-surface, ${theme.palette.background.paper}) 2rem)` }}>{actions}</Box>
         </RowActionContext.Provider>}
     </Box>;

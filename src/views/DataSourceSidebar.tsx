@@ -26,15 +26,14 @@ import {
     MenuItem,
     ListItemIcon,
     ListItemText,
-    ListSubheader,
     ClickAwayListener,
 } from '@mui/material';
 import StarRoundedIcon from '@mui/icons-material/StarRounded';
 import StarBorderRoundedIcon from '@mui/icons-material/StarBorderRounded';
 import DownloadIcon from '@mui/icons-material/Download';
 import { requestWormholeDialog } from '../app/wormholeService';
-import { AllSessions, formatCompactTime, SessionBadges, sessionDateGroup, sessionGroupHeaderSx,
-    sessionGroupLabelsFor, sessionTimeFor, sortSessions, useSessionActions, type SessionDateGroup, type SessionSortKey } from './AllSessions';
+import { AllSessions, formatCompactTime, SessionBadges, sessionDateGroup,
+    sessionGroupLabelsFor, sessionTimeFor, sortSessions, SessionSortButton, useSessionActions, type SessionDateGroup, type SessionSortKey } from './AllSessions';
 import { generateUUID } from '../app/identity';
 import { generateWorkspaceId, startNewSession } from '../app/sessionThunks';
 import { defaultSessionName } from '../app/useWorkspaceAutoName';
@@ -62,8 +61,6 @@ import SearchIcon from '@mui/icons-material/Search';
 import ClearIcon from '@mui/icons-material/Clear';
 import PushPinIcon from '@mui/icons-material/PushPin';
 import PushPinOutlinedIcon from '@mui/icons-material/PushPinOutlined';
-import SortIcon from '@mui/icons-material/Sort';
-import CheckIcon from '@mui/icons-material/Check';
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz';
 
 import { WorkflowPanel } from './WorkflowPanel';
@@ -73,11 +70,11 @@ import { AppDispatch } from '../app/store';
 import { CONNECTOR_URLS, CONNECTOR_ACTION_URLS, SourceTableRef, translateBackend, fetchConnectorCatalog } from '../app/utils';
 import { apiRequest, ApiRequestError } from '../app/apiClient';
 import { LoadableState, errorLoadable, loadingLoadable, successLoadable } from '../app/loadableState';
-import { getConnectorIcon, connectorSortOrder, RelationalDBIcon, WormholeReceiveIcon, WormholeSendIcon } from '../icons';
+import { getConnectorIcon, connectorSortOrder, RelationalDBIcon, WORMHOLE_RECEIVE_COLOR, WormholeReceiveIcon, WormholeSendIcon } from '../icons';
 import { loadTable } from '../app/tableThunks';
 import { listWorkspaces, importWorkspace, onWorkspaceListChanged } from '../app/workspaceService';
 import type { WorkspaceSummary } from '../app/workspaceService';
-import { borderColor, sidebarEdge, sidebarMenuSx, sidebarPrimaryActionSx, sidebarRowActionSx, sidebarToolbarSx, ink, paper, weight } from '../app/tokens';
+import { borderColor, listGroupHeaderSx, sidebarEdge, sidebarMenuSx, sidebarActionSx, sidebarPrimaryActionSx, sidebarRowActionSx, sidebarToolbarSx, ink, paper, weight } from '../app/tokens';
 import { ItemCard, ItemCardAction, MetadataCard, MetadataChips, starredColor, ViewAllButton } from '../components/ItemCard';
 
 import type { ConnectorInstance, DictTable } from '../components/ComponentType';
@@ -503,7 +500,6 @@ const DataSourceSidebarPanel: React.FC<{
     }, [identityKey, sessions, sessionsLoaded]);
 
     const [sessionSort, setSessionSort] = useState<SessionSortKey>('created_desc');
-    const [sessionSortAnchor, setSessionSortAnchor] = useState<HTMLElement | null>(null);
     const [sessionMenu, setSessionMenu] = useState<{ anchor: HTMLElement; session: WorkspaceSummary } | null>(null);
     const sessionMenuAction = useRef<(() => void) | null>(null);
 
@@ -1389,22 +1385,24 @@ const DataSourceSidebarPanel: React.FC<{
                 {/* As the Sessions tab: add a source, browse all sources (Load Data's list; a row's ⤢ opens one), and search on demand.
                     An open search row joins the toolbar: one block, the divider under both. */}
                 <Box sx={{ ...sidebarToolbarSx, ...(searchShown ? { borderBottom: 0, pb: 0.5 } : {}) }}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flex: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
+                        {/* Longer languages wrap here, so the icon at the end stays in view. */}
+                        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.75 }}>
                         {!disableConnectors && <Tooltip title={t('sidebar.addConnector', { defaultValue: 'Add data connector' })}>
-                            <Button variant="outlined" size="small" startIcon={<AddIcon />}
+                            <Button size="small" disableRipple startIcon={<AddIcon />}
                                 aria-label={t('sidebar.addConnector', { defaultValue: 'Add data connector' })}
                                 onClick={() => onOpenUploadDialog?.('add-connection')} sx={sidebarPrimaryActionSx}>
                                 {t('sidebar.addConnectorShort', { defaultValue: 'Add Connector' })}
                             </Button>
                         </Tooltip>}
                         {onOpenUploadDialog && <Tooltip title={t('sidebar.browseInDataView', { defaultValue: 'Browse in data view' })}>
-                            <Button variant="outlined" size="small" startIcon={<OpenInFullIcon />}
+                            <Button size="small" disableRipple startIcon={<OpenInFullIcon />}
                                 aria-label={t('sidebar.browseInDataView', { defaultValue: 'Browse in data view' })}
-                                onClick={() => onOpenUploadDialog('menu')} sx={{ ...sidebarPrimaryActionSx, color: 'text.secondary' }}>
+                                onClick={() => onOpenUploadDialog('menu')} sx={sidebarActionSx}>
                                 {t('sidebar.browseAll', { defaultValue: 'Browse All' })}
                             </Button>
                         </Tooltip>}
-                        <Box sx={{ flex: 1 }} />
+                        </Box>
                         <Tooltip title={t('sidebar.searchTables', { defaultValue: 'Search tables...' })}>
                             <IconButton size="small" aria-label={t('sidebar.searchTables', { defaultValue: 'Search tables...' })}
                                 aria-expanded={searchShown}
@@ -1869,9 +1867,11 @@ const DataSourceSidebarPanel: React.FC<{
                     </Tooltip>
                 </Box>
                 <Box sx={sidebarToolbarSx}>
-                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flex: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0 }}>
+                        {/* Longer languages wrap here, so the icon at the end stays in view. */}
+                        <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.75 }}>
                         <Tooltip title={t('sidebar.newSession', { defaultValue: 'New session' })}>
-                        <Button variant="outlined" size="small" startIcon={<AddIcon />}
+                        <Button size="small" disableRipple startIcon={<AddIcon />}
                             aria-label={t('sidebar.newSession', { defaultValue: 'New session' })}
                             onClick={() => {
                                 if (!isPinned) dispatch(dfActions.setDataSourceSidebarOpen(false));
@@ -1883,11 +1883,11 @@ const DataSourceSidebarPanel: React.FC<{
                         </Tooltip>
                         <Tooltip title={t('sidebar.importSession', { defaultValue: 'Import session' })}>
                         <Button
-                            variant="outlined" size="small"
+                            size="small" disableRipple
                             startIcon={<UploadFileIcon />}
                             aria-label={t('sidebar.importSession', { defaultValue: 'Import session' })}
                             onClick={() => importRef.current?.click()}
-                            sx={{ ...sidebarPrimaryActionSx, color: 'text.secondary' }}
+                            sx={sidebarActionSx}
                         >
                             {t('sidebar.import', { defaultValue: 'Import' })}
                         </Button>
@@ -1896,67 +1896,19 @@ const DataSourceSidebarPanel: React.FC<{
                         {wormholeAvailable && (
                             <Tooltip title={t('wormhole.receiveTooltip')}>
                             <Button
-                                variant="outlined" size="small"
+                                size="small" disableRipple
                                 startIcon={<WormholeReceiveIcon />}
                                 aria-label={t('wormhole.receiveTooltip')}
                                 onClick={() => requestWormholeDialog({ kind: 'receive' })}
-                                sx={{ ...sidebarPrimaryActionSx, color: 'text.secondary' }}
+                                sx={{ ...sidebarActionSx, '&:hover': { bgcolor: 'transparent', color: WORMHOLE_RECEIVE_COLOR } }}
                             >
                                 {t('wormhole.receive')}
                             </Button>
                             </Tooltip>
                         )}
-                        <Box sx={{ flex: 1 }} />
-                        <Tooltip title={`${t('sidebar.sortSessions', { defaultValue: 'Sort sessions' })}: ${({
-                            created_desc: t('sidebar.sortNewest'),
-                            created_asc: t('sidebar.sortOldest'),
-                            updated_desc: t('sidebar.sortRecentlyModified'),
-                            name_asc: t('sidebar.sortName'),
-                        } as Record<SessionSortKey, string>)[sessionSort]}`}>
-                        <IconButton
-                            size="small"
-                            aria-label={t('sidebar.sortSessions', { defaultValue: 'Sort sessions' })}
-                            aria-haspopup="menu"
-                            aria-expanded={sessionSortAnchor ? 'true' : undefined}
-                            onClick={(event) => setSessionSortAnchor(event.currentTarget)}
-                            sx={panelHeaderActionSx}
-                        >
-                            <SortIcon sx={{ fontSize: iconVar.md }} />
-                        </IconButton>
-                        </Tooltip>
+                        </Box>
+                        <SessionSortButton sort={sessionSort} onChange={setSessionSort} sx={panelHeaderActionSx} />
                     </Box>
-                    <Menu
-                        anchorEl={sessionSortAnchor}
-                        open={Boolean(sessionSortAnchor)}
-                        onClose={() => setSessionSortAnchor(null)}
-                        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-                        transformOrigin={{ vertical: 'top', horizontal: 'right' }}
-                        sx={sidebarMenuSx}
-                    >
-                        <ListSubheader sx={{ fontSize: textVar.xxs, lineHeight: '28px', color: 'text.disabled' }}>
-                            {t('sidebar.sortSessions', { defaultValue: 'Sort' })}
-                        </ListSubheader>
-                        {([
-                            ['created_desc', t('sidebar.sortNewestFirst')],
-                            ['created_asc', t('sidebar.sortOldestFirst')],
-                            ['updated_desc', t('sidebar.sortRecentlyModifiedFirst')],
-                            ['name_asc', t('sidebar.sortNameAsc')],
-                        ] as [SessionSortKey, string][]).map(([key, label]) => (
-                            <MenuItem
-                                key={key}
-                                selected={sessionSort === key}
-                                onClick={() => {
-                                    setSessionSort(key);
-                                    setSessionSortAnchor(null);
-                                }}
-                            >
-                                <ListItemIcon>
-                                    {sessionSort === key && <CheckIcon />}
-                                </ListItemIcon>
-                                <ListItemText primary={label} />
-                            </MenuItem>
-                        ))}
-                    </Menu>
                 </Box>
             <ScrollFadeContainer sx={{ overflowX: 'hidden', overscrollBehavior: 'contain', pt: 0.5 }} resetKey={sessions.length}>
                 {sessions.length === 0 ? (sessionsLoaded ? (
@@ -1983,7 +1935,7 @@ const DataSourceSidebarPanel: React.FC<{
                         const stamp = sessionsGrouped && !s.starred ? '' : formatCompactTime(time);
                         return (
                         <React.Fragment key={s.id}>
-                        {header && <Typography component="h3" sx={{ ...sessionGroupHeaderSx, px: 1.25, pt: index === 0 ? 0.75 : 1.5,
+                        {header && <Typography component="h3" sx={{ ...listGroupHeaderSx, px: 1.25, pt: index === 0 ? 0.75 : 1.5,
                             mt: index === 0 ? 0 : 0.5, borderTop: index === 0 ? 0 : 1, borderColor: 'divider' }}>
                             {header === 'starred' ? t('workspace.starred') : sessionGroupLabels[header]}</Typography>}
                         {divider && <Box role="separator" sx={{ borderTop: 1, borderColor: 'divider', mt: 0.5, mb: 0.5 }} />}

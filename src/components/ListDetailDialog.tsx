@@ -4,7 +4,7 @@ import { alpha, Box, ButtonBase, Dialog, DialogActions, DialogTitle, IconButton,
 import AddIcon from '@mui/icons-material/Add';
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded';
 import { dialogHeight, dialogWidth, iconVar, textVar } from '../app/layout';
-import { borderColor, weight } from '../app/tokens';
+import { borderColor, listGroupHeaderSx, weight } from '../app/tokens';
 import { ScrollFadeContainer, ScrollFadeEdge, useScrollFade } from './ScrollFade';
 
 /** Left list column shared by management panels (schedules, workflows, data connectors), with scroll-edge fades. */
@@ -47,6 +47,8 @@ export interface ListDetailItem {
     primary: React.ReactNode;
     secondary?: React.ReactNode;
     muted?: boolean;
+    /** The section it is in; items of one section come together, under its heading. */
+    group?: string;
     icon?: React.ReactNode;
     /** Right-aligned adornment, e.g. a connection status dot. */
     trailing?: React.ReactNode;
@@ -71,7 +73,10 @@ export const ListDetailNav: React.FC<{
             <AddIcon sx={{ fontSize: iconVar.md }} />{createLabel}
         </ButtonBase>}
         {children}
-        {items.map(item => <ButtonBase key={item.key} aria-current={item.key === selectedKey || undefined} disabled={busy}
+        {items.map((item, index) => <React.Fragment key={item.key}>
+            {item.group && item.group !== items[index - 1]?.group && <Typography component="h3" sx={{ ...listGroupHeaderSx, display: { xs: 'none', sm: 'block' },
+                flexShrink: 0, px: 1, pt: 1.25, ...(index === 0 ? {} : { mt: 0.75, borderTop: 1, borderColor: 'divider' }) }}>{item.group}</Typography>}
+            <ButtonBase aria-current={item.key === selectedKey || undefined} disabled={busy}
             onClick={() => onSelect(item.key)} sx={{ ...listDetailItemSx(item.key === selectedKey), display: 'flex', alignItems: 'flex-start', gap: 0.75 }}>
             {item.icon && <Box component="span" className="list-detail-icon" sx={{ display: 'inline-flex', mt: '2px', '& .MuiSvgIcon-root': { fontSize: iconVar.md } }}>{item.icon}</Box>}
             <Box component="span" sx={{ flex: 1, minWidth: 0 }}>
@@ -81,7 +86,8 @@ export const ListDetailNav: React.FC<{
                     color: 'text.secondary', overflowWrap: 'anywhere' }}>{item.secondary}</Typography>}
             </Box>
             {item.trailing && <Box component="span" sx={{ display: 'inline-flex', alignSelf: 'center', flexShrink: 0 }}>{item.trailing}</Box>}
-        </ButtonBase>)}
+            </ButtonBase>
+        </React.Fragment>)}
     </ListDetailList>;
 
 /** Two-pane management panel: selectable items on the left, overview or editor on the right. */

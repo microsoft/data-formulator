@@ -2,26 +2,29 @@
 // Licensed under the MIT License.
 
 /**
- * /dev/about: what Data Formulator is, on still pages in the style of /dev/design (the same frame, header and
- * type sizes): a cover, why it is needed, what it is, what is in it, the NeurIPS demo, and the research behind it. The arrow keys (or a
- * presenter's clicker) move between them; each has its own URL (/dev/about/<page>).
+ * /dev/about: what Data Formulator is, on one scrolling page in the style of /dev/design: a cover, why it is needed, what it
+ * is, what is in it, the NeurIPS demo, and the research behind it. Each is a bounded section the size of the screen, with an
+ * arrow to the next. The arrow keys (or a presenter's clicker) move a section at a time, so it also presents as a
+ * deck; each section has its own URL (/dev/about/<section>).
  */
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Box, useTheme } from '@mui/material';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import PublicRoundedIcon from '@mui/icons-material/PublicRounded';
-import PersonOutlineRoundedIcon from '@mui/icons-material/PersonOutlineRounded';
 import GitHubIcon from '@mui/icons-material/GitHub';
 import PlayCircleOutlineRoundedIcon from '@mui/icons-material/PlayCircleOutlineRounded';
 import ClosedCaptionRoundedIcon from '@mui/icons-material/ClosedCaptionRounded';
 import ClosedCaptionOffRoundedIcon from '@mui/icons-material/ClosedCaptionOffRounded';
 import QRCode from 'qrcode';
+// Inter's own italic, for the tagline; the app itself uses only the upright.
+import '@fontsource-variable/inter/wght-italic.css';
 import {
-    ArchitectureDiagram, DesignFrame, DH, DW, FILL, INK, LINE, MONO, MUTED, Stars, Term, TYPE, u,
+    ArchitectureDiagram, DesignPage, DesignStage, DH, DW, FILL, INK, LINE, MONO, MUTED, Stars, Term, TYPE, u,
 } from '../DevDesignPage';
 import { fontSans, ink } from '../../app/tokens';
-import { LayerSketch, SketchFrame, SketchPointers, type LayerSketchKind, type SketchPointer } from '../DevDesignSketch';
+import { DEV_NAV_HEIGHT } from '../DevNav';
+import { LayerSketch, SketchFrame, SketchPointers, SketchShade, type LayerSketchKind, type SketchPointer } from '../DevDesignSketch';
 import { CONNECTOR_ICON_MAP } from '../../icons';
 import sessionShot from './assets/neurips-session.webp';
 import dfPaperThumbnail from './assets/df-paper.png';
@@ -30,6 +33,12 @@ import reuseitPaperThumbnail from './assets/reuseit-paper.png';
 import plugmemPaperThumbnail from './assets/plugmem-paper.png';
 
 const REPO = 'https://github.com/microsoft/data-formulator';
+/** How the two sides it bridges are set: the page's message. */
+const emphasis = { fontStyle: 'italic', fontWeight: 800 } as const;
+/** What Data Formulator is, after "an". */
+const Tagline: React.FC = () => <>interactive agent harness bridging{' '}
+    <Box component="em" sx={{ ...emphasis, color: INK }}>people</Box> ×{' '}
+    <Box component="em" sx={{ ...emphasis, color: INK }}>data</Box></>;
 
 // ---------------------------------------------------------------- shared pieces (design units)
 
@@ -64,17 +73,19 @@ const EDGE = 40;
 /** Where every slide's title sits (as on the Why and Research slides); the row starts below a two-line title. */
 const SLIDE_TITLE_X = 64, SLIDE_TITLE_Y = 48;
 const TITLE_Y = 0, TITLE_H = 90;
-const PEOPLE_X = 28, PEOPLE_W = 180;
+/** The two sides stand SIDE_GAP off the row, which the lines from them fan across. */
+const PEOPLE_X = 14, SIDE_W = 204, SIDE_GAP = 48;
 /** The row is the slide's centre: the screenshot, and the trace stacked over its right edge (as the next slide stacks
  *  its panels), a little lower. */
-const SHOT_X = PEOPLE_X + PEOPLE_W + 36, SHOT_W = 900, SHOT_H = SHOT_W * 9 / 16, TRACE_W = 420;
-const TRACE_OVERLAP = 72, TRACE_DROP = 40;
+const SHOT_X = PEOPLE_X + SIDE_W + SIDE_GAP, SHOT_W = 900, SHOT_H = SHOT_W * 9 / 16, TRACE_W = 420;
+const TRACE_OVERLAP = 112, TRACE_DROP = 40;
 const TRACE_X = SHOT_X + SHOT_W - TRACE_OVERLAP;
-/** Connector icons sit in two staggered columns right of the trace. */
-const CONN_X = TRACE_X + TRACE_W + 52, CONN_STAGGER = 16, CONN_STEP = 52;
+const DATA_X = TRACE_X + TRACE_W + SIDE_GAP;
 const MID_Y = TITLE_Y + TITLE_H + 96;
 const TRACE_Y = MID_Y + TRACE_DROP;
-const ROW_Y = MID_Y + SHOT_H / 2, TRACE_ROW_Y = TRACE_Y + SHOT_H / 2;
+const ROW_Y = MID_Y + SHOT_H / 2;
+/** The people and the data stand on either side of the row, as tall as it is. */
+const SIDE_Y = MID_Y, SIDE_H = SHOT_H + TRACE_DROP;
 /** The callouts sit under the row, each pointing up at its part. */
 const MSG_Y = TRACE_Y + SHOT_H + 52, MSG_H = 110;
 /** Centres the content vertically on the stage. */
@@ -83,31 +94,13 @@ const QR_SIZE = 116;
 /** The slide's four type sizes: its name, its one line, the rest, and small print (labels and the trace). */
 const WT = { title: 76, lead: 27, body: 18, small: 14 } as const;
 
-const PEOPLE: [string, number][] = [
-    ['Analysts', -20],
-    ['Scientists', 18],
-    ['Journalists', -8],
-    ['Students', 28],
-    ['Domain experts', -24],
-    ['Business users', 12],
-    ['Curious minds', -14],
-    ['Developers', 22],
-    ['...', 4],
-];
+const PEOPLE = ['Analysts', 'Scientists', 'Journalists', 'Students', 'Domain experts', 'Business users', 'Curious minds', 'Developers', '…'];
 /** Data sources on the right: [connector type (or null for the web), label]. */
 const CONNECTORS: [string | null, string][] = [
     ['postgresql', 'PostgreSQL'], ['snowflake', 'Snowflake'], ['bigquery', 'BigQuery'], ['databricks', 'Databricks'],
     ['kusto', 'Kusto'], ['s3', 'Amazon S3'], ['powerbi', 'Power BI'], ['dataverse', 'Dataverse'],
     ['mongodb', 'MongoDB'], [null, 'Web'],
 ];
-/** A connector's icon centre: x, and y relative to the row. */
-const connectorAt = (i: number): [number, number] =>
-    [CONN_X + (i % 2) * CONN_STAGGER, (i - (CONNECTORS.length - 1) / 2) * CONN_STEP];
-/** Where a person's label ends (it is right-aligned there, its line starts there): x, and y relative to the row. They sit
- *  a little below the row, under the person icon, staggered like the connectors. */
-const PEOPLE_STEP = 38, PEOPLE_DROP = 44;
-const personAt = (i: number): [number, number] =>
-    [PEOPLE_X + PEOPLE_W - 24 + PEOPLE[i][1] * 0.6, PEOPLE_DROP + (i - (PEOPLE.length - 1) / 2) * PEOPLE_STEP];
 
 type CodeKind = 'kw' | 'str' | 'plain' | 'muted';
 const CODE_COLOR: Record<CodeKind, string> = { kw: '#1565c0', str: '#2e7d32', plain: INK, muted: 'rgba(0,0,0,0.45)' };
@@ -143,22 +136,38 @@ const CALLOUTS: [string, string, number, number, [number, number], string, numbe
     ['Coding harness', 'Agents transform data and reuse what they learn.',
         TRACE_X + 20, CALLOUT_W, [TRACE_X + 84, TRACE_Y + SHOT_H + 12], '#24877b', -6],
     ['Agent-data protocol', 'A unified way to discover, connect and analyze any source.',
-        CONN_X - 100, CALLOUT_W, [TRACE_X + TRACE_W - 34, TRACE_Y + SHOT_H + 12], '#a8740f', 6],
+        DATA_X - 88, CALLOUT_W, [TRACE_X + TRACE_W - 34, TRACE_Y + SHOT_H + 12], '#a8740f', 6],
 ];
 
-/** A muted connector icon with its label beside it, centred on (x, y). */
-const Spot: React.FC<{ x: number; y: number; label: string; children: React.ReactNode }> = ({ x, y, label, children }) =>
-    <At x={x - 23} y={y - 23} w={220} h={46} sx={{
-        display: 'flex', alignItems: 'center', gap: u(12), color: ink(0.5),
-    }}>
-        {children}
-        <Box sx={{ fontSize: u(WT.body), color: MUTED, lineHeight: 1.2, whiteSpace: 'nowrap' }}>{label}</Box>
+/** An item's middle in its side, y on the slide: evenly down it, under the side's name. */
+const sideRowY = (i: number, count: number) => SIDE_Y + 84 + (i + 0.5) * (SIDE_H - 84 - 20) / count;
+/** Each side's colour, as in the callouts below, for its name and its lines; and a brighter one that stays clean when it is
+ *  faint, for its shade. */
+const PEOPLE_COLOR = '#2f6db5', DATA_COLOR = '#a8740f';
+const PEOPLE_SHADE = '#7db4f2', DATA_SHADE = '#fbc94a';
+/** How far an item is from the edge facing the app: staggered, so the lines from it fan out. */
+const sideInset = (i: number) => 24 + (i % 2) * 16;
+const SHADE_BLEED = 14;
+/** One of the two sides it bridges: an area coloured in by hand beside the app, with the side's name (as in the title) over what is in
+ *  it, all set toward the app. */
+const Side: React.FC<{ x: number; name: string; toward: 'left' | 'right'; color: string; shade: string; seed: number; items: React.ReactNode[] }> = ({ x, name, toward, color, shade, seed, items }) => {
+    const row = { position: 'absolute', [toward]: u(32), display: 'flex', alignItems: 'center', whiteSpace: 'nowrap' } as const;
+    return <At x={x} y={SIDE_Y} w={SIDE_W} h={SIDE_H}>
+        {/* It reaches a little past the names, so its uneven edge stays clear of them. */}
+        <At x={-SHADE_BLEED} y={-SHADE_BLEED} w={SIDE_W + 2 * SHADE_BLEED} h={SIDE_H + 2 * SHADE_BLEED}>
+            <SketchShade width={SIDE_W + 2 * SHADE_BLEED} height={SIDE_H + 2 * SHADE_BLEED} color={shade} seed={seed} />
+        </At>
+        <Box component="h2" sx={{ ...row, ...emphasis, m: 0, top: u(26), fontSize: u(34), letterSpacing: '-0.02em', lineHeight: 1.1, color }}>{name}</Box>
+        <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', fontSize: u(WT.body), lineHeight: 1.2, color: INK }}>
+            {items.map((item, i) => <Box component="li" key={i} sx={{
+                ...row, [toward]: u(sideInset(i)), top: u(sideRowY(i, items.length) - SIDE_Y), transform: 'translateY(-50%)', gap: u(10),
+            }}>{item}</Box>)}
+        </Box>
     </At>;
+};
 
 const WhatPage: React.FC = () => {
     const accent = useTheme().palette.primary.main;
-    const fan = 'rgba(0,0,0,0.12)';
-    const iconSx = { fontSize: u(46), display: 'block', flexShrink: 0 };
     return <Box sx={{
         position: 'absolute', inset: 0, transformOrigin: 'top center',
         transform: `scale(${WHAT_SCALE}) translateY(${u(WHAT_SHIFT)})`,
@@ -169,7 +178,7 @@ const WhatPage: React.FC = () => {
                 m: 0, fontSize: u(TYPE.display), fontWeight: 650, letterSpacing: '-0.025em', lineHeight: 1.05, color: INK, textWrap: 'balance',
             }}>
                 Data Formulator{' '}
-                <Box component="span" sx={{ color: MUTED }}>is an interactive agent harness bridging any person × any data</Box>
+                <Box component="span" sx={{ color: MUTED }}>is an <Tagline /></Box>
             </Box>
         </At>
 
@@ -185,31 +194,18 @@ const WhatPage: React.FC = () => {
             </Box>
         </At>
 
-        {/* People and data fan into it: any person, any data. */}
+        {/* Any of the people, through it, to any of the data: a line from each meets at the app. */}
         <svg viewBox={`0 0 ${DW} ${DH}`} width="100%" height="100%" style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}>
-            {PEOPLE.map(([label], i) => {
-                const [x, dy] = personAt(i);
-                return <line key={label} x1={x + 8} y1={ROW_Y + dy} x2={SHOT_X - 8} y2={ROW_Y} stroke={fan} />;
-            })}
-            {CONNECTORS.map(([, label], i) => {
-                const [x, dy] = connectorAt(i);
-                return <line key={label} x1={TRACE_X + TRACE_W + 8} y1={TRACE_ROW_Y} x2={x - 34} y2={TRACE_ROW_Y + dy} stroke={fan} />;
-            })}
+            {PEOPLE.map((label, i) => <line key={label} x1={PEOPLE_X + SIDE_W - sideInset(i) + 7} y1={sideRowY(i, PEOPLE.length)}
+                x2={SHOT_X - 5} y2={ROW_Y} stroke={PEOPLE_COLOR} strokeOpacity={0.3} strokeWidth={1.2} />)}
+            {CONNECTORS.map(([, label], i) => <line key={label} x1={TRACE_X + TRACE_W + 5} y1={ROW_Y}
+                x2={DATA_X + sideInset(i) - 7} y2={sideRowY(i, CONNECTORS.length)} stroke={DATA_COLOR} strokeOpacity={0.35} strokeWidth={1.2} />)}
         </svg>
-        <At x={PEOPLE_X} y={ROW_Y + personAt(0)[1] - 12 - 22 - 60} w={PEOPLE_W - 20} h={60} sx={{ display: 'flex', justifyContent: 'center', color: ink(0.5) }}>
-            <PersonOutlineRoundedIcon sx={{ fontSize: u(60) }} />
-        </At>
-        {PEOPLE.map(([label], i) => {
-            const [x, dy] = personAt(i);
-            return <At key={label} x={x - 220} y={ROW_Y + dy - 12} w={220} h={24} sx={{
-                display: 'flex', alignItems: 'center', justifyContent: 'flex-end', fontSize: u(WT.body), lineHeight: 1.2, color: MUTED, whiteSpace: 'nowrap',
-            }}>{label}</At>;
-        })}
-        {CONNECTORS.map(([type, label], i) => {
-            const [x, dy] = connectorAt(i);
+        <Side x={PEOPLE_X} name="People" toward="right" color={PEOPLE_COLOR} shade={PEOPLE_SHADE} seed={300} items={PEOPLE} />
+        <Side x={DATA_X} name="Data" toward="left" color={DATA_COLOR} shade={DATA_SHADE} seed={700} items={CONNECTORS.map(([type, label]) => {
             const Icon = type ? CONNECTOR_ICON_MAP[type] : PublicRoundedIcon;
-            return <Spot key={label} x={x} y={ROW_Y + dy} label={label}><Icon sx={iconSx} /></Spot>;
-        })}
+            return <><Icon sx={{ fontSize: u(28), flexShrink: 0, color: ink(0.55) }} />{label}</>;
+        })} />
 
         {/* What people see: Data Formulator, with the answer open on its canvas. */}
         <At x={SHOT_X} y={MID_Y} w={SHOT_W} h={SHOT_H}>
@@ -275,7 +271,7 @@ const CoverPage: React.FC = () => {
             Data Formulator
         </Box>
         <Box sx={{ mt: u(24), fontSize: u(36), fontWeight: 500, letterSpacing: '-0.01em', lineHeight: 1.3, color: MUTED }}>
-            An interactive agent harness bridging any person × any data
+            An <Tagline />
         </Box>
         <Box sx={{ mt: u(64), display: 'flex', alignItems: 'center', gap: u(28) }}>
             {qr && <Box component="a" href={REPO} target="_blank" rel="noreferrer" aria-label="Data Formulator on GitHub" sx={{
@@ -425,6 +421,17 @@ const DemoVideo: React.FC<{ src: string }> = ({ src }) => {
         };
     }, []);
 
+    // Scrolled away, it stops talking.
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        const observer = new IntersectionObserver(([entry]) => {
+            if (!entry.isIntersecting && document.fullscreenElement !== video && document.pictureInPictureElement !== video) video.pause();
+        });
+        observer.observe(video);
+        return () => observer.disconnect();
+    }, []);
+
     const captionsOnRef = useRef(captionsOn);
     captionsOnRef.current = captionsOn;
     useEffect(() => {
@@ -480,32 +487,21 @@ const DemoVideo: React.FC<{ src: string }> = ({ src }) => {
     </Box>;
 };
 
-/** The video fills the stage, 16:9, as large as its width or height allows less a small margin. The stage (not the
- *  deck's DW-wide canvas) is the limit, so it grows on wide screens. */
-const VIDEO_MARGIN = 12;
-const VIDEO_WIDTH = `min(calc(100cqw - ${u(2 * VIDEO_MARGIN)}), calc((100cqh - ${u(2 * VIDEO_MARGIN)}) * 16 / 9))`;
-
+/** The video fills its section, edge to edge (the stage, wider than the deck's DW-wide canvas). */
 const NeuripsPage: React.FC = () => {
     const accent = useTheme().palette.primary.main;
-    return <>
-        <Box sx={{
-            position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
-            width: VIDEO_WIDTH, aspectRatio: '16 / 9',
-        }}>
-            <Card sx={{ width: '100%', height: '100%', boxShadow: '0 24px 70px rgba(0,0,0,0.14)' }}>
-                {DEMO_VIDEO
-                    ? <DemoVideo src={DEMO_VIDEO} />
-                    : <Box sx={{
-                        height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: u(18),
-                        bgcolor: FILL,
-                    }}>
-                        <PlayCircleOutlineRoundedIcon sx={{ fontSize: u(96), color: accent }} />
-                        <Heading>A session at NeurIPS</Heading>
-                        <Body>Demo video coming soon.</Body>
-                    </Box>}
-            </Card>
-        </Box>
-    </>;
+    return <Box sx={{ position: 'absolute', top: 0, bottom: 0, left: '50%', transform: 'translateX(-50%)', width: '100cqw' }}>
+        {DEMO_VIDEO
+            ? <DemoVideo src={DEMO_VIDEO} />
+            : <Box sx={{
+                height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: u(18),
+                bgcolor: FILL,
+            }}>
+                <PlayCircleOutlineRoundedIcon sx={{ fontSize: u(96), color: accent }} />
+                <Heading>A session at NeurIPS</Heading>
+                <Body>Demo video coming soon.</Body>
+            </Box>}
+    </Box>;
 };
 
 // ---------------------------------------------------------------- 5. projects
@@ -661,35 +657,90 @@ const ProjectsPage: React.FC = () => {
 
 // ---------------------------------------------------------------- the page
 
-const PAGES: { id: string; label: string; Content: React.FC; header?: boolean; slide?: boolean }[] = [
-    { id: 'cover', label: 'Data Formulator', Content: CoverPage, header: false, slide: true },
-    { id: 'why', label: 'Why', Content: WhyPage, header: false, slide: true },
-    { id: 'what', label: 'What', Content: WhatPage, header: false, slide: true },
-    { id: 'architecture', label: 'Architecture', Content: ArchitecturePage, header: false, slide: true },
-    { id: 'neurips', label: 'NeurIPS demo', Content: NeuripsPage, header: false },
-    { id: 'resources', label: 'Research', Content: ProjectsPage, header: false, slide: true },
+const SECTIONS: { id: string; label: string; Content: React.FC }[] = [
+    { id: 'cover', label: 'Data Formulator', Content: CoverPage },
+    { id: 'why', label: 'Why', Content: WhyPage },
+    { id: 'what', label: 'What', Content: WhatPage },
+    { id: 'architecture', label: 'Architecture', Content: ArchitecturePage },
+    { id: 'neurips', label: 'NeurIPS demo', Content: NeuripsPage },
+    { id: 'resources', label: 'Research', Content: ProjectsPage },
 ];
+/** Room around a section on the screen, and between two for the arrow that joins them. */
+const SECTION_MARGIN = 16, SECTION_GAP = 88;
+/** A section is 16:9 and fits the screen under the nav, whichever way the screen is short. */
+const SECTION_WIDTH = `min(100%, calc((100vh - ${DEV_NAV_HEIGHT + 2 * SECTION_MARGIN}px) * ${WHAT_ASPECT}))`;
+
+/** The hand-drawn arrow from one section to the next, out of sight (within the margins) while a section is centred. */
+const SectionLink: React.FC = () => <Box sx={{ width: 40, height: SECTION_GAP, mx: 'auto' }}>
+    <SketchPointers width={40} height={SECTION_GAP} pointers={[{ from: [20, SECTION_MARGIN + 6], to: [20, SECTION_GAP - SECTION_MARGIN - 4], bend: 3 }]} color={MUTED} />
+</Box>;
+
 export default function DevAboutPage() {
     const { page } = useParams();
-    const navigate = useNavigate();
-    const current = Math.max(0, PAGES.findIndex(p => p.id === page));
-    const { Content } = PAGES[current];
-    useEffect(() => { document.title = `${PAGES[current].label} · About Data Formulator`; }, [current]);
-    // The arrow keys (or a presenter's clicker, which sends page keys) move a page at a time.
+    const { key: visit } = useLocation();
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const sectionRefs = useRef<(HTMLElement | null)[]>([]);
+    // The section at the screen's middle, and the one a key press is on its way to.
+    const currentRef = useRef(0);
+    const targetRef = useRef<number | null>(null);
+
+    // A link to a section opens on it.
+    useLayoutEffect(() => {
+        const index = Math.max(0, SECTIONS.findIndex(section => section.id === page));
+        targetRef.current = null;
+        sectionRefs.current[index]?.scrollIntoView({ block: 'center' });
+    }, [page, visit]);
+
+    // Scrolling keeps the URL and the title on the section in view. The URL is replaced behind the router's back: going
+    // through it would scroll to the section again.
+    useEffect(() => {
+        const scroller = scrollRef.current;
+        if (!scroller) return;
+        const observer = new IntersectionObserver(entries => {
+            const entry = entries.find(e => e.isIntersecting);
+            if (!entry) return;
+            const index = sectionRefs.current.indexOf(entry.target as HTMLElement);
+            currentRef.current = index;
+            if (targetRef.current === index) targetRef.current = null;
+            const { id, label } = SECTIONS[index];
+            document.title = `${label} · About Data Formulator`;
+            const path = index ? `/dev/about/${id}` : '/dev/about';
+            if (window.location.pathname !== path) window.history.replaceState(window.history.state, '', path);
+        }, { root: scroller, rootMargin: '-50% 0px -50% 0px' });
+        sectionRefs.current.forEach(section => section && observer.observe(section));
+        // Scrolling by hand gives up on where a key press was going.
+        const onWheel = () => { targetRef.current = null; };
+        scroller.addEventListener('wheel', onWheel, { passive: true });
+        return () => { observer.disconnect(); scroller.removeEventListener('wheel', onWheel); };
+    }, []);
+
+    // The arrow keys (or a presenter's clicker, which sends page keys) move a section at a time.
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement)?.closest?.('input, textarea, [contenteditable]')) return;
             const step = ['ArrowRight', 'PageDown'].includes(event.key) ? 1 : ['ArrowLeft', 'PageUp'].includes(event.key) ? -1 : 0;
-            const next = current + step;
-            if (step && next >= 0 && next < PAGES.length) {
-                event.preventDefault();
-                navigate(`/dev/about/${PAGES[next].id}`);
-            }
+            if (!step) return;
+            event.preventDefault();
+            const next = (targetRef.current ?? currentRef.current) + step;
+            if (next < 0 || next >= SECTIONS.length) return;
+            targetRef.current = next;
+            const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            sectionRefs.current[next]?.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
         };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-    }, [current, navigate]);
-    return <DesignFrame header={PAGES[current].header !== false} aspectRatio={PAGES[current].slide ? WHAT_ASPECT : undefined}>
-        <Content />
-    </DesignFrame>;
+    }, []);
+
+    return <DesignPage scrollRef={scrollRef} sx={{ scrollSnapType: 'y proximity', scrollPaddingTop: `${DEV_NAV_HEIGHT}px` }}>
+        <Box sx={{ px: 2, py: `${SECTION_MARGIN}px` }}>
+            {SECTIONS.map(({ id, label, Content }, index) => <React.Fragment key={id}>
+                {index > 0 && <SectionLink />}
+                <Box component="section" id={id} aria-label={label} ref={(element: HTMLElement | null) => { sectionRefs.current[index] = element; }}
+                    sx={{ width: SECTION_WIDTH, mx: 'auto', scrollSnapAlign: 'center', boxSizing: 'border-box',
+                        border: `1px solid ${LINE}`, borderRadius: '16px', overflow: 'hidden' }}>
+                    <DesignStage sx={{ width: '100%', aspectRatio: WHAT_ASPECT }}><Content /></DesignStage>
+                </Box>
+            </React.Fragment>)}
+        </Box>
+    </DesignPage>;
 }

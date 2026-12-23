@@ -2,7 +2,7 @@
 // Licensed under the MIT License.
 
 import React, { useEffect, useState } from 'react';
-import { Box, SxProps, Theme, Typography } from '@mui/material';
+import { Box, LinearProgress, SxProps, Theme, Typography } from '@mui/material';
 import { keyframes } from '@mui/system';
 import { weight } from '../app/tokens';
 
@@ -77,11 +77,13 @@ export interface AnvilLoaderProps {
     label?: React.ReactNode;
     /** Optional control shown beside the loading label. */
     action?: React.ReactNode;
+    /** How much is done, 0 to 1, when known; shown as a bar under the label. */
+    progress?: number;
     /** Extra sx applied to the outermost container. */
     sx?: SxProps<Theme>;
 }
 
-export function AnvilLoader({ height = '100vh', label, action, sx }: AnvilLoaderProps) {
+export function AnvilLoader({ height = '100vh', label, action, progress, sx }: AnvilLoaderProps) {
     return (
         <Box sx={{
             display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -110,6 +112,14 @@ export function AnvilLoader({ height = '100vh', label, action, sx }: AnvilLoader
                     )}
                     {action}
                 </Box>
+            )}
+            {progress !== undefined && (
+                <LinearProgress
+                    variant="determinate"
+                    value={Math.round(Math.min(1, Math.max(0, progress)) * 100)}
+                    aria-label={typeof label === 'string' ? label : undefined}
+                    sx={{ width: 240, maxWidth: '80%', height: 3, borderRadius: 1.5 }}
+                />
             )}
         </Box>
     );

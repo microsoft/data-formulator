@@ -80,12 +80,16 @@ export const startNewSession = () => async (dispatch: AppDispatch, getState: Get
     dispatch(dfActions.resetForNewWorkspace({ id: generateWorkspaceId(), displayName: defaultSessionName() }));
 };
 
+/** The latest `openSession`: one it overtook must not end its loading state. */
+let latestOpening = 0;
+
 /**
  * Open a saved session, replacing the current one. Resolves true when it opened;
  * failures are reported to the user and resolve false.
  */
 export const openSession = (sessionId: string, displayName?: string, options: { saveCurrent?: boolean } = {}) =>
     async (dispatch: AppDispatch, getState: GetState): Promise<boolean> => {
+    const opening = ++latestOpening;
     // Loading pauses autosave, so persist recent work in the session being left first.
     // Startup skips this: state restored from browser storage may belong to another tab.
     const state = getState();
@@ -98,7 +102,13 @@ export const openSession = (sessionId: string, displayName?: string, options: { 
     // A tab editing this session saves and steps back before it loads here.
     await claimSession(sessionId);
     try {
-        const result = await loadWorkspace(sessionId);
+        let tableCount = 0;
+        const result = await loadWorkspace(sessionId, (tables, runs) => {
+            tableCount = tables.total;
+            if (opening !== latestOpening || !tables.total) return;
+            dispatch(dfActions.setSessionLoadingProgress({ label: i18n.t('session.openingTables', tables),
+                done: tables.done, total: tables.total + runs }));
+        });
         if (result) {
             // A blank session ("+") is saved only once it holds work; reopened before that (reload, back/forward)
             // it gets the name it was started with, still owned by auto-naming.
@@ -110,11 +120,15 @@ export const openSession = (sessionId: string, displayName?: string, options: { 
             } }));
             if (result.workflowRuns) {
                 // A scheduled run's outputs come from its checkpoint and workspace tables, as for a live run.
-                const { publishWorkflowRun } = await import('../views/WorkflowPanel');
-                for (const [index, run] of result.workflowRuns.entries()) {
-                    try { await publishWorkflowRun(run, sessionId, index === result.workflowRuns.length - 1); }
-                    catch (error) { console.warn('Failed to restore scheduled run outputs:', error); }
-                }
+                const { publishWorkflowRuns } = await import('../views/WorkflowPanel');
+                const total = result.workflowRuns.length;
+                const report = (done: number) => {
+                    if (opening !== latestOpening) return;
+                    dispatch(dfActions.setSessionLoadingProgress({ label: i18n.t('session.openingRuns', { done, total }),
+                        done: tableCount + done, total: tableCount + total }));
+                };
+                report(0);
+                await publishWorkflowRuns(result.workflowRuns, sessionId, report);
             }
             return true;
         }
@@ -130,7 +144,7 @@ export const openSession = (sessionId: string, displayName?: string, options: { 
         }
         return false;
     } finally {
-        dispatch(dfActions.setSessionLoading({ loading: false }));
+        if (opening === latestOpening) dispatch(dfActions.setSessionLoading({ loading: false }));
     }
 };
 

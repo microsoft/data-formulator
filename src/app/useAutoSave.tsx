@@ -22,7 +22,7 @@ const EXCLUDED_FIELDS = new Set([
     'workflowStarting',
     'pendingTableLoads',
     'tablesMissingData',
-    'cleanInProgress', 'sessionLoading', 'sessionLoadingLabel', 'exampleFollowUps',
+    'cleanInProgress', 'sessionLoading', 'sessionLoadingLabel', 'sessionLoadingProgress', 'exampleFollowUps',
     // Starter-questions status is transient (loading/error); the questions
     // themselves are persisted, but the fetch status should reset on reload.
     'starterQuestionsStatus',

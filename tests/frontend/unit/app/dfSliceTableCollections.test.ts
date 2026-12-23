@@ -248,6 +248,7 @@ describe("split table collections", () => {
             unit: "order",
           },
         },
+        inferred: true,
       },
     ]);
     expect(state.inputTables[0].displayId).toBe("Orders by customer");
@@ -293,7 +294,7 @@ describe("split table collections", () => {
     );
 
     expect(state.inputTables[0].displayId).toBe("My orders");
-    expect(state.tableSemantics).toEqual([{ tableId: "orders", fields: {} }]);
+    expect(state.tableSemantics).toEqual([{ tableId: "orders", fields: {}, inferred: true }]);
   });
 
   it("automatically migrates legacy tables when state is loaded", () => {

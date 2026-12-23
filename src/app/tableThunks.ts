@@ -17,7 +17,9 @@ import { Type, mapApiTypeToAppType } from '../data/types';
 import { refineTemporalType } from '../data/utils';
 import { getUrls, CONNECTOR_ACTION_URLS, computeContentHash, SourceTableRef } from './utils';
 import { apiRequest, ApiRequestError } from './apiClient';
-import { DataFormulatorState, dfActions, dfSelectors, fetchColumnStats, fetchFieldSemanticType } from './dfSlice';
+import { DataFormulatorState, dfActions, dfSelectors, fetchColumnStats } from './dfSlice';
+import { inferFieldSemantics } from './semanticInference';
+import { listWorkspaceTables } from './workspaceTables';
 import i18n from '../i18n';
 
 /** Gzip-compress a string into a Blob using the browser's CompressionStream API. */
@@ -45,13 +47,12 @@ export const importExternalTableReference = createAsyncThunk<
                     table_name: reference.displayName, full_copy: true }),
             });
             if (getState().activeWorkspace?.id !== workspaceId) return;
-            const { data: listData } = await apiRequest(getUrls().LIST_TABLES, { method: 'GET' });
-            const workspaceTable = listData.tables.find((table: any) => table.name === data.table_name);
+            const [workspaceTable] = await listWorkspaceTables({ names: [data.table_name] });
             if (!workspaceTable) throw new Error('The imported table is not available yet. Please refresh the workspace.');
             if (getState().activeWorkspace?.id !== workspaceId) return;
             const table = buildDictTableFromWorkspace(workspaceTable, undefined);
             dispatch(dfActions.replaceExternalTableReference({ referenceId, table }));
-            dispatch(fetchFieldSemanticType(table));
+            dispatch(inferFieldSemantics(table));
             dispatch(fetchColumnStats(table));
         } finally {
             if (getState().activeWorkspace?.id === workspaceId) {
@@ -196,8 +197,7 @@ export const loadTable = createAsyncThunk<
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify(ingestBody),
                     });
-                    const { data: listData } = await apiRequest(getUrls().LIST_TABLES, { method: 'GET' });
-                    const wsTable = listData.tables.find((t: any) => t.name === data.table_name);
+                    const [wsTable] = await listWorkspaceTables({ names: [data.table_name] });
                     if (wsTable) {
                         finalTable = buildDictTableFromWorkspace(wsTable, enrichedSource);
                     }
@@ -233,8 +233,7 @@ export const loadTable = createAsyncThunk<
                         method: 'POST',
                         body: formData,
                     });
-                    const { data: listData } = await apiRequest(getUrls().LIST_TABLES, { method: 'GET' });
-                    const wsTable = listData.tables.find((t: any) => t.name === data.table_name);
+                    const [wsTable] = await listWorkspaceTables({ names: [data.table_name] });
                     if (wsTable) {
                         finalTable = buildDictTableFromWorkspace(wsTable, enrichedSource);
                     }
@@ -273,7 +272,7 @@ export const loadTable = createAsyncThunk<
 
         // Dispatch the table into Redux state
         dispatch(dfActions.addTableToStore(finalTable));
-        dispatch(fetchFieldSemanticType(finalTable));
+        dispatch(inferFieldSemantics(finalTable));
         // Workspace-stored tables get backend-computed column stats
         // (distinct/null counts + low-card value lists) for the grid
         // filter popover. Browser-only tables skip this in v1.
@@ -387,7 +386,9 @@ export function buildDictTableFromWorkspace(
         names: wsTable.columns.map((col: any) => col.name),
         metadata: wsTable.columns.reduce((acc: Record<string, any>, col: any) => {
             let colType = convertSqlTypeToAppType(col.type);
-            if (colType === Type.DateTime && Array.isArray(wsTable.sample_rows) && wsTable.sample_rows.length > 0) {
+            if (colType === Type.DateTime && typeof col.date_only === 'boolean') {
+                if (col.date_only) colType = Type.Date;
+            } else if (colType === Type.DateTime && Array.isArray(wsTable.sample_rows) && wsTable.sample_rows.length > 0) {
                 const vals = wsTable.sample_rows.map((r: any) => r[col.name]);
                 colType = refineTemporalType(vals, colType);
             }

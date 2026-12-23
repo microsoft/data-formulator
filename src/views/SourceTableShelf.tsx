@@ -50,6 +50,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { DataFormulatorState, dfActions, dfSelectors } from '../app/dfSlice';
 import { getUrls } from '../app/utils';
 import { apiRequest } from '../app/apiClient';
+import { listWorkspaceTables } from '../app/workspaceTables';
 import { buildDictTableFromWorkspace } from '../app/tableThunks';
 import { DictTable } from '../components/ComponentType';
 import { InlineLoadingStatus } from '../components/FunComponents';
@@ -601,11 +602,11 @@ export const SourceTableShelf: FC<{
         const candidates = inputTables.filter(table => table.source?.type === 'database' && !table.source.importedFrom);
         if (!candidates.length) return;
         let cancelled = false;
-        void apiRequest(getUrls().LIST_TABLES, { method: 'GET', headers: { 'X-Workspace-Id': workspaceId } }).then(({ data }) => {
+        void listWorkspaceTables({ names: candidates.map(table => table.id), sampleRows: 0, workspaceId }).then(tables => {
             if (cancelled) return;
             setImportProvenanceChecked(workspaceId);
             for (const table of candidates) {
-                const listing = (data.tables || []).find((item: any) => item.name === table.id);
+                const listing = tables.find(item => item.name === table.id);
                 if (!listing) continue;
                 const source = buildDictTableFromWorkspace(listing, table.source).source;
                 if (source?.importedFrom) dispatch(dfActions.updateTableSource({ tableId: table.id, source }));

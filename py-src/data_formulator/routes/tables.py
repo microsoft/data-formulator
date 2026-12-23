@@ -497,13 +497,41 @@ def open_workspace():
         raise AppError(ErrorCode.INTERNAL_ERROR, "Failed to open workspace")
 
 
-@tables_bp.route('/list-tables', methods=['GET'])
+_LIST_TABLES_SAMPLE_ROWS = 1000
+
+
+def _date_only_columns(df: pd.DataFrame) -> dict[str, bool]:
+    """Each date-time column, and whether all its values are midnight (so it holds dates)."""
+    result = {}
+    for name in df.columns:
+        if pd.api.types.is_datetime64_any_dtype(df[name].dtype):
+            values = df[name].dropna()
+            result[str(name)] = bool(len(values)) and bool((values == values.dt.normalize()).all())
+    return result
+
+
+@tables_bp.route('/list-tables', methods=['GET', 'POST'])
 def list_tables():
-    """List all tables in the current workspace (datalake)."""
+    """List the tables in the current workspace (datalake).
+
+    A POST body can narrow the answer, which otherwise carries up to 1000 rows of every table:
+    ``names`` (only these tables) and ``sample_rows`` (rows per table; 0 for none).
+    """
+    options = (request.get_json(silent=True) or {}) if request.method == 'POST' else {}
+    names = options.get('names')
+    if names is not None and (not isinstance(names, list) or not all(isinstance(name, str) for name in names)):
+        raise AppError(ErrorCode.INVALID_REQUEST, "names must be a list of table names")
+    sample_limit = options.get('sample_rows', _LIST_TABLES_SAMPLE_ROWS)
+    if not isinstance(sample_limit, int) or isinstance(sample_limit, bool) or sample_limit < 0:
+        raise AppError(ErrorCode.INVALID_REQUEST, "sample_rows must be a non-negative integer")
+    sample_limit = min(sample_limit, _LIST_TABLES_SAMPLE_ROWS)
     try:
         workspace = _get_workspace()
         result = []
+        wanted = None if names is None else set(names)
         for table_name in workspace.list_tables():
+            if wanted is not None and table_name not in wanted:
+                continue
             try:
                 meta = workspace.get_table_metadata(table_name)
                 if meta is None:
@@ -540,15 +568,20 @@ def list_tables():
                         logger.warning("Could not read row count for %s", table_name, exc_info=e)
                         row_count = 0
                 sample_rows = []
-                if row_count > 0:
+                if row_count > 0 and sample_limit > 0:
                     try:
                         if _should_use_duckdb(workspace, table_name):
-                            df = workspace.run_parquet_sql(table_name, "SELECT * FROM {parquet} AS t LIMIT 1000")
+                            df = workspace.run_parquet_sql(table_name, f"SELECT * FROM {{parquet}} AS t LIMIT {_LIST_TABLES_SAMPLE_ROWS}")
                         else:
                             df = workspace.read_data_as_df(table_name)
-                            df = df.head(1000)
+                            df = df.head(_LIST_TABLES_SAMPLE_ROWS)
                         df = _dedup_dataframe_columns(df)
-                        sample_rows = df_to_safe_records(df)
+                        # Judged on more rows than are sent: a few midnights in a row do not make a date-time a date.
+                        date_only = _date_only_columns(df)
+                        for column in columns:
+                            if column["name"] in date_only:
+                                column["date_only"] = date_only[column["name"]]
+                        sample_rows = df_to_safe_records(df.head(sample_limit))
                     except Exception as e:
                         logger.warning("Could not read sample rows for %s", table_name, exc_info=e)
                 source_metadata = _table_metadata_to_source_metadata(meta)

@@ -13,6 +13,12 @@ vi.mock('../../../../src/app/workspaceService', async importOriginal => ({
     updateWorkspaceMeta: vi.fn(() => Promise.resolve()),
 }));
 
+vi.mock('../../../../src/views/WorkflowPanel', () => ({
+    publishWorkflowRuns: vi.fn(async (runs: unknown[], _id: string, onProgress: (done: number) => void) => {
+        runs.forEach((_, index) => onProgress(index + 1));
+    }),
+}));
+
 const makeStore = () => {
     const store = configureStore({
         reducer: dataFormulatorReducer,
@@ -112,8 +118,48 @@ describe('session lifecycle', () => {
         expect(await store.dispatch(openSession('movies'))).toBe(true);
 
         expect(saveWorkspaceState).toHaveBeenCalledOnce();
-        expect(loadWorkspace).toHaveBeenCalledWith('movies');
+        expect(loadWorkspace).toHaveBeenCalledWith('movies', expect.any(Function));
         expect(store.getState().activeWorkspace).toMatchObject({ id: 'movies', displayName: 'Movies' });
+        expect(store.getState().sessionLoading).toBe(false);
+    });
+
+    it('reports how far it is until every scheduled run is in place, then stops loading', async () => {
+        const store = makeStore();
+        vi.mocked(loadWorkspace).mockImplementationOnce(async (_id, onProgress) => {
+            onProgress?.({ done: 1, total: 2 }, 2);
+            onProgress?.({ done: 2, total: 2 }, 2);
+            return { state: {}, displayName: 'Hourly', readOnly: false, workflowRuns: [{ id: 'a' }, { id: 'b' }] };
+        });
+        const seen: string[] = [];
+        store.subscribe(() => {
+            const { sessionLoading, sessionLoadingProgress: progress } = store.getState();
+            const now = `${sessionLoading} ${progress ? `${progress.done}/${progress.total}` : '-'}`;
+            if (seen.at(-1) !== now) seen.push(now);
+        });
+
+        await store.dispatch(openSession('hourly'));
+
+        expect(seen).toEqual(['true -', 'true 1/4', 'true 2/4', 'true 3/4', 'true 4/4', 'false -']);
+    });
+
+    it('keeps loading when a session opened meanwhile overtakes it', async () => {
+        const store = makeStore();
+        let finishFirst!: () => void;
+        let finishSecond!: () => void;
+        const opened = { state: {}, displayName: 'Movies', readOnly: false };
+        vi.mocked(loadWorkspace)
+            .mockImplementationOnce(() => new Promise(resolve => { finishFirst = () => resolve(null); }))
+            .mockImplementationOnce(() => new Promise(resolve => { finishSecond = () => resolve(opened); }));
+        const first = store.dispatch(openSession('first'));
+        await vi.waitFor(() => expect(finishFirst).toBeDefined());
+        const second = store.dispatch(openSession('second'));
+        await vi.waitFor(() => expect(finishSecond).toBeDefined());
+
+        finishFirst();
+        await first;
+        expect(store.getState().sessionLoading).toBe(true);
+        finishSecond();
+        await second;
         expect(store.getState().sessionLoading).toBe(false);
     });
 

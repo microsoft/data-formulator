@@ -45,7 +45,7 @@ const GLYPHS: Record<GlyphKind, React.ReactNode> = {
     // Setup files: a plug with its cord, a puzzle piece, two linked steps.
     connection: <g {...stroke}><path d="M4.375 0.75v3M7.625 0.75v3" /><path d="M2.625 3.75h6.75v2.5L7.5 8.375h-3L2.625 6.25z" />
         <path d="M6 8.375v2.875" /></g>,
-    mcp: <g {...stroke}><path d="M1.625 3.375h2.75v-1.75h2.25v1.75h2.75v2.5h1.5v2.25h-1.5v2.75H1.625z" /></g>,
+    mcp: <g {...stroke}><path d="M1.625 3.125h2.75v-1.75h2.25v1.75h2.75v2.75h1.5v2.25h-1.5v2.75H1.625v-2.75h1.5v-2.25h-1.5z" /></g>,
     workflow: <g {...stroke}><rect x="1.625" y="1.625" width="3.75" height="3" /><rect x="6.625" y="7.375" width="3.75" height="3" />
         <path className="workflow-path" d="M3.5 4.625v4.25h3.125" /></g>,
 };

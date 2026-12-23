@@ -24,7 +24,7 @@ import { mutedChipBg } from '../components/ItemCard';
 import { apiRequest } from '../app/apiClient';
 import { getAgentLanguage } from '../app/utils';
 import { DataFormulatorState } from '../app/dfSlice';
-import { textVar } from '../app/layout';
+import { iconVar, textVar } from '../app/layout';
 import type { ScheduleConfig } from '../components/ComponentType';
 
 export interface WorkflowParameter {
@@ -127,7 +127,10 @@ export const scheduleCadence = (config: Partial<ScheduleConfig>) => {
         : days.length === 7 ? i18n.t('schedule.daily') : days.join() === '0,1,2,3,4' ? i18n.t('schedule.weekdays')
         : days.map(weekdayName).join(', ');
     if (config.every != null && config.unit) {
-        const interval = new Intl.NumberFormat(i18n.language, { style: 'unit', unit: config.unit.slice(0, -1), unitDisplay: 'long' }).format(config.every);
+        const interval = new Intl.NumberFormat(i18n.language, { style: 'unit', unit: config.unit.slice(0, -1), unitDisplay: 'long' })
+            // "Every hour", not "every 1 hour", where the languages say it so.
+            .formatToParts(config.every).filter(part => config.every !== 1 || part.type === 'unit' || !/^(en|es|pt|id)/.test(i18n.language))
+            .map(part => part.value).join('');
         return [i18n.t('schedule.everyInterval', { interval }), days.length < 7 && cadence,
             config.start_time && config.end_time && `${clockTime(config.start_time)} – ${clockTime(config.end_time)}`].filter(Boolean).join(' · ');
     }
@@ -160,26 +163,43 @@ export const availableModel = (modelId: string | undefined, models: { id: string
 
 const shortRunTime = (value: string) => new Date(value).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-/** When a schedule runs next, briefly: the date alone when it runs at its own time on this clock, which the cadence says. */
-const shortNextRun = (nextAt: string, schedule: ScheduleConfig) => {
-    const next = new Date(nextAt);
-    const clock = `${String(next.getHours()).padStart(2, '0')}:${String(next.getMinutes()).padStart(2, '0')}`;
-    return clock === schedule.time ? next.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : shortRunTime(nextAt);
+/** A time for a landing card's one line: the clock alone when it is today. */
+const cardTime = (value: string) => {
+    const date = new Date(value);
+    return date.toDateString() === new Date().toDateString()
+        ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : shortRunTime(value);
 };
 
-/** The schedule line at the bottom of a workflow card: its cadence and when it runs next, or that it is paused. */
-export const ScheduleLine: React.FC<{ schedule: ScheduleConfig; nextAt?: string | null; textOnly?: boolean }> = ({ schedule, nextAt, textOnly }) => {
+/** The line under a workflow on the landing page: its last run (and how it went, unless it simply completed), then the
+ *  next one. A workflow with neither says what it does. */
+export const WorkflowStatusLine: React.FC<{ item: WorkflowLibraryItem; lastRun?: ScheduledRun; nextAt?: string | null; scheduling: boolean }> = ({
+    item, lastRun, nextAt, scheduling }) => {
     const { t } = useTranslation();
-    const paused = schedule.enabled === false;
+    const schedule = scheduling ? item.schedule : undefined;
+    const display = lastRun && lastRun.status !== 'completed' ? runStatusDisplay(lastRun.status) : undefined;
+    const parts = [lastRun && cardTime(lastRun.scheduled_for),
+        schedule && (schedule.enabled === false ? t('schedule.paused') : nextAt ? t('schedule.nextShort', { time: cardTime(nextAt) }) : scheduleCadence(schedule))]
+        .filter(Boolean).join(' · ') || item.overview;
+    return <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}>
+        {schedule && (schedule.enabled === false ? <PauseIcon aria-hidden sx={{ fontSize: iconVar.sm, color: 'warning.main', flexShrink: 0 }} />
+            : <ScheduleOutlinedIcon aria-hidden sx={{ fontSize: iconVar.sm, flexShrink: 0 }} />)}
+        <Typography component="span" noWrap sx={{ fontSize: 'inherit', lineHeight: 'inherit' }}>
+            {display && <Box component="span" sx={{ color: display.color }}>{display.label} · </Box>}{parts}
+        </Typography>
+    </Box>;
+};
+
+/** The schedule line under a workflow's name: when it runs, or that it is paused. */
+export const ScheduleLine: React.FC<{ schedule: ScheduleConfig }> = ({ schedule }) => {
+    const { t } = useTranslation();
     const cadence = scheduleCadence(schedule);
-    const text = paused ? `${t('schedule.paused')} · ${cadence}`
-        : nextAt ? `${cadence} (${t('schedule.nextShort', { time: shortNextRun(nextAt, schedule) })})` : cadence;
-    // Under a card's title, tucked close so the two read as one.
-    if (textOnly) return <Box component="span" data-workflow-schedule sx={{ display: 'block', mt: '-4px', lineHeight: 1.4 }}>{text}</Box>;
-    return <Box data-workflow-schedule sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 0.5, minWidth: 0,
-        fontSize: textVar.xs, lineHeight: 1.7, color: 'text.secondary', '& .MuiSvgIcon-root': { fontSize: 13, flexShrink: 0 } }}>
-        {paused ? <PauseIcon aria-hidden sx={{ color: 'warning.main' }} /> : <ScheduleOutlinedIcon aria-hidden />}
-        <Box component="span" sx={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text}</Box>
+    const paused = schedule.enabled === false;
+    // Within a sentence ("Runs daily at ..."), unless it starts with a day's name ("Runs Mon, Wed at ...").
+    const customDays = !schedule.every && schedule.day_of_month == null && ![5, 7].includes((schedule.weekdays ?? allDays).length);
+    const phrase = customDays ? cadence : cadence.charAt(0).toLocaleLowerCase(i18n.language) + cadence.slice(1);
+    return <Box component="span" data-workflow-schedule sx={{ display: 'flex', alignItems: 'center', gap: 0.5, lineHeight: 1.4 }}>
+        {paused && <PauseIcon aria-hidden sx={{ fontSize: iconVar.sm, color: 'warning.main', flexShrink: 0 }} />}
+        <span>{paused ? `${t('schedule.paused')} · ${cadence}` : t('schedule.runs', { cadence, phrase })}</span>
     </Box>;
 };
 

@@ -124,6 +124,11 @@ def _profile_problem(profile: Any) -> str | None:
     for field in ("about", "links", "suggestions", "sources", "models", "workflows"):
         if not isinstance(profile.get(field) or [], list):
             return f"'{field}' is not a list"
+    for tips in [profile.get("tips"), *(starter.get("tips") for starter in starters)]:
+        if not isinstance(tips or [], list) or not all(
+                isinstance(tip, dict) and all(isinstance(tip.get(key), str) and tip[key].strip() for key in ("text", "prompt"))
+                for tip in tips or []):
+            return "'tips' is not a list of tips, each a 'text' and its 'prompt'"
     if not all(isinstance(item, str) and item.strip() for item in profile.get("models") or []):
         return "'models' is not a list of model ids"
     if not all(isinstance(item, str) and item.startswith("server/") for item in profile.get("workflows") or []):
@@ -426,6 +431,7 @@ def space_frontend_config(space_id: str) -> dict[str, Any]:
             "description": starter.get("description", ""),
             "summary": starter.get("summary", ""),
             "questions": list(starter.get("questions") or []),
+            "tips": list(starter.get("tips") or []),
             "available": bool(file_name) and (content / file_name).is_file(),
             "workspace": f"/api/spaces/{space_id}/starters/{starter.get('id')}",
             "kicker": starter.get("kicker", ""),
@@ -442,6 +448,7 @@ def space_frontend_config(space_id: str) -> dict[str, Any]:
         "badge": profile.get("badge", ""),
         "tagline": profile.get("tagline", ""),
         "suggestions": [str(item) for item in profile.get("suggestions") or []],
+        "tips": list(profile.get("tips") or []),
         "chat_placeholder": profile.get("chat_placeholder", ""),
         "intro": profile.get("intro", ""),
         "about": [str(item) for item in profile.get("about") or []],

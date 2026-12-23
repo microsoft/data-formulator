@@ -19,9 +19,10 @@ import ErrorOutlineIcon from '@mui/icons-material/ErrorOutline';
 import QuestionAnswerOutlinedIcon from '@mui/icons-material/QuestionAnswerOutlined';
 import AltRouteIcon from '@mui/icons-material/AltRoute';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import { ArtifactDeleteButton, ThreadArtifactCard } from './DataThreadCards';
-import { exampleCardButtonSx, exampleCardDescriptionSx, exampleCardSx, exampleCardTitleSx, ItemCard, itemCardGridSx, MetadataCard, MetadataChips, ViewAllButton } from '../components/ItemCard';
-import { readingTypography, sidebarPrimaryActionSx, sidebarRowActionSx, sidebarToolbarSx, ink, paper, weight } from '../app/tokens';
+import { ItemCard, ItemCardAction, MetadataCard, MetadataChips, ViewAllButton } from '../components/ItemCard';
+import { listGroupHeaderSx, readingTypography, sidebarPrimaryActionSx, sidebarRowActionSx, sidebarToolbarSx, ink, paper, weight } from '../app/tokens';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TerminalIcon from '@mui/icons-material/Terminal';
 import CodeIcon from '@mui/icons-material/Code';
@@ -35,7 +36,9 @@ import { handleApiError } from '../app/errorHandler';
 import { getAgentLanguage, getUrls, resolveRecommendedChart } from '../app/utils';
 import { generateUUID } from '../app/identity';
 import { authoredFieldSemantics } from '../app/fieldSemantics';
-import { DataFormulatorState, dfActions, dfSelectors, fetchFieldSemanticType, generateFreshChart } from '../app/dfSlice';
+import { DataFormulatorState, dfActions, dfSelectors, generateFreshChart } from '../app/dfSlice';
+import { inferFieldSemantics } from '../app/semanticInference';
+import { listWorkspaceTables } from '../app/workspaceTables';
 import { store } from '../app/store';
 import { buildDictTableFromWorkspace } from '../app/tableThunks';
 import { applySessionDeletion, type DeletionPlan } from '../app/sessionDeletion';
@@ -52,7 +55,7 @@ import { parseDataOperation } from '../dataOperations/models';
 import { ClarificationPanel, FailedDraftPanel } from './AgentPausePanel';
 import { formatClarificationResponses, normalizeClarifyEvent } from '../app/clarification';
 import ReactMarkdown from 'react-markdown';
-import { CardRuns, RunEntry, RunList, scheduleCadence, ScheduleDraft, scheduleDraftOf, scheduleDraftToSave, scheduleReady, ScheduleLine, WorkflowPage,
+import { CardRuns, RunEntry, RunList, ScheduleDraft, scheduleDraftOf, scheduleDraftToSave, scheduleReady, ScheduleLine, WorkflowPage, WorkflowStatusLine,
     workflowApi as post, WorkflowLibraryItem,
     WorkflowScheduleState, WorkflowSetup, RunInputs, workflowSetupContentSx } from './WorkflowSchedules';
 import { load as loadYaml } from 'js-yaml';
@@ -329,8 +332,60 @@ const workflowChainHead = (runId: string) =>
 const advanceWorkflowChain = (runId: string, nodeId: string) =>
     store.dispatch(dfActions.updateTextTurn({ id: `textTurn-workflow-${runId}`, parentNodeId: nodeId }));
 
-/** Publish a run's state; `startNodeId` is where a newly started run's request follows. */
-export async function publishWorkflowRun(run: Run, workspaceId: string, focus = true, startNodeId?: string) {
+/** Whether the session shows this version of an output already. */
+const outputPublished = (output: NonNullable<Run['outputs']>[number], versions: Record<string, string> | undefined) =>
+    versions?.[output.id] === (output.version || JSON.stringify(output));
+
+const loadsTable = (output: NonNullable<Run['outputs']>[number]) =>
+    output.type === 'tool_result' && ['create_data', 'update_data'].includes(output.tool || '');
+
+/** The workspace tables a run's unpublished outputs loaded. */
+const unpublishedTableNames = (run: Run): string[] => {
+    const versions = store.getState().textTurns.find(turn => turn.id === `textTurn-workflow-${run.id}`)?.workflow?.outputVersions;
+    return [...new Set((run.outputs || []).filter(output => loadsTable(output) && !outputPublished(output, versions))
+        .map(output => JSON.parse(output.stdout || '{}').table_name).filter(name => typeof name === 'string'))];
+};
+
+const MAX_PUBLISH_DRAWS = 8;
+
+/** What runs published together share: the workspace tables they loaded, and whether any changed the session's files. */
+interface PublishBatch { listing?: any[]; filesChanged?: boolean }
+
+/**
+ * Publish the runs a session gathered while it was closed, oldest first, and focus the latest. Their tables are listed
+ * once for all of them, file lists refresh once, and the canvas holds still until the last run: it would otherwise open,
+ * and load, every table and map on the way. `onProgress` hears how many runs are in place, each time the page draws.
+ */
+export async function publishWorkflowRuns(runs: Run[], workspaceId: string, onProgress?: (done: number) => void) {
+    const batch: PublishBatch = {};
+    // Drawing the thread costs more than adding a run to it, so several runs go in between two draws.
+    const runsPerDraw = Math.ceil(runs.length / MAX_PUBLISH_DRAWS);
+    try {
+        batch.listing = await listWorkspaceTables({ names: [...new Set(runs.flatMap(unpublishedTableNames))], workspaceId });
+    } catch (error) { console.warn('Failed to list the tables of scheduled runs:', error); }
+    for (const [index, run] of runs.entries()) {
+        const { activeWorkspace, focusedId, viewMode } = store.getState();
+        if (activeWorkspace?.id !== workspaceId) return;
+        const last = index === runs.length - 1;
+        const publishing = publishWorkflowRun(run, workspaceId, last, undefined, batch)
+            .catch(error => console.warn('Failed to restore scheduled run outputs:', error));
+        // With its tables listed the run is in the store by now; put the focus back before the page draws.
+        if (!last) {
+            store.dispatch(dfActions.setFocused(focusedId));
+            store.dispatch(dfActions.setViewMode(viewMode));
+        }
+        if (batch.listing && !last && (index + 1) % runsPerDraw) continue;
+        await publishing;
+        onProgress?.(index + 1);
+        if (!last) await new Promise(resolve => setTimeout(resolve));
+    }
+    if (batch.filesChanged) notifyWorkspaceFilesChanged();
+}
+
+/** Publish a run's state; `startNodeId` is where a newly started run's request follows, `batch` what it shares with others. */
+export async function publishWorkflowRun(run: Run, workspaceId: string, focus = true, startNodeId?: string, batch?: PublishBatch) {
+    let listing = batch?.listing;
+    const filesChanged = () => { if (batch) batch.filesChanged = true; else notifyWorkspaceFilesChanged(); };
     if (store.getState().activeWorkspace?.id !== workspaceId || deletedWorkflowRuns.has(`${workspaceId}/${run.id}`)) return;
     const turnId = `textTurn-workflow-${run.id}`;
     const existing = store.getState().textTurns.find(turn => turn.id === turnId);
@@ -395,12 +450,14 @@ export async function publishWorkflowRun(run: Run, workspaceId: string, focus = 
         // The server omits chart rows this client already published.
         if (output.type === 'result' && output.content?.result?.content?.rows_omitted && outputVersions[output.id]) continue;
         const version = output.version || JSON.stringify(output);
-        if (outputVersions[output.id] === version) continue;
-        if (output.type === 'tool_result' && ['create_data', 'update_data'].includes(output.tool || '')) {
+        if (outputPublished(output, outputVersions)) continue;
+        if (loadsTable(output)) {
             const metadata = JSON.parse(output.stdout || '{}');
-            const { data } = await apiRequest<{ tables: any[] }>(getUrls().LIST_TABLES, { method: 'GET' });
-            if (store.getState().activeWorkspace?.id !== workspaceId || deletedWorkflowRuns.has(`${workspaceId}/${run.id}`)) return;
-            const workspaceTable = data.tables.find(table => table.name === metadata.table_name);
+            if (!listing) {
+                listing = await listWorkspaceTables({ names: unpublishedTableNames(run), workspaceId });
+                if (store.getState().activeWorkspace?.id !== workspaceId || deletedWorkflowRuns.has(`${workspaceId}/${run.id}`)) return;
+            }
+            const workspaceTable = listing.find(table => table.name === metadata.table_name);
             if (!workspaceTable) throw new Error(i18n.t('workflow.dataUnavailable', { name: metadata.table_name }));
             const table = buildDictTableFromWorkspace(workspaceTable, undefined);
             const existingTable = dfSelectors.getAllTables(store.getState()).find(item => item.id === table.id);
@@ -411,7 +468,7 @@ export async function publishWorkflowRun(run: Run, workspaceId: string, focus = 
             if (Object.keys(declared).length > 0) {
                 store.dispatch(dfActions.applyAuthoredFieldSemantics({ tableId: table.id, fields: declared }));
             }
-            store.dispatch(fetchFieldSemanticType(table));
+            store.dispatch(inferFieldSemantics(table, { reuse: true }));
             const nodeId = `workflow-data-${run.id}-${table.id}`;
             const placed = store.getState().loadedTableNodes.find(node => node.id === nodeId)?.parentNodeId;
             if (placed) {
@@ -427,13 +484,13 @@ export async function publishWorkflowRun(run: Run, workspaceId: string, focus = 
             const plan: DeletionPlan | undefined = JSON.parse(output.stdout || '{}').deleted;
             if (plan) {
                 applySessionDeletion(plan, store.dispatch, () => store.getState());
-                if (plan.files?.length) notifyWorkspaceFilesChanged();
+                if (plan.files?.length) filesChanged();
             }
         } else if (output.type === 'tool_result' && output.tool === 'move_file') {
             const moved: { from?: string; to?: string } | undefined = JSON.parse(output.stdout || '{}').moved;
             if (moved?.from?.startsWith('files/') && moved.to?.startsWith('files/')) {
                 store.dispatch(dfActions.renameFileNodes({ from: moved.from.slice('files/'.length), to: moved.to.slice('files/'.length) }));
-                notifyWorkspaceFilesChanged();
+                filesChanged();
             }
         } else if (output.type === 'tool_result' && FILE_OUTPUT_TOOLS.includes(output.tool || '')) {
             const metadata = JSON.parse(output.stdout || '{}');
@@ -444,7 +501,7 @@ export async function publishWorkflowRun(run: Run, workspaceId: string, focus = 
                 displayName: metadata.display_name || metadata.name, contentHash: metadata.content_hash,
                 parentNodeId: placeOutput(placed), createdAt }));
             if (!placed) advanceWorkflowChain(run.id, `file-${path}`);
-            notifyWorkspaceFilesChanged();
+            filesChanged();
         } else if (output.type === 'result') {
             const tableId = output.content.result.content.virtual.table_name;
             const placed = dfSelectors.getAllTables(store.getState()).find(item => item.id === tableId)?.parentNodeId;
@@ -465,7 +522,7 @@ export async function publishWorkflowRun(run: Run, workspaceId: string, focus = 
             if (Object.keys(semantics).length > 0) {
                 store.dispatch(dfActions.applyAuthoredFieldSemantics({ tableId: table.id, fields: semantics }));
             }
-            store.dispatch(fetchFieldSemanticType(table));
+            store.dispatch(inferFieldSemantics(table, { reuse: true }));
             if (!dfSelectors.getAllCharts(store.getState()).some(item => item.id === chart.id)) store.dispatch(dfActions.addChart(chart));
             if (focus) {
                 store.dispatch(dfActions.setFocused({ type: 'chart', chartId: chart.id }));
@@ -734,8 +791,7 @@ export const WorkflowRunObserver: React.FC = () => {
                         if (!result || (result.readOnly && ++snapshotReloads < 5)) return;
                         store.dispatch(dfActions.loadState({ ...result.state, activeWorkspace: { ...result.state.activeWorkspace,
                             id: workspaceId, displayName: result.displayName, readOnly: result.readOnly } }));
-                        for (const [index, run] of (result.workflowRuns || []).entries())
-                            await publishWorkflowRun(run, workspaceId, index === result.workflowRuns!.length - 1);
+                        await publishWorkflowRuns(result.workflowRuns || [], workspaceId);
                         return;
                     }
                 }
@@ -1297,12 +1353,17 @@ export const workflowEditPrompt = (item: { name: string; path: string }) =>
 
 export const WORKFLOW_AUTHORING_PROMPT = 'Help me create a workflow from our current conversation and data. Suggest a few useful directions for me to choose from before drafting it. Do not save or execute it yet.';
 
+/** The workflows for the landing page to lay out: the user's own, the last to have run first, then those the server shares;
+ *  and the examples. */
+export interface LandingWorkflows { items: WorkflowLibraryItem[]; examples: WorkflowLibraryItem[]; renderCard: (item: WorkflowLibraryItem) => React.ReactNode; onCreate: () => void }
+
+/** The workflow library: the sidebar's panel or, with `landing`, the landing page's section, which `render` lays out.
+ *  A card there opens the workflow's latest result (`hasSession` says which are still there), like the sessions above it; an
+ *  example's sets up a run. */
 export const WorkflowPanel: React.FC<{ onCreateSession: (name: string) => void; onOpenSession?: (id: string) => void | Promise<void>; headerActions?: React.ReactNode;
-    presentation?: 'sidebar' | 'landing';
-    renderLanding?: (content: { examples: React.ReactNode; saved: React.ReactNode; toolbar: React.ReactNode }) => React.ReactNode;
-}> = ({ onCreateSession, onOpenSession, headerActions, presentation = 'sidebar', renderLanding }) => {
+    landing?: { hasSession: (id: string) => boolean; render: (workflows: LandingWorkflows) => React.ReactNode } }>
+    = ({ onCreateSession, onOpenSession, headerActions, landing }) => {
     const { t, i18n } = useTranslation();
-    const landing = presentation === 'landing';
     const globalModels = useSelector((state: DataFormulatorState) => state.globalModels);
     const selectedModelId = useSelector((state: DataFormulatorState) => state.selectedModelId);
     const model = useSelector((state: DataFormulatorState) => [...state.globalModels, ...state.models]
@@ -1491,120 +1552,93 @@ export const WorkflowPanel: React.FC<{ onCreateSession: (name: string) => void; 
         try { await post('run-missed', { id }); } catch (reason) { handleApiError(reason, 'Run missed workflow'); }
         await refresh(true);
     };
-    /** The card's bottom line: its schedule, where this app runs schedules. */
-    const scheduleLineOf = (item: WorkflowLibraryItem) => scheduling && item.schedule
-        ? <ScheduleLine schedule={item.schedule} nextAt={schedules[item.path]?.next_at} /> : null;
-    // On landing cards, where a click runs the workflow; a sidebar card opens the page itself.
-    const scheduleButton = (item: WorkflowLibraryItem, sx: object) => scheduling && <Tooltip title={t('schedule.action')}><span>
-        <IconButton aria-label={t('schedule.actionItem', { name: item.name })} size="small" disabled={!!item.error} sx={sx}
-            onClick={event => { event.stopPropagation(); void edit(item); }}><ScheduleOutlinedIcon /></IconButton></span></Tooltip>;
     const editorRuns = editorItem ? workflowRunsFor(editorItem, () => setEditor(null)) : [];
 
-    const toolbar = <Box sx={{ ...sidebarToolbarSx, flexWrap: 'wrap', ...(landing ? { p: 0, borderBottom: 0, bgcolor: 'transparent' } : {}) }}>
-            <Button variant="outlined" size="small" startIcon={<AddIcon />} disabled={readOnly} sx={sidebarPrimaryActionSx}
+    const toolbar = <Box sx={{ ...sidebarToolbarSx, flexWrap: 'wrap' }}>
+            <Button size="small" disableRipple startIcon={<AddIcon />} disabled={readOnly} sx={sidebarPrimaryActionSx}
                 onClick={createWorkflow}>
                 {t('workflow.new')}
             </Button>
-            {!landing && <Box sx={{ flex: 1 }} />}
+            <Box sx={{ flex: 1 }} />
             <Tooltip title={t('workflow.refresh')}><span><IconButton aria-label={t('workflow.refresh')} size="small" disabled={loading} onClick={() => void refresh()}
                 sx={{ width: 24, height: 24, p: 0, color: 'text.secondary', '&:hover': { color: 'text.primary', bgcolor: 'action.hover' } }}>
                 {loading ? <CircularProgress size={16} /> : <RefreshIcon sx={{ fontSize: iconVar.md }} />}
             </IconButton></span></Tooltip>
         </Box>;
-    const renderGroups = (groupIds: readonly ('demo' | 'user' | 'server' | 'all')[]) => groupIds.map(groupId => {
-            const group = items.filter(item => landing ? (item.origin || 'user') === groupId
-                : true).sort((left, right) => Number((right.origin || 'user') === 'user') - Number((left.origin || 'user') === 'user'));
-            if (groupId === 'server' && !group.length) return null;
-            const label = landing ? groupId === 'demo' ? t('workflow.exampleWorkflows') : groupId === 'user' ? t('workflow.yourWorkflows') : t('workflow.sharedWorkflows')
-                : t('workflow.title');
-            return <Box component="section" aria-label={label} key={groupId} sx={landing ? {
-                minWidth: 0, pt: groupId === 'server' || (!renderLanding && groupId === 'user') ? 1.5 : 0,
-            } : {}}>
-            {landing && (groupId === 'server' || (!renderLanding && groupId === 'user')) && (
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minHeight: 32, mb: 1 }}>
-            <Typography sx={{ flex: 1, fontSize: textVar.sm, color: 'text.secondary', textAlign: 'left' }}>{label}</Typography>
-            {groupId === 'user' && toolbar}
-            </Box>
-            )}
-            {landing && groupId === 'demo' && !model && <Alert severity="info" sx={{ ...listNoticeSx, mb: 1 }}>{t('workflow.selectModelToRun')}</Alert>}
-            <Box id={`workflow-${presentation}-group-${groupId}`} sx={landing ? itemCardGridSx : { mx: 0.75, mt: 1, display: 'grid', gap: 0.75 }}>
-        {!group.length && <Typography sx={{ px: 1, py: 0.75, fontSize: textVar.xs, color: 'text.secondary' }}>
+    // A missed run left no result.
+    const pastRuns = (item: WorkflowLibraryItem) => (schedules[item.path]?.history || []).filter(run => run.status !== 'missed')
+        .sort((left, right) => Date.parse(right.scheduled_for) - Date.parse(left.scheduled_for));
+    const lastRunTime = (item: WorkflowLibraryItem) => Date.parse(workflowRunsFor(item).find(run => run.status !== 'missed')?.time ?? '') || 0;
+    // The user's own workflows, the last to have run first, then those the server shares; the examples apart.
+    const ownItems = items.filter(item => item.origin !== 'demo').sort((left, right) =>
+        Number(left.origin === 'server') - Number(right.origin === 'server') || lastRunTime(right) - lastRunTime(left));
+    const exampleItems = items.filter(item => item.origin === 'demo');
+    const runBlocked = (item: WorkflowLibraryItem) => busy || starting || readOnly || !!item.error;
+    const openSetup = (item: WorkflowLibraryItem) => {
+        setSetupValues(Object.fromEntries((item.parameters || []).map(parameter => [parameter.name,
+            parameter.default ?? (parameter.type === 'boolean' ? false : '')])));
+        setSetupInstructions('');
+        setRunTarget(item);
+    };
+    const library = <Box component="section" aria-label={t('workflow.title')}>
+        {!items.length && <Typography sx={{ px: 1, py: 0.75, fontSize: textVar.xs, color: 'text.secondary' }}>
             {loading ? t('workflow.loading') : t('workflow.empty')}
         </Typography>}
-        {group.map(item => {
-            const origin = item.origin || 'user';
-            const runDisabled = busy || starting || readOnly || !!item.error;
-            const openSetup = () => {
-                setSetupValues(Object.fromEntries((item.parameters || []).map(parameter => [parameter.name,
-                    parameter.default ?? (parameter.type === 'boolean' ? false : '')])));
-                setSetupInstructions('');
-                setRunTarget(item);
-            };
-            if (!landing) {
-                const cardRuns = workflowRunsFor(item);
-                const scheduled = scheduling && item.schedule;
-                return <ItemCard key={item.path} compact title={scheduled ? <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
-                        {item.schedule!.enabled === false ? <PauseIcon aria-hidden sx={{ fontSize: iconVar.sm, color: 'warning.main', flexShrink: 0 }} />
-                            : <ScheduleOutlinedIcon aria-hidden sx={{ fontSize: iconVar.sm, color: 'text.secondary', flexShrink: 0 }} />}
-                        <span>{item.name}</span></Box> : origin === 'demo' ? t('workflow.demoTitle', { name: item.name }) : item.name} openLabel={t('workflow.openItem', { name: item.name })} onOpen={() => void edit(item)}
-                    tooltip={item.error ? undefined : <MetadataCard title={item.name} description={item.overview}>
-                        {!!item.parameters?.length && <MetadataChips items={item.parameters.map(parameter => ({ name: parameter.label || parameter.name }))} />}
-                    </MetadataCard>}
-                    captions={item.error ? [<Box key="error" component="span" sx={{ color: 'error.main' }}>{item.error}</Box>]
-                        : scheduled ? [<ScheduleLine key="schedule" schedule={item.schedule!} nextAt={schedules[item.path]?.next_at} textOnly />] : []}
-                    persistentActions
-                    actions={<>
-                        <Tooltip title={t('workflow.runWorkflow')}><span><IconButton aria-label={t('workflow.runItem', { name: item.name })} size="small" disabled={runDisabled}
-                            sx={sidebarRowActionSx} onClick={openSetup}><PlayArrowIcon /></IconButton></span></Tooltip>
-                    </>}
-                    meta={cardRuns.length > 0 && <CardRuns label={t('workflow.previousRunsOf', { name: item.name })} runs={cardRuns} />} />;
-            }
-            return <Box component="article" key={item.path} sx={{ ...exampleCardSx(runDisabled),
-                ...(!runDisabled ? { '&:hover .workflow-card-icon, &:has(:focus-visible) .workflow-card-icon': { color: 'primary.main' } } : {}),
-                '& .workflow-secondary-action': { opacity: 0 },
-                '&:hover .workflow-secondary-action, &:focus-within .workflow-secondary-action': { opacity: 1 },
-                '@media (hover: none)': { '& .workflow-secondary-action': { opacity: 1 } } }}>
-            <ButtonBase aria-label={t('workflow.runItem', { name: item.name })} disabled={runDisabled} onClick={openSetup}
-                sx={{ ...exampleCardButtonSx, display: 'block', p: 1.5 }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, pr: origin === 'user' ? (scheduling ? 5.5 : 2.5) : 0 }}>
-                    <Box component="span" className="workflow-card-icon" sx={{ display: 'flex', flexShrink: 0, color: 'text.secondary', transition: 'color 120ms ease' }}>
-                        <WorkflowIcon running={false} size={16} color="inherit" showTooltip={false} />
-                    </Box>
-                    <Typography title={item.name} sx={exampleCardTitleSx}>{item.name}</Typography>
-                </Box>
-                {(item.error || item.overview) && <Typography sx={item.error
-                    ? { ...exampleCardDescriptionSx, display: 'block', overflow: 'visible', color: 'error.main' } : exampleCardDescriptionSx}>
-                    {item.error || item.overview}</Typography>}
-                {origin === 'user' && scheduleLineOf(item)}
-            </ButtonBase>
-            {origin === 'user' && <Box className="workflow-secondary-action"
-                sx={{ position: 'absolute', top: 4, right: 32, '& .MuiIconButton-root': { width: 24, height: 24, '& svg': { fontSize: 16 } } }}>
-                {scheduleButton(item, { color: 'text.secondary' })}
-            </Box>}
-            {origin === 'user' && <Box className="workflow-secondary-action" sx={{ position: 'absolute', top: 4, right: 4 }}>
-                <ArtifactDeleteButton label={t('workflow.deleteItem', { name: item.path })} disabled={busy || deletingInstance}
-                    onClick={() => setDeleteTarget(item)} />
-            </Box>}
-        </Box>;
-        })}</Box></Box>;
-        });
-    return <Box sx={{ display: landing ? 'contents' : 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, flex: '0 1 auto', overflow: landing ? 'visible' : 'hidden' }}>
-        {landing && renderLanding ? renderLanding({ examples: renderGroups(['demo']), saved: renderGroups(['user', 'server']), toolbar }) : <>
+        {[{ id: 'recent', title: t('workspace.recent'), shown: ownItems }, { id: 'examples', title: t('workflow.examples'), shown: exampleItems }]
+            .filter(group => group.shown.length > 0).map((group, index) => <Box key={group.id} component="section" aria-label={group.title}>
+        <Typography component="h3" sx={{ ...listGroupHeaderSx, px: 1.25, pt: index === 0 ? 1.25 : 1.5,
+            ...(index === 0 ? {} : { mt: 0.5, borderTop: 1, borderColor: 'divider' }) }}>{group.title}</Typography>
+        <Box>{group.shown.map(item => {
+            const cardRuns = workflowRunsFor(item);
+            const scheduled = scheduling && item.schedule;
+            return <ItemCard key={item.path} compact flat title={item.name} openLabel={t('workflow.openItem', { name: item.name })} onOpen={() => void edit(item)}
+                tooltip={item.error ? undefined : <MetadataCard title={item.name} description={item.overview}>
+                    {!!item.parameters?.length && <MetadataChips items={item.parameters.map(parameter => ({ name: parameter.label || parameter.name }))} />}
+                </MetadataCard>}
+                captions={item.error ? [<Box key="error" component="span" sx={{ color: 'error.main' }}>{item.error}</Box>]
+                    : scheduled ? [<ScheduleLine key="schedule" schedule={item.schedule!} />] : []}
+                persistentActions
+                actions={<>
+                    <Tooltip title={t('workflow.runWorkflow')}><span><IconButton aria-label={t('workflow.runItem', { name: item.name })} size="small" disabled={runBlocked(item)}
+                        sx={{ ...sidebarRowActionSx, color: 'text.secondary', 'article:hover &, &:focus-visible': { color: 'primary.main' } }} onClick={() => openSetup(item)}><PlayArrowIcon /></IconButton></span></Tooltip>
+                </>}
+                meta={cardRuns.length > 0 && <CardRuns label={t('workflow.previousRunsOf', { name: item.name })} runs={cardRuns} />} />;
+        })}</Box>
+        </Box>)}
+    </Box>;
+    const landingCard = (item: WorkflowLibraryItem) => {
+        const past = pastRuns(item);
+        const result = past.map(run => run.session || `scheduled-${run.id}`).find(id => landing?.hasSession(id));
+        return <ItemCard key={item.path} dense title={item.name} openLabel={t('workflow.openItem', { name: item.name })}
+            onOpen={() => {
+                if (result && onOpenSession) void onOpenSession(result);
+                else if (item.origin === 'demo' && !runBlocked(item)) openSetup(item);
+                else void edit(item);
+            }}
+            captions={[item.error ? <Box key="error" component="span" sx={{ color: 'error.main' }}>{item.error}</Box>
+                : <WorkflowStatusLine key="status" item={item} lastRun={past[0]} nextAt={schedules[item.path]?.next_at} scheduling={scheduling} />]}
+            actions={<>
+                <ItemCardAction label={t('workflow.runWorkflow')} icon={<PlayArrowIcon />} disabled={runBlocked(item)} onClick={() => openSetup(item)} />
+                <ItemCardAction label={t('workflow.details')} icon={<InfoOutlinedIcon />} onClick={() => void edit(item)} />
+            </>} />;
+    };
+    return <Box sx={landing ? { display: 'contents' } : { display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, flex: '0 1 auto', overflow: 'hidden' }}>
+        {landing ? landing.render({ items: ownItems, examples: exampleItems,
+            renderCard: landingCard, onCreate: createWorkflow }) : <>
         <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center', px: 1.5, height: 40, minHeight: 40, boxSizing: 'border-box',
-            flexShrink: 0, borderBottom: `1px solid ${ink(0.16)}`, bgcolor: paper(0.76),
-            ...(landing ? { px: 0, borderBottom: 0, bgcolor: 'transparent' } : {}) }}>
-            <Typography component={landing ? 'h2' : 'div'} sx={{ fontSize: landing ? textVar.xl : textVar.md, fontWeight: landing ? weight(400) : weight(600), textAlign: 'left' }}>{landing ? t('workflow.exampleWorkflows') : t('workflow.title')}</Typography>
-            {!landing && <ViewAllButton label={t('workflow.viewAll')} onClick={() => {
-                const first = items.find(item => (item.origin || 'user') === 'user') ?? items[0];
+            flexShrink: 0, borderBottom: `1px solid ${ink(0.16)}`, bgcolor: paper(0.76) }}>
+            <Typography component="div" sx={{ fontSize: textVar.md, fontWeight: weight(600), textAlign: 'left' }}>{t('workflow.title')}</Typography>
+            <ViewAllButton label={t('workflow.viewAll')} onClick={() => {
+                const first = ownItems[0] ?? exampleItems[0];
                 if (first) void edit(first); else createWorkflow();
-            }} />}
+            }} />
             <Box sx={{ flex: 1 }} />
             {headerActions}
         </Box>
-        {!landing && toolbar}
-        <Box sx={{ overflowY: landing ? 'visible' : 'auto', minHeight: 0, pb: 1 }}>
-        {!landing && !model && <Alert severity="info" sx={{ ...listNoticeSx, mx: 0.75, mt: 1 }}>{t('workflow.selectModelToRun')}</Alert>}
-        {renderGroups(landing ? ['demo', 'user', 'server'] : ['all'])}
+        {toolbar}
+        <Box sx={{ overflowY: 'auto', minHeight: 0, pb: 1 }}>
+        {!model && <Alert severity="info" sx={{ ...listNoticeSx, mx: 0.75, mt: 1 }}>{t('workflow.selectModelToRun')}</Alert>}
+        {library}
         </Box>
         </>}
 
@@ -1680,15 +1714,12 @@ export const WorkflowPanel: React.FC<{ onCreateSession: (name: string) => void; 
         {editor && <ListDetailDialog title={t('workflow.title')} listLabel={t('workflow.list')} createLabel={t('workflow.new')} busy={saving} onClose={() => setEditor(null)} fillHeight
             selectedKey={editor.creating ? null : editor.source ?? null}
             onSelect={key => { const item = items.find(candidate => candidate.path === key); if (item) void edit(item, editor.view); else createWorkflow(); }}
-            items={[...items].sort((left, right) => Number((right.origin || 'user') === 'user') - Number((left.origin || 'user') === 'user'))
-                .map(item => ({ key: item.path, primary: item.origin === 'demo' ? t('workflow.demoTitle', { name: item.name }) : item.name,
-                    // The file's name belongs to the source view; a demo says so in its title, and the list says when a workflow runs.
+            items={[...ownItems, ...exampleItems]
+                .map(item => ({ key: item.path, primary: item.name,
+                    group: item.origin === 'demo' ? t('workflow.examples') : t('workspace.recent'),
+                    // The file's name belongs to the source view; the list says when a workflow runs.
                     secondary: item.origin === 'server' ? t('workflow.sharedBadge')
-                        : scheduling && item.schedule ? <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5,
-                            '& .MuiSvgIcon-root': { fontSize: 13, flexShrink: 0 } }}>
-                            {item.schedule.enabled === false ? <PauseIcon aria-hidden sx={{ color: 'warning.main' }} /> : <ScheduleOutlinedIcon aria-hidden />}
-                            {item.schedule.enabled === false ? `${t('schedule.paused')} · ${scheduleCadence(item.schedule)}` : scheduleCadence(item.schedule)}
-                        </Box> : undefined }))}
+                        : scheduling && item.schedule ? <ScheduleLine schedule={item.schedule} /> : undefined }))}
             footer={<>
                 {!editor.creating && (editorItem?.origin || 'user') === 'user' && editorItem && <Button color="error"
                     aria-label={t('workflow.deleteItem', { name: editorItem.path })} disabled={saving || busy || deletingInstance} sx={{ mr: 'auto' }}

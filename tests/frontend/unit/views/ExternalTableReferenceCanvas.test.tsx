@@ -382,7 +382,7 @@ it('recovers saved import provenance from workspace metadata and preserves it on
     await waitFor(() => expect(dfSelectors.getAllTables(store.getState())[0].source?.importedFrom).toEqual({
         connectorId: reference.connectorId, tableKey: reference.tableKey,
     }));
-    expect(apiRequest).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ headers: { 'X-Workspace-Id': 'imports' } }));
+    expect(apiRequest).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ headers: expect.objectContaining({ 'X-Workspace-Id': 'imports' }) }));
     expect(dfSelectors.getAllTables(store.getState())[0].source?.autoRefresh).toBe(true);
     view.unmount();
     store.dispatch(dfActions.loadState(store.getState()));

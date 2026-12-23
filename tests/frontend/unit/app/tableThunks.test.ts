@@ -34,7 +34,7 @@ describe('importExternalTableReference', () => {
         }[url] }) as any);
         await store.dispatch(importExternalTableReference('external:sales'));
         await vi.waitFor(() => expect(store.getState().tableSemantics).toEqual([
-            { tableId: 'sales', fields: { year: { semanticType: 'Year' } } }]));
+            { tableId: 'sales', fields: { year: { semanticType: 'Year' } }, inferred: true }]));
     });
 });
 

@@ -11,6 +11,10 @@ share:
   hashtags: "#NeurIPS2026"
 tagline: Explore 40 years of NeurIPS papers with AI.
 chat_placeholder: Ask about NeurIPS papers, topics and where their authors work…
+# Tips shown under the chat box after those of the dataset in the tab.
+tips:
+  - text: Your agent can combine datasets, such as Microsoft's papers with all of NeurIPS, and compare them.
+    prompt: Which topics does Microsoft publish on more than NeurIPS as a whole?
 release: "2026-11"
 workspace_collapsed: true
 # Where its data comes from: the datasets' tables, extracted on install into the release's data/ folder and offered
@@ -94,15 +98,18 @@ starters:
       given on neurips.cc, and each poster's city, session, local time and position.
     file: neurips-2026.zip
     questions:
-      - >-
-        What is NeurIPS 2026 about? Compare the topic areas authors chose, show which areas have the
-        most orals and spotlights, and find the subareas that grew most since 2025.
-      - >-
-        Where do NeurIPS 2026 authors work? Map papers by the country of their authors' institutions,
-        compare universities and companies, and show which organizations have the most papers.
-      - >-
-        Plan a visit: which poster sessions in Sydney have the most papers on language models and
-        agents, and when are they?
+      - What is NeurIPS 2026 about?
+      - Where do NeurIPS 2026 authors work?
+      - When are the posters on language models and agents?
+      - Which topics have the most orals and spotlights?
+      - Which universities have the most NeurIPS 2026 papers?
+      - How do the topics differ between Sydney, Atlanta and Paris?
+      - Which countries write papers together most often?
+    tips:
+      - text: "Your agent can help plan your visit: posters on a topic you like, with their city, day and time."
+        prompt: Which posters on reinforcement learning can I see in Sydney?
+      - text: Your agent can build an interactive dashboard, such as this year's papers by topic and country.
+        prompt: Build a dashboard of NeurIPS 2026 papers by topic and country.
     stories:
       - id: this-year
         label: NeurIPS 2026
@@ -165,15 +172,16 @@ starters:
       authors chose (2023 on) and an AI model's topic from the same list for every year.
     file: neurips-history.zip
     questions:
-      - >-
-        How has NeurIPS grown? Show papers per year since 1987, authors per paper, and the share of
-        papers with authors from companies.
-      - >-
-        Which ideas rose and fell? Track words in titles such as kernel, Bayesian, deep, transformer,
-        diffusion and language model, and the topic areas over time.
-      - >-
-        How has the geography of NeurIPS changed? Compare the share of papers with authors in the US,
-        China and Europe since 2000.
+      - How has NeurIPS grown?
+      - Which ideas rose and fell?
+      - How has the geography of NeurIPS changed?
+      - Which NeurIPS papers are cited the most?
+      - Which institutions led NeurIPS in each decade?
+      - How has the number of authors per paper grown?
+      - When did language models take off at NeurIPS?
+    tips:
+      - text: Your agent can write up its findings as a short report with charts, such as how NeurIPS has grown.
+        prompt: Write a short report on how NeurIPS has changed since 1987.
     stories:
       - id: since-1987
         label: NeurIPS since 1987
@@ -236,14 +244,16 @@ starters:
       GitHub, LinkedIn, ...), which the organizations table groups.
     file: microsoft.zip
     questions:
-      - >-
-        How many NeurIPS 2026 papers have Microsoft authors? Break them down by Microsoft lab and
-        topic, and list their poster sessions by city and day.
-      - >-
-        Who does Microsoft write NeurIPS papers with? Show the universities and companies that
-        co-author with Microsoft most, and where they are.
-      - >-
-        How has Microsoft's presence at NeurIPS changed since 2000?
+      - How many NeurIPS 2026 papers have Microsoft authors?
+      - Who does Microsoft write NeurIPS papers with?
+      - How has Microsoft's presence at NeurIPS changed since 2000?
+      - Which topics does Microsoft publish on most?
+      - What are Microsoft's most cited NeurIPS papers?
+      - Which Microsoft labs publish the most at NeurIPS?
+      - Which Microsoft papers are orals or spotlights in 2026?
+    tips:
+      - text: Your agent can build an interactive dashboard, such as Microsoft's papers by lab and topic.
+        prompt: Build a dashboard of Microsoft's NeurIPS papers by lab and topic.
     stories:
       - id: microsoft-at-neurips
         label: Microsoft at NeurIPS

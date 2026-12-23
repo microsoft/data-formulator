@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useId, useRef, useState, useCallback, useMemo } from 'react';
 import '../scss/App.scss';
 
 import { useDispatch, useSelector } from "react-redux"; /* code change */
@@ -27,13 +27,13 @@ import {
     alpha,
     Backdrop,
     Link,
-    Select,
-    MenuItem,
     Alert,
     Tabs,
     Tab,
+    CircularProgress,
+    Skeleton,
 } from '@mui/material';
-import { borderColor, canvasPattern, cardRadius, ink, metaText, radius, transition, paper, weight } from '../app/tokens';
+import { borderColor, canvasPattern, cardRadius, metaText, radius, transition, paper, weight } from '../app/tokens';
 import { inkColor } from '../app/look';
 
 
@@ -68,16 +68,15 @@ import { ReportView } from './ReportView';
 import { CanvasChromeContext } from './CanvasHeader';
 import { CanvasTabs } from './CanvasTabs';
 import { DataSourceSidebar } from './DataSourceSidebar';
-import { SessionsDialog } from './AllSessions';
+import { cardDate, latestRuns, sessionCardTitle, SessionsDialog, SessionSortButton, sessionTimeFor, sortSessions, type SessionSortKey } from './AllSessions';
 import GitHubIcon from '@mui/icons-material/GitHub';
 import { ExampleSession, exampleSessions, ExampleSessionCard, fetchExampleSessions, usePublishedExamples } from './ExampleSessions';
 import { WorkflowPanel, WorkflowRunObserver } from './WorkflowPanel';
 import { SpaceLanding } from '../spaces/SpaceLanding';
-import { SpaceDatasetTabs, inSentence } from '../spaces/SpaceDatasetTabs';
-import { SPACE_COLUMN, SPACE_PAGE, SPACE_CHAT_CENTRE } from '../spaces/layout';
+import { SpaceDatasetTabs } from '../spaces/SpaceDatasetTabs';
+import { SPACE_COLUMN, SPACE_CHAT_CENTRE } from '../spaces/layout';
 import { SPACE_ID } from '../app/space';
 import type { SpaceStarter, SpaceStory } from '../spaces/types';
-import { listWorkflowLibrary } from './WorkflowSchedules';
 import { useDataRefresh, useDerivedTableRefresh } from '../app/useDataRefresh';
 import { Trans, useTranslation } from 'react-i18next';
 import { fetchWithIdentity, getUrls, CONNECTOR_URLS } from '../app/utils';
@@ -88,15 +87,15 @@ import type { WorkspaceSummary } from '../app/workspaceService';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import { AppDispatch, store } from '../app/store';
 import { generateWorkspaceId, ensureActiveWorkspace, openSession } from '../app/sessionThunks';
-import { cardSectionTitleSx, ItemCard, ItemCardAction, itemCardGridSx, StarAction, useItemCardGridColumns } from '../components/ItemCard';
+import { CappedCardGrid, cardSectionTitleSx, ItemCard, ItemCardAction, denseCardGridSx, StarAction, useDenseCardGridColumns } from '../components/ItemCard';
 import IconButton from '@mui/material/IconButton';
 import DeleteIcon from '@mui/icons-material/Delete';
 import DownloadIcon from '@mui/icons-material/Download';
+import AddIcon from '@mui/icons-material/Add';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
-import { WormholeReceiveIcon, WormholeSendIcon } from '../icons';
+import { WORMHOLE_RECEIVE_COLOR, WormholeReceiveIcon, WormholeSendIcon } from '../icons';
 import { requestWormholeDialog } from '../app/wormholeService';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
-import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import Dialog from '@mui/material/Dialog';
 import DialogTitle from '@mui/material/DialogTitle';
 import DialogContent from '@mui/material/DialogContent';
@@ -106,13 +105,15 @@ import DialogActions from '@mui/material/DialogActions';
 const CANVAS_TRANSITION_MS = 140;
 /** A thread-pane drag at least this far moves a whole column in its direction. */
 const DRAG_INTENT_PX = 24;
-const INITIAL_SESSION_COUNT = 12;
+/** Puts the chat box a little above the page's middle, where it looks centred under the large title: half the page would
+ *  be 50vh, less what is above it (44px of app bar and margin), the gap over the box (36px) and half of the box (66px),
+ *  plus 24px, as the page's middle is lower than the window's. */
+const HERO_TITLE_HEIGHT = 'calc(45vh - 122px)';
+/** The first screen is the chat's: the sessions only peek in at its foot, by 72px (their heading and the top of the first
+ *  cards), after 44px of app bar and margin and the 40px gap over the heading. */
+const HERO_HEIGHT = 'calc(100vh - 156px)';
 const homeSessionGroupHeaderSx = { m: 0, mb: 1, textAlign: 'left', fontWeight: weight(600), color: 'text.secondary',
     ...metaText({ fontSize: textVar.xs, textTransform: 'uppercase', letterSpacing: '0.04em' }) } as const;
-
-const homeSectionTitleSx = cardSectionTitleSx;
-
-type LibraryTab = 'sessions' | 'workflows';
 
 /** A heart in a space's title ("Lattice ❤ Data Formulator"): a small, muted pixel heart, not a full-size emoji. */
 const TITLE_HEART = /(❤️|❤|♥)/u;
@@ -129,32 +130,42 @@ const TitleHeart: React.FC = () => (
 const withTitleHearts = (line: string) => line.split(TITLE_HEART).map((part, index) =>
     TITLE_HEART.test(part) ? <TitleHeart key={index} /> : part);
 
-/** The landing page's saved-item tabs. Tab state lives here so switching re-renders only this section. */
-const LandingLibrary: React.FC<{ sessionsToolbar: React.ReactNode; sessions: React.ReactNode;
-    workflowsToolbar: React.ReactNode; workflows: React.ReactNode; showWorkflows?: boolean }>
-    = ({ sessionsToolbar, sessions, workflowsToolbar, workflows, showWorkflows = true }) => {
+/** The sessions on the landing page and on a space's: a heading with what can bring one in, then the user's own groups
+ *  and (on the landing page) the examples. A
+ *  group with nothing in it is left out, so the examples lead while the user has no sessions. The first group goes
+ *  straight under the heading, which takes its `heading` if it has one, instead of a title of its own. While the list is
+ *  `loading`, a spinner by the heading says so, over placeholder cards when there are no groups to show yet. */
+interface SessionGroup { id: string; title: string; heading?: string; empty: boolean; content: () => React.ReactNode }
+export const LandingSessions: React.FC<{ title?: string; titleAction?: React.ReactNode; actions?: React.ReactNode; groups: SessionGroup[]; loading?: boolean }>
+    = ({ title, titleAction, actions, groups, loading = false }) => {
     const { t } = useTranslation();
-    const [tab, setTab] = useState<LibraryTab>('sessions');
-    return <>
-        {/* Neutral tabs and buttons, in the app bar's greys rather than the accent colour. */}
-        <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 1, mt: 4, mb: 1.5, borderBottom: 1, borderColor: 'divider',
-            '& .MuiButton-outlined': { color: 'text.secondary', borderColor: borderColor.view, '&:hover': { color: 'text.primary', borderColor: borderColor.view, bgcolor: ink(0.04) } } }}>
-            <Tabs value={tab} onChange={(_, value) => setTab(value)} aria-label="Saved items"
-                slotProps={{ indicator: { sx: { bgcolor: 'text.primary', transition: 'left 120ms ease, width 120ms ease' } } }}
-                sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40, minWidth: 0, px: 1, fontSize: textVar.md, fontWeight: weight(400),
-                    textTransform: 'none', color: 'text.secondary', '&:hover': { color: 'text.primary' },
-                    '&.Mui-selected': { color: 'text.primary' } },
-                    '& .MuiTouchRipple-root': { display: 'none' } }}>
-                <Tab id="home-sessions-tab" value="sessions" label={t('workspace.yourSessions')} aria-controls="home-sessions-panel" />
-                {showWorkflows && <Tab id="home-workflows-tab" value="workflows" label={t('workspace.yourWorkflows', { defaultValue: 'Your workflows' })} aria-controls="home-workflows-panel" />}
-            </Tabs>
-            <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 1, py: 0.5 }}>
-                {tab === 'workflows' ? workflowsToolbar : sessionsToolbar}
-            </Box>
+    const shown = groups.filter(group => !group.empty);
+    const [placeholderRef, placeholders] = useDenseCardGridColumns();
+    const headingId = useId();
+    return <Box component="section" aria-labelledby={headingId} sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', columnGap: 2, mb: -1.5 }}>
+            <Typography id={headingId} component="h2" sx={{ ...cardSectionTitleSx, fontSize: textVar.lg, mb: 0 }}>{shown[0]?.heading ?? title ?? t('workspace.sessions')}</Typography>
+            {titleAction}
+            {loading && <CircularProgress size={12} thickness={5} aria-label={t('workspace.loadingSessions')} sx={{ ml: -1, color: 'text.disabled' }} />}
+            {/* Quiet text actions, like the "Add data" row's. */}
+            {actions && <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', gap: 2,
+                '& .MuiButton-root': { p: 0, minWidth: 0, minHeight: 0, gap: 0.25, fontSize: textVar.sm, fontWeight: weight(400), lineHeight: 1.4, textTransform: 'none',
+                    whiteSpace: 'nowrap', color: 'text.secondary', '&:hover': { bgcolor: 'transparent', color: 'primary.main' } },
+                '& .MuiButton-startIcon': { m: 0, '& > *:nth-of-type(1)': { fontSize: iconVar.md } } }}>
+                {actions}
+            </Box>}
         </Box>
-        <Box role="tabpanel" id="home-sessions-panel" aria-labelledby="home-sessions-tab" hidden={tab !== 'sessions'}>{sessions}</Box>
-        {showWorkflows && <Box role="tabpanel" id="home-workflows-panel" aria-labelledby="home-workflows-tab" hidden={tab !== 'workflows'}>{workflows}</Box>}
-    </>;
+        {shown.map((group, index) => <Box key={group.id} component="section" aria-label={group.title}>
+            {index > 0 && <Typography component="h3" sx={homeSessionGroupHeaderSx}>{group.title}</Typography>}
+            {group.content()}
+        </Box>)}
+        {loading && !shown.length && <Box ref={placeholderRef} aria-hidden sx={denseCardGridSx}>
+            {Array.from({ length: placeholders }, (_, card) => <Box key={card} sx={{ px: 1.5, py: 1, border: '1px solid', borderColor: borderColor.card, borderRadius: 1, bgcolor: 'background.paper' }}>
+                <Skeleton variant="text" width="70%" sx={{ fontSize: textVar.md, lineHeight: 1.4 }} />
+                <Skeleton variant="text" width="40%" sx={{ fontSize: textVar.xs, lineHeight: 1.5 }} />
+            </Box>)}
+        </Box>}
+    </Box>;
 };
 
 export const DataFormulatorFC = ({ }) => {
@@ -174,12 +185,15 @@ export const DataFormulatorFC = ({ }) => {
     const appName = getToolName(serverConfig.APP_NAME);
     // In a space (/space/<id>), the landing page is the standard one filled in from its profile (design-docs/69).
     const space = serverConfig.SPACE;
-    // The dataset shown in a space's tabs, which its "Show me your analysis of …" chip names.
+    // The dataset shown in a space's tabs, whose questions the chat's tips offer.
     const [spaceDataset, setSpaceDataset] = useState<SpaceStarter>();
     // A space's headline may break into lines ("\n" in its profile); the longest line sets the size.
     const headingLines = (space ? space.headline || space.name : appName).split('\n').map(line => line.trim()).filter(Boolean);
     // A space's title stays a little narrower than its chat box.
-    const headingSize = Math.max(32, Math.min(space ? 52 : 76, (space ? 70 : 76) * Math.sqrt(15 / Math.max(1, ...headingLines.map(line => line.length)))));
+    const headingLength = Math.max(1, ...headingLines.map(line => line.length));
+    const headingSize = Math.max(32, Math.min(space ? 52 : 76, (space ? 70 : 76) * Math.sqrt(15 / headingLength)));
+    // Beside a space's logo there is less room: 40px up to 20 characters ("NeurIPS in"), smaller for a longer name.
+    const lockupHeadingSize = Math.max(28, Math.min(40, 40 * Math.sqrt(20 / headingLength)));
     const identityKey = useSelector((state: DataFormulatorState) => `${state.identity.type}:${state.identity.id}`);
     const theme = useTheme();
 
@@ -216,16 +230,6 @@ export const DataFormulatorFC = ({ }) => {
         refreshPageConnectors();
     }, [refreshPageConnectors, identityKey]);
 
-    // What the user already has, so landing quick actions can suggest the next step.
-    const [userWorkflows, setUserWorkflows] = useState({ any: false, scheduled: false });
-    useEffect(() => {
-        if (inSession || !workflowsAvailable) return;
-        listWorkflowLibrary().then(items => {
-            const own = items.filter(item => (item.origin || 'user') === 'user');
-            setUserWorkflows({ any: own.length > 0, scheduled: own.some(item => item.schedule) });
-        }).catch(() => setUserWorkflows({ any: false, scheduled: false }));
-    }, [inSession, identityKey, workflowsAvailable]);
-
     // ── Demo sessions (loaded from manifest, fallback to hardcoded) ─────
     const [demoSessions, setDemoSessions] = useState<ExampleSession[]>(exampleSessions);
     useEffect(() => {
@@ -236,9 +240,11 @@ export const DataFormulatorFC = ({ }) => {
 
     // ── Workspace list (shown on landing page) ────────────────────
     const [savedWorkspaces, setSavedWorkspaces] = useState<WorkspaceSummary[]>([]);
+    const [sessionsLoaded, setSessionsLoaded] = useState(false);
+    // Also when the landing page comes back from a session, over the list it already has.
+    const [sessionsLoading, setSessionsLoading] = useState(true);
     const [allSessionsOpen, setAllSessionsOpen] = useState(false);
     const [allSessionsStarredOnly, setAllSessionsStarredOnly] = useState(false);
-    const [starredGridRef, starredGridColumns] = useItemCardGridColumns();
     const [confirmDeleteWs, setConfirmDeleteWs] = useState<string | null>(null);
 
     // Inline rename: which card's title is currently being edited, and
@@ -247,21 +253,18 @@ export const DataFormulatorFC = ({ }) => {
     const [renamingWs, setRenamingWs] = useState<string | null>(null);
     const [renameDraft, setRenameDraft] = useState<string>('');
 
-    // Sort key for the saved-workspaces grid. Default is creation time
-    // so the user's chronological list of work doesn't shuffle every
-    // time a workspace is touched.
-    type WsSortKey = 'created_desc' | 'created_asc' | 'updated_desc' | 'name_asc';
-    const [wsSort, setWsSort] = useState<WsSortKey>('created_desc');
-
     const fetchWorkspaces = useCallback(async () => {
         try {
             const sessions = await listWorkspaces();
             setSavedWorkspaces(sessions);
         } catch { /* workspace list is best-effort on landing page */ }
+        setSessionsLoaded(true);
+        setSessionsLoading(false);
     }, []);
 
     useEffect(() => {
         if (!inSession) {
+            setSessionsLoading(true);
             fetchWorkspaces();
             const refresh = () => { if (document.visibilityState === 'visible') void fetchWorkspaces(); };
             document.addEventListener('visibilitychange', refresh);
@@ -380,48 +383,30 @@ export const DataFormulatorFC = ({ }) => {
         if (importRef.current) importRef.current.value = '';
     }, [dispatch, t]);
 
-    // Sorted view of saved workspaces. We don't mutate the underlying
-    // list (the backend's response is the source of truth); we just
-    // produce a re-ordered copy for rendering.
-    const sortedSavedWorkspaces = useMemo(() => {
-        const cmpDate = (a: string | null | undefined, b: string | null | undefined): number => {
-            // Missing timestamps sort last regardless of direction so
-            // legacy entries don't dominate either end of the list.
-            if (!a && !b) return 0;
-            if (!a) return 1;
-            if (!b) return -1;
-            return a.localeCompare(b);
-        };
-        const copy = [...savedWorkspaces];
-        switch (wsSort) {
-            case 'created_desc':
-                return copy.sort((a, b) => cmpDate(b.created_at, a.created_at));
-            case 'created_asc':
-                return copy.sort((a, b) => cmpDate(a.created_at, b.created_at));
-            case 'updated_desc':
-                return copy.sort((a, b) => cmpDate(b.saved_at, a.saved_at));
-            case 'name_asc':
-                return copy.sort((a, b) =>
-                    (a.display_name || '').localeCompare(b.display_name || ''),
-                );
-            default:
-                return copy;
-        }
-    }, [savedWorkspaces, wsSort]);
+    // Last saved first unless the user picks another order, so the session to resume leads.
+    const [sessionSort, setSessionSort] = useState<SessionSortKey>('updated_desc');
+    const sortedSavedWorkspaces = useMemo(() => sortSessions(savedWorkspaces, sessionSort), [savedWorkspaces, sessionSort]);
     const starredSavedWorkspaces = useMemo(() => sortedSavedWorkspaces.filter(w => w.starred), [sortedSavedWorkspaces]);
+    // A workflow's runs are under Workflows, and in the full list; without that section (in a space), its latest run stays here.
+    const workflowSection = workflowsAvailable && !space;
+    const recentWorkspaces = useMemo(() => workflowSection
+        ? sortedSavedWorkspaces.filter(session => listedAsSession(session) || session.scheduled_run?.forked)
+        : latestRuns(sortedSavedWorkspaces), [sortedSavedWorkspaces, workflowSection]);
     const publishedExamples = usePublishedExamples(!inSession);
 
-    const workspaceCard = (w: WorkspaceSummary, onOpened?: () => void) =>
-        <ItemCard key={w.id} title={w.display_name} starred={w.starred} onOpen={() => { onOpened?.(); void handleOpenWorkspace(w.id, w.display_name); }}
+    // A card says the time its list is sorted by.
+    const workspaceCard = (w: WorkspaceSummary, sort: SessionSortKey, onOpened?: () => void) => {
+        const workflowRun = w.scheduled_run?.forked ? undefined : w.scheduled_run;
+        const time = sessionTimeFor(sort)(w);
+        const saved = time && cardDate(time);
+        return <ItemCard key={w.id} dense title={sessionCardTitle(w)} starred={w.starred} onOpen={() => { onOpened?.(); void handleOpenWorkspace(w.id, w.display_name); }}
             rename={renamingWs === w.id ? { value: renameDraft, label: t('workspace.rename'), onChange: setRenameDraft,
                 onCommit: commitRenameWorkspace, onCancel: cancelRenameWorkspace } : undefined}
-            captions={[
-                w.scheduled_run && !w.scheduled_run.forked && <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, color: 'text.secondary', mt: 0.5 }}
-                    title={`${w.scheduled_run.scheduleName}: ${new Date(w.scheduled_run.scheduledFor).toLocaleString()}`}>
-                    <ScheduleOutlinedIcon sx={{ fontSize: iconVar.sm }} />Scheduled run
-                </Box>,
-                w.saved_at && new Date(w.saved_at).toLocaleString(),
-            ]}
+            captions={[workflowRun ? <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}
+                title={`${w.display_name}: ${new Date(workflowRun.scheduledFor).toLocaleString()}`}>
+                <ScheduleOutlinedIcon aria-hidden sx={{ fontSize: iconVar.sm, flexShrink: 0 }} />
+                {[t('workflow.fallbackName'), saved].filter(Boolean).join(' · ')}
+            </Box> : saved]}
             actions={w.read_only ? undefined : <>
                 <StarAction starred={!!w.starred} onToggle={() => void toggleStarWorkspace(w)} />
                 <ItemCardAction label={t('workspace.rename')} icon={<EditOutlinedIcon />}
@@ -431,6 +416,7 @@ export const DataFormulatorFC = ({ }) => {
                     onClick={() => requestWormholeDialog({ kind: 'send', workspaceId: w.id, displayName: w.display_name })} />}
                 <ItemCardAction danger label={t('workspace.delete')} icon={<DeleteIcon />} onClick={() => setConfirmDeleteWs(w.id)} />
             </>} />;
+    };
     
     // Set up automatic refresh of derived tables when source data changes
     useDerivedTableRefresh();
@@ -443,6 +429,7 @@ export const DataFormulatorFC = ({ }) => {
     // Loading state for sessions (from Redux, shared with App.tsx)
     const sessionLoading = useSelector((state: DataFormulatorState) => state.sessionLoading);
     const sessionLoadingLabel = useSelector((state: DataFormulatorState) => state.sessionLoadingLabel);
+    const sessionLoadingProgress = useSelector((state: DataFormulatorState) => state.sessionLoadingProgress);
 
     const openUploadDialog = (tab: UploadTabType, tablePath?: string[]) => {
         if (activeWorkspace?.readOnly) return;
@@ -795,13 +782,11 @@ export const DataFormulatorFC = ({ }) => {
         connectors: pageConnectors,
     };
     const askDatasets = t('landing.demoAskDatasets', { defaultValue: 'What datasets do we have here?' });
-    const quickActionContext = {
+    const tipContext = {
         hasUserSources: pageConnectors.some(conn => (conn.connected || conn.sso_auto_connect) && conn.id !== 'sample_datasets'),
-        hasSessions: savedWorkspaces.some(listedAsSession),
-        hasWorkflows: userWorkflows.any,
+        recentSession: sortSessions(savedWorkspaces.filter(listedAsSession), 'updated_desc')[0]?.display_name,
         canWorkflow: workflowsAvailable,
         canSchedule,
-        hasSchedules: userWorkflows.scheduled,
     };
     // Under a blank session's note: a few things to ask the agent for (in a space, its own questions).
     // The live-data pick (not in a space, which shows only its own data): one everyday question, picked at random,
@@ -973,115 +958,63 @@ export const DataFormulatorFC = ({ }) => {
         <Typography sx={{ display: 'inline', fontSize: textVar.sm, ml: 1 }}> @ {new Date().getFullYear()}</Typography>
     </Box>
 
-    const spaceSessions = sortedSavedWorkspaces.filter(listedAsSession);
+    // The user's own sessions, the same on the landing page and on a space's.
+    const ownSessionGroups: SessionGroup[] = [
+        { id: 'recent-sessions', title: t('workspace.recent', { defaultValue: 'Recent' }), empty: !recentWorkspaces.length, content: () =>
+            <CappedCardGrid id="saved-session-grid" items={recentWorkspaces} rows={4} renderCard={w => workspaceCard(w, sessionSort)} opensDialog
+                always={sortedSavedWorkspaces.length > recentWorkspaces.length}
+                showAllLabel={t('workspace.showAllSessions', { defaultValue: 'Show all ({{count}})', count: sortedSavedWorkspaces.length })}
+                onShowAll={() => { setAllSessionsStarredOnly(false); setAllSessionsOpen(true); }} /> },
+        { id: 'starred-sessions', title: t('workspace.starred'), empty: !starredSavedWorkspaces.length, content: () =>
+            <CappedCardGrid items={starredSavedWorkspaces} rows={2} renderCard={w => workspaceCard(w, sessionSort)} opensDialog
+                showAllLabel={t('workspace.showAllStarred', { count: starredSavedWorkspaces.length })}
+                onShowAll={() => { setAllSessionsStarredOnly(true); setAllSessionsOpen(true); }} /> },
+    ];
+    // Its text shows only for an order other than the usual one, to say why the list looks different.
+    const sessionSortButton = savedWorkspaces.length > 1 && <SessionSortButton sort={sessionSort} onChange={setSessionSort}
+        labelled={sessionSort !== 'updated_desc'}
+        sx={{ ml: -1.25, p: 0.5, minWidth: 0, gap: 0.5, color: 'text.secondary', fontSize: textVar.sm, fontWeight: weight(400), lineHeight: 1.4, textTransform: 'none',
+            '&:hover': { color: 'text.primary' }, '& .MuiButton-startIcon': { m: 0, '& > *:nth-of-type(1)': { fontSize: iconVar.md } } }} />;
+    // A space shows example sessions of its own above these, so the heading says whose they are.
     const spaceLibrary = space && <SpaceLanding space={space}
-        sessions={spaceSessions.length > 0 && <Box sx={itemCardGridSx}>
-            {spaceSessions.slice(0, INITIAL_SESSION_COUNT).map(w => workspaceCard(w))}
-        </Box>} />;
+        sessions={(!sessionsLoaded || sortedSavedWorkspaces.length > 0)
+            && <LandingSessions title={t('workspace.yourSessions')} titleAction={sessionSortButton}
+                groups={ownSessionGroups} loading={sessionsLoading} />} />;
 
-    // The landing page's examples and saved items; workflow parts only where the deployment offers workflows.
-    const homeLibrary = ({ examples, saved, toolbar }: { examples?: React.ReactNode; saved?: React.ReactNode; toolbar?: React.ReactNode }) => <Box data-home-library sx={{ mt: 3 }}>
-            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: examples !== undefined ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' }, gap: 4, alignItems: 'start' }}>
-            <Box component="section" aria-label={t('landing.exampleSessions', { defaultValue: 'Example sessions' })} sx={{ minWidth: 0 }}>
-                <Typography component="h2" sx={homeSectionTitleSx}>
-                    {t('landing.exampleSessions', { defaultValue: 'Example sessions' })}
-                </Typography>
-                <Box sx={itemCardGridSx}>
-                    {publishedExamples.map(session => <ExampleSessionCard key={session.id} session={session}
-                        onClick={() => void handleLoadExampleSession(session)} />)}
-                    {demoSessions.map((session) => (
-                        <ExampleSessionCard
-                            key={session.id}
-                            session={session}
-                            onClick={() => handleLoadExampleSession(session)}
-                        />
-                    ))}
-                </Box>
-            </Box>
-            {examples !== undefined && <Box sx={{ minWidth: 0 }}>
-                <Typography component="h2" sx={homeSectionTitleSx}>
-                    {t('landing.exampleWorkflows', { defaultValue: 'Example workflows' })}
-                </Typography>
-                {examples}
-            </Box>}
-            </Box>
-
-            {/* ── Saved workspaces section ──────────────────────────── */}
-            <LandingLibrary workflowsToolbar={toolbar} workflows={saved} showWorkflows={saved !== undefined}
-                sessionsToolbar={<>
-                    <input type="file" hidden accept=".zip" ref={importRef} onChange={handleImportWorkspace} />
-                    <Select
-                        size="small"
-                        variant="standard"
-                        value={wsSort}
-                        onChange={(e) => setWsSort(e.target.value as typeof wsSort)}
-                        disableUnderline
-                        inputProps={{ 'aria-label': t('workspace.sortSessions') }}
-                        IconComponent={(props) => (
-                            <ExpandMoreIcon {...props} sx={{ fontSize: iconVar.md, color: 'text.disabled', right: 0 }} />
-                        )}
-                        sx={{
-                            fontSize: textVar.sm,
-                            color: 'text.disabled',
-                            cursor: 'pointer',
-                            '& .MuiSelect-select': { py: 0.25, pl: 0, pr: '16px !important', minHeight: 0 },
-                            '&:hover': { color: 'text.secondary' },
-                            '&:hover .MuiSelect-icon': { color: 'text.secondary' },
-                        }}
-                        renderValue={(v) => {
-                            const labels: Record<typeof wsSort, string> = {
-                                created_desc: t('workspace.sortNewest'),
-                                created_asc: t('workspace.sortOldest'),
-                                updated_desc: t('workspace.sortRecentlyModified'),
-                                name_asc: t('workspace.sortName'),
-                            };
-                            return labels[v as typeof wsSort];
-                        }}
-                    >
-                        <MenuItem value="created_desc" sx={{ fontSize: textVar.sm }}>{t('workspace.sortNewestFirst')}</MenuItem>
-                        <MenuItem value="created_asc" sx={{ fontSize: textVar.sm }}>{t('workspace.sortOldestFirst')}</MenuItem>
-                        <MenuItem value="updated_desc" sx={{ fontSize: textVar.sm }}>{t('workspace.sortRecentlyModifiedFirst')}</MenuItem>
-                        <MenuItem value="name_asc" sx={{ fontSize: textVar.sm }}>{t('workspace.sortNameAsc')}</MenuItem>
-                    </Select>
-                    <Button variant="outlined" size="small" startIcon={<UploadFileIcon sx={{ fontSize: iconVar.md }} />}
-                        onClick={() => importRef.current?.click()}
-                        sx={{ fontSize: textVar.xs, textTransform: 'none', whiteSpace: 'nowrap' }}>
-                        {t('workspace.importSession', { defaultValue: 'Import session' })}
-                    </Button>
-                    {serverConfig?.SESSION_WORMHOLE_AVAILABLE && (
-                        <Button variant="outlined" size="small" startIcon={<WormholeReceiveIcon sx={{ fontSize: iconVar.md }} />}
-                            onClick={() => requestWormholeDialog({ kind: 'receive' })}
-                            sx={{ fontSize: textVar.xs, textTransform: 'none', whiteSpace: 'nowrap' }}>
-                            {t('wormhole.receiveSession')}
-                        </Button>
-                    )}
-                </>}
-                sessions={<>
-                {starredSavedWorkspaces.length > 0 && <Box component="section" aria-labelledby="home-starred-sessions" sx={{ mb: 3.5 }}>
-                    <Typography id="home-starred-sessions" component="h3" sx={homeSessionGroupHeaderSx}>{t('workspace.starred')}</Typography>
-                    <Box ref={starredGridRef} sx={itemCardGridSx}>
-                        {starredSavedWorkspaces.slice(0, starredGridColumns * 2).map(w => workspaceCard(w))}
-                    </Box>
-                    {starredSavedWorkspaces.length > starredGridColumns * 2 && (
-                        <Button size="small" aria-haspopup="dialog" onClick={() => { setAllSessionsStarredOnly(true); setAllSessionsOpen(true); }}
-                            sx={{ mt: 1, textTransform: 'none', fontSize: textVar.sm, fontWeight: weight(400) }}>
-                            {t('workspace.showAllStarred', { count: starredSavedWorkspaces.length })}
-                        </Button>
-                    )}
-                </Box>}
-                {starredSavedWorkspaces.length > 0
-                    && <Typography component="h3" sx={homeSessionGroupHeaderSx}>{t('workspace.sessions')}</Typography>}
-                <Box id="saved-session-grid" sx={itemCardGridSx}>
-                    {sortedSavedWorkspaces.slice(0, INITIAL_SESSION_COUNT).map(w => workspaceCard(w))}
-                </Box>
-                {sortedSavedWorkspaces.length > INITIAL_SESSION_COUNT && (
-                    <Button size="small" aria-haspopup="dialog" onClick={() => { setAllSessionsStarredOnly(false); setAllSessionsOpen(true); }}
-                        sx={{ mt: 1, textTransform: 'none', fontSize: textVar.sm, fontWeight: weight(400) }}>
-                        {t('workspace.showAllSessions', { defaultValue: 'Show all ({{count}})', count: sortedSavedWorkspaces.length })}
-                    </Button>
-                )}
-                </>} />
-            </Box>;
+    const landingExamples = [...publishedExamples, ...demoSessions];
+    const examplesTitle = t('landing.exampleSessions', { defaultValue: 'Example sessions' });
+    // The examples wait until the user's sessions are known, so they never jump down.
+    const homeLibrary = <Box data-home-library sx={{ mt: 5 }}>
+        <LandingSessions loading={sessionsLoading} titleAction={sessionSortButton}
+            actions={<>
+                <input type="file" hidden accept=".zip" ref={importRef} onChange={handleImportWorkspace} />
+                <Tooltip title={t('workspace.importSession', { defaultValue: 'Import session' })} describeChild>
+                    <Button disableRipple startIcon={<UploadFileIcon />} onClick={() => importRef.current?.click()}>{t('sidebar.import')}</Button>
+                </Tooltip>
+                {serverConfig?.SESSION_WORMHOLE_AVAILABLE && <Tooltip title={t('wormhole.receiveTooltip')} describeChild>
+                    <Button disableRipple startIcon={<WormholeReceiveIcon />} sx={{ '&&&:hover': { color: WORMHOLE_RECEIVE_COLOR } }}
+                        onClick={() => requestWormholeDialog({ kind: 'receive' })}>{t('wormhole.receive')}</Button>
+                </Tooltip>}
+            </>}
+            groups={[
+                ...ownSessionGroups,
+                { id: 'example-sessions', title: examplesTitle, heading: examplesTitle, empty: !sessionsLoaded || !landingExamples.length, content: () =>
+                    <Box sx={denseCardGridSx}>
+                        {landingExamples.map(session => <ExampleSessionCard key={session.id} session={session}
+                            onClick={() => void handleLoadExampleSession(session)} />)}
+                    </Box> },
+            ]} />
+        {workflowSection && <WorkflowPanel onOpenSession={id => handleOpenWorkspace(id, savedWorkspaces.find(w => w.id === id)?.display_name)}
+            onCreateSession={displayName => { dispatch(dfActions.resetForNewWorkspace({ id: generateWorkspaceId(), displayName })); }}
+            landing={{ hasSession: id => savedWorkspaces.some(w => w.id === id), render: ({ items, examples, renderCard, onCreate }) => sessionsLoaded && items.length + examples.length > 0
+                && <Box sx={{ mt: 5 }}><LandingSessions title={t('workflow.title')}
+                    actions={<Button disableRipple startIcon={<AddIcon />} onClick={onCreate}>{t('workflow.new')}</Button>}
+                    groups={[{ id: 'workflows', title: t('workflow.title'), shown: items },
+                        { id: 'example-workflows', title: t('workflow.examples'), heading: t('workflow.exampleWorkflows'), shown: examples }]
+                        .map(({ shown, ...group }) => ({ ...group, empty: !shown.length, content: () => <CappedCardGrid items={shown} rows={3} renderCard={renderCard}
+                            showAllLabel={t('workspace.showAllSessions', { defaultValue: 'Show all ({{count}})', count: shown.length })}
+                            onShowAll={() => { dispatch(dfActions.setDataSourceSidebarTab('workflows')); dispatch(dfActions.setDataSourceSidebarOpen(true)); }} /> }))} /></Box> }} />}
+    </Box>;
 
     const tagline = space?.tagline || serverConfig.APP_TAGLINE || t('landing.tagline');
     const taglineSx = {
@@ -1127,14 +1060,16 @@ export const DataFormulatorFC = ({ }) => {
             `, '24px 24px'),
             flex: 1, minWidth: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', height: '100%',
         }}>
-        <Box sx={{mx:'auto', pb: 8, display: "flex", flexDirection: "column", textAlign: "center", maxWidth: space ? SPACE_PAGE : 1024, width: '100%', px: 2, boxSizing: 'border-box' }}>
-            {/* Hero — fills the viewport so title + input own the first screen;
-                Demos/Sessions live below the fold and just peek up. */}
+        <Box sx={{mx:'auto', pb: 8, display: "flex", flexDirection: "column", textAlign: "center", maxWidth: 1024, width: '100%', px: 2, boxSizing: 'border-box' }}>
+            {/* Hero: fills the first screen, the chat box just above its middle, with the title over it. */}
             <Box sx={space
-                // A space's chat is at the middle of the screen whatever follows it: this block (title to chat) ends
-                // half a chat below the middle, and the dataset tabs follow it (design-docs/69).
+                // A space's chat is just above the middle of the screen whatever follows it: this block (title to tip
+                // line) has a set height, and the dataset tabs follow it (design-docs/69).
                 ? { minHeight: SPACE_CHAT_CENTRE, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', boxSizing: 'border-box', pt: 3 }
-                : { minHeight: 'calc(100vh - 140px)', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                : { minHeight: HERO_HEIGHT }}>
+            {/* The title block reaches down to the chat box's top margin, so what follows the box never moves it. */}
+            <Box sx={space ? { display: 'contents' }
+                : { minHeight: HERO_TITLE_HEIGHT, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', boxSizing: 'border-box', pt: 3 }}>
             <Box sx={{ mx: 'auto', width: '100%', minWidth: 0 }}>
                 {lockup ? (
                     // A space with its own logo: its logo, a rule, the title and tagline read from the left, a rule and
@@ -1148,7 +1083,7 @@ export const DataFormulatorFC = ({ }) => {
                             takes all the room it has and pushes the lockup off centre. The hidden copy sizes the column;
                             the tagline itself fills it, so under a wider title it wraps at the title's width, not at 30em. */}
                         <Box sx={{ minWidth: 0, maxWidth: '100%', width: { sm: 'max-content' } }}>
-                            {heading(Math.min(headingSize, 40))}
+                            {heading(lockupHeadingSize)}
                             <Typography aria-hidden sx={{ ...taglineSx, display: { xs: 'none', sm: 'block' }, height: 0,
                                 overflow: 'hidden', visibility: 'hidden', maxWidth: '30em' }}>
                                 {tagline}{versionTag}
@@ -1264,23 +1199,22 @@ export const DataFormulatorFC = ({ }) => {
                 </Box>
             )}
 
-            <Box sx={{ mt: 5 }}>
+            </Box>
+
+            <Box sx={{ mt: space ? 5 : 4.5 }}>
                 <LandingDataEntry
                     onStartChat={startAnalystChat}
                     ensureActiveWorkspace={() => dispatch(ensureActiveWorkspace())}
                     {...landingSources}
                     readOnly={activeWorkspace?.readOnly || space?.status === 'not_installed'}
                     space={space ? {
-                        // What the space has, and its analyses of the dataset in the tab below (design-docs/69).
-                        suggestions: [
-                            askDatasets,
-                            ...(spaceDataset ? [t('landing.demoAskAnalysis', { defaultValue: 'Show me your analysis of {{name}}',
-                                name: inSentence(spaceDataset.kicker || spaceDataset.title) })] : []),
-                            ...(space.suggestions || []),
-                        ],
+                        questions: [...(spaceDataset?.questions ?? []), ...(space.suggestions ?? [])],
+                        tips: [...(spaceDataset?.tips ?? []), ...(space.tips ?? [])],
+                        dataset: spaceDataset?.kicker || spaceDataset?.title,
+                        tabSuggestion: askDatasets,
                         placeholder: space.chat_placeholder,
                     } : undefined}
-                    quickActionContext={quickActionContext}
+                    tipContext={tipContext}
                 />
             </Box>
             </Box>
@@ -1295,15 +1229,11 @@ export const DataFormulatorFC = ({ }) => {
                         onOpenStory={(starter, story) => void handleOpenStory(starter, story)} onSelect={setSpaceDataset} />
                 </Box>}
                 {spaceLibrary}
-            </> : workflowsAvailable ? <WorkflowPanel presentation="landing" onCreateSession={displayName => {
-                dispatch(dfActions.resetForNewWorkspace({ id: generateWorkspaceId(), displayName }));
-            }} renderLanding={homeLibrary} /> : homeLibrary({})}
+            </> : homeLibrary}
             {/* ── All sessions ────────────────────── */}
             <SessionsDialog open={allSessionsOpen} onClose={() => { cancelRenameWorkspace(); setAllSessionsOpen(false); }}
                 title={t('workspace.yourSessions')} sessions={sortedSavedWorkspaces} starredOnly={allSessionsStarredOnly}
-                groupTime={wsSort === 'name_asc' ? undefined
-                    : wsSort === 'updated_desc' ? (w => w.saved_at || w.created_at) : (w => w.created_at)}
-                renderCard={w => workspaceCard(w, () => setAllSessionsOpen(false))} />
+                sort={sessionSort} renderCard={(w, sort) => workspaceCard(w, sort, () => setAllSessionsOpen(false))} />
         </Box>
         {footer}
     </Box>;
@@ -1411,6 +1341,7 @@ export const DataFormulatorFC = ({ }) => {
                     <AnvilLoader
                         height="100%"
                         label={sessionLoadingLabel || t('session.loadingSessions')}
+                        progress={sessionLoadingProgress ? sessionLoadingProgress.done / sessionLoadingProgress.total : undefined}
                         action={(
                             <Button
                                 variant="text"

@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-import { createAsyncThunk, createSlice, PayloadAction, createSelector, original } from '@reduxjs/toolkit'
+import { createAsyncThunk, miniSerializeError, createSlice, PayloadAction, createSelector, original } from '@reduxjs/toolkit'
 import { shallowEqual } from 'react-redux';
 import { Channel, Chart, ChartTemplate, DataCleanBlock, DataSourceConfig, EncodingItem, EncodingMap, FieldItem, Trigger, DraftNode, InteractionEntry, DeriveStatus, TextTurn, DraftWriting, TerminalExecution, ToolCall, InputTable, TableSemanticsInfo, LoadedTableNode, ProgressStep } from '../components/ComponentType'
 import { enableMapSet } from 'immer';
@@ -520,6 +520,8 @@ export interface DataFormulatorState {
     // Session loading overlay
     sessionLoading: boolean;
     sessionLoadingLabel: string;
+    /** Steps done of the session being opened, once their number is known. */
+    sessionLoadingProgress: { done: number; total: number } | null;
 
     /** Questions to continue an example session with, offered once when it opens; not saved. */
     /** Questions offered above the chat when a session opens; `intro` replaces the default "follow-up" lead-in. */
@@ -655,6 +657,7 @@ const initialState: DataFormulatorState = {
 
     sessionLoading: false,
     sessionLoadingLabel: '',
+    sessionLoadingProgress: null,
 
     activeWorkspace: null,
     workspaceFileCount: 0,
@@ -1108,31 +1111,34 @@ let removeTableStateRoutine = (state: DataFormulatorState, tableId: string) => {
     }
 };
 
+/** `error.code` of an inference request that may succeed later (a rate limit, a busy model service). */
+export const RETRYABLE_INFERENCE_ERROR = 'RETRYABLE';
+
+/** One semantic inference request. Go through `inferFieldSemantics` (semanticInference.ts), which queues, retries and cancels them. */
 export const fetchFieldSemanticType = createAsyncThunk(
     "dataFormulatorSlice/fetchFieldSemanticType",
-    async (table: DictTable, { getState }) => {
+    async (table: DictTable, { getState, signal }) => {
         console.log(">>> call agent to infer semantic types <<<")
 
         let state = getState() as DataFormulatorState;
 
         const sampleRows = (table.rows || []).slice(0, 15);
-        const request = () => apiRequest(getUrls().SERVER_PROCESS_DATA_ON_LOAD, {
+        const { data } = await apiRequest(getUrls().SERVER_PROCESS_DATA_ON_LOAD, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 input_data: {name: table.id, rows: sampleRows, virtual: table.virtual ? true : false},
                 model: dfSelectors.getActiveModel(state)
             }),
+            signal,
         });
-
-        try {
-            const { data } = await request();
-            return data;
-        } catch (error) {
-            if (!(error instanceof ApiRequestError) || !error.isRetryable) throw error;
-            const { data } = await request();
-            return data;
-        }
+        return data;
+    },
+    {
+        // The queue decides from the backend's answer whether to try again.
+        serializeError: error => error instanceof ApiRequestError
+            ? { name: error.name, message: error.message, code: error.isRetryable ? RETRYABLE_INFERENCE_ERROR : error.apiError.code }
+            : miniSerializeError(error),
     }
 );
 
@@ -1345,6 +1351,14 @@ export const dataFormulatorSlice = createSlice({
         setSessionLoading: (state, action: PayloadAction<{loading: boolean, label?: string}>) => {
             state.sessionLoading = action.payload.loading;
             state.sessionLoadingLabel = action.payload.label || '';
+            state.sessionLoadingProgress = null;
+        },
+        /** How far the session being opened is; ignored once the user dismissed the loading overlay. */
+        setSessionLoadingProgress: (state, action: PayloadAction<{ label: string; done: number; total: number }>) => {
+            if (!state.sessionLoading) return;
+            const { label, done, total } = action.payload;
+            state.sessionLoadingLabel = label;
+            state.sessionLoadingProgress = { done, total };
         },
         setExampleFollowUps: (state, action: PayloadAction<DataFormulatorState['exampleFollowUps']>) => {
             state.exampleFollowUps = action.payload?.questions.length ? action.payload : undefined;
@@ -1580,8 +1594,10 @@ export const dataFormulatorSlice = createSlice({
                 cleanInProgress: false,
                 connectorRefreshRequest: 0,
                 agentHandoffRequest: null,
-                sessionLoading: false,
-                sessionLoadingLabel: '',
+                // Opening goes on after the saved state is in place (a scheduled run's outputs follow); whoever started it ends it.
+                sessionLoading: state.sessionLoading,
+                sessionLoadingLabel: state.sessionLoadingLabel,
+                sessionLoadingProgress: state.sessionLoadingProgress,
 
                 // Preserve or restore workspace name
                 activeWorkspace: saved.activeWorkspace ?? state.activeWorkspace ?? null,
@@ -1855,8 +1871,22 @@ export const dataFormulatorSlice = createSlice({
         applyAuthoredFieldSemantics: (state, action: PayloadAction<TableSemanticsInfo>) => {
             const index = state.tableSemantics.findIndex(info => info.tableId === action.payload.tableId);
             const fields = applyAuthoredSemantics(index >= 0 ? state.tableSemantics[index].fields : {}, action.payload.fields);
-            if (index >= 0) state.tableSemantics[index] = { tableId: action.payload.tableId, fields };
+            if (index >= 0) state.tableSemantics[index] = { ...state.tableSemantics[index], fields };
             else state.tableSemantics.push({ tableId: action.payload.tableId, fields });
+            state.tableSemantics = inheritSourceScales(state.tableSemantics, state.derivedTables);
+        },
+        /** Record what was inferred for a table of the same columns, as if inferred for each table (authored annotations stand). */
+        applyReusedFieldSemantics: (state, action: PayloadAction<TableSemanticsInfo[]>) => {
+            const tables = new Map(collectAllTables(state).map(table => [table.id, table]));
+            for (const { tableId, fields } of action.payload) {
+                const table = tables.get(tableId);
+                if (!table) continue;
+                const index = state.tableSemantics.findIndex(info => info.tableId === tableId);
+                const existing = index >= 0 ? state.tableSemantics[index].fields : {};
+                const info = { tableId, fields: mergeInferredSemantics(table.names, fields, existing), inferred: true };
+                if (index >= 0) state.tableSemantics[index] = info;
+                else state.tableSemantics.push(info);
+            }
             state.tableSemantics = inheritSourceScales(state.tableSemantics, state.derivedTables);
         },
         extendTableWithNewFields: (state, action: PayloadAction<{tableId: string, columnName: string, values: any[], previousName: string | undefined, parentIDs: string[]}>) => {
@@ -2816,6 +2846,7 @@ export const dataFormulatorSlice = createSlice({
             delete incoming.dataLoadingChatResetCounter;
             incoming.sessionLoading = false;
             incoming.sessionLoadingLabel = '';
+            incoming.sessionLoadingProgress = null;
             incoming.messages = [];
             incoming.displayedMessageIdx = -1;
         })
@@ -2847,7 +2878,7 @@ export const dataFormulatorSlice = createSlice({
                 }
                 const existingIndex = state.tableSemantics.findIndex(item => item.tableId === tableId);
                 const existingFields = existingIndex >= 0 ? state.tableSemantics[existingIndex].fields : {};
-                const info = { tableId, fields: mergeInferredSemantics(table.names, inferredFields, existingFields) };
+                const info = { tableId, fields: mergeInferredSemantics(table.names, inferredFields, existingFields), inferred: true };
                 if (existingIndex >= 0) state.tableSemantics[existingIndex] = info;
                 else state.tableSemantics.push(info);
                 state.tableSemantics = inheritSourceScales(state.tableSemantics, state.derivedTables);
@@ -2970,15 +3001,6 @@ export const dataFormulatorSlice = createSlice({
                     timestamp: Date.now(), type: 'warning',
                     component: 'code explanation',
                     value: 'Failed to generate code explanation',
-                });
-            }
-        })
-        .addCase(fetchFieldSemanticType.rejected, (state, action) => {
-            if (action.error?.name !== 'AbortError') {
-                state.messages.push({
-                    timestamp: Date.now(), type: 'warning',
-                    component: 'semantic type',
-                    value: 'Failed to infer field semantic types',
                 });
             }
         })

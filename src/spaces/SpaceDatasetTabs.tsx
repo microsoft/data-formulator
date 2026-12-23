@@ -8,22 +8,15 @@ import InsertChartOutlinedIcon from '@mui/icons-material/InsertChartOutlined';
 import DashboardOutlinedIcon from '@mui/icons-material/DashboardOutlined';
 import MapOutlinedIcon from '@mui/icons-material/MapOutlined';
 import AutoStoriesOutlinedIcon from '@mui/icons-material/AutoStoriesOutlined';
-import { iconVar } from '../app/layout';
+import { iconVar, textVar } from '../app/layout';
 import { cardHoverLine, frameColor, inkColor } from '../app/look';
 import { starterIcon } from './icons';
 import { safeUrl } from './links';
-import { spaceText } from './layout';
 import type { SpaceStarter, SpaceStory } from './types';
 import { ambientShadow, cardRadius, hoverLift, weight } from '../app/tokens';
 
 // Under a space's chat (design-docs/69): a tab per dataset with what it holds, a button to start a session
 // with it loaded, and its example sessions as picture cards to open.
-
-/**
- * "Research and development" → "research and development" mid-sentence; acronyms ("SDG 4 education") and names with
- * another capital word, likely proper names ("Microsoft at NeurIPS"), stay as they are.
- */
-export const inSentence = (name: string) => /^[A-Z][a-z]/.test(name) && !/\s[A-Z]/.test(name) ? name[0].toLowerCase() + name.slice(1) : name;
 
 /** An example session: one card holding its picture and, under it, what it shows (the finding on hover); opening it
  *  loads the saved session. Hover lifts the card. */
@@ -53,7 +46,7 @@ const ExampleCard: React.FC<{ story: SpaceStory; disabled?: boolean; onOpen: () 
         </Box>
         {/* The padding is on a wrapper: on the clamped text itself it would show an extra line. */}
         <Box sx={{ px: 1.25, pt: 0.75, pb: 1, flex: 1 }}>
-            <Typography className="example-headline" sx={{ fontSize: spaceText.small, lineHeight: 1.35,
+            <Typography className="example-headline" sx={{ fontSize: textVar.md, lineHeight: 1.35,
                 color: theme => inkColor(theme, 0.82),
                 display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                 {story.title || story.headline}
@@ -91,10 +84,10 @@ const TopicCard: React.FC<{ story: SpaceStory; disabled?: boolean; onOpen: () =>
                 : <InsertChartOutlinedIcon aria-hidden="true" sx={{ fontSize: 36, color: 'text.disabled' }} />}
         </Box>
         <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-            <Typography component="h3" className="topic-title" sx={{ fontSize: spaceText.lead, fontWeight: weight(600), lineHeight: 1.3 }}>
+            <Typography component="h3" className="topic-title" sx={{ fontSize: textVar.lg, fontWeight: weight(600), lineHeight: 1.3 }}>
                 {story.headline}
             </Typography>
-            {story.dek && <Typography sx={{ mt: 0.75, fontSize: spaceText.small, lineHeight: 1.5,
+            {story.dek && <Typography sx={{ mt: 0.75, fontSize: textVar.md, lineHeight: 1.5,
                 color: theme => inkColor(theme, 0.72) }}>{story.dek}</Typography>}
             {/* Its findings at a glance: each chapter's key figure, large, with the short message it goes with (one
                 grid: figures flush left with the title, messages in one column, centred on their figure); a chapter
@@ -109,7 +102,7 @@ const TopicCard: React.FC<{ story: SpaceStory; disabled?: boolean; onOpen: () =>
                             ? <Typography sx={{ fontSize: '1.5rem', fontWeight: weight(600), lineHeight: 1.1, letterSpacing: '-0.01em',
                                 fontVariantNumeric: 'tabular-nums', color: 'primary.main' }}>{chapter.stat}</Typography>
                             : <Icon aria-hidden="true" sx={{ fontSize: iconVar.md, color: 'text.secondary' }} />}
-                        <Typography sx={{ minWidth: 0, fontSize: spaceText.small, lineHeight: 1.4, color: theme => inkColor(theme, 0.78), textWrap: 'pretty',
+                        <Typography sx={{ minWidth: 0, fontSize: textVar.md, lineHeight: 1.4, color: theme => inkColor(theme, 0.78), textWrap: 'pretty',
                             display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                             {chapter.stat
                                 ? chapter.message || chapter.label
@@ -120,14 +113,14 @@ const TopicCard: React.FC<{ story: SpaceStory; disabled?: boolean; onOpen: () =>
                 })}
             </Box>
             <Typography className="topic-open" sx={{ mt: 2.25, display: 'inline-flex', alignItems: 'center', gap: 0.5,
-                fontSize: spaceText.body, fontWeight: weight(600), color: 'text.primary', transition: 'color 0.15s' }}>
+                fontSize: textVar.md, fontWeight: weight(600), color: 'text.primary', transition: 'color 0.15s' }}>
                 Open the session <ArrowForwardIcon sx={{ fontSize: iconVar.md }} />
             </Typography>
         </Box>
     </ButtonBase>;
 
 const pillSx = {
-    height: 'auto', minHeight: 30, maxWidth: '100%', borderRadius: cardRadius('16px'), fontSize: spaceText.small, color: 'text.primary',
+    height: 'auto', minHeight: 30, maxWidth: '100%', borderRadius: cardRadius('16px'), fontSize: textVar.md, color: 'text.primary',
     borderColor: (theme: Theme) => frameColor(theme, 0.16, 'divider'), bgcolor: 'background.paper',
     '& .MuiChip-label': { whiteSpace: 'normal', py: 0.5, lineHeight: 1.35 },
     '& .MuiChip-icon': { fontSize: iconVar.sm, color: 'text.disabled', ml: 0.75 },
@@ -175,7 +168,7 @@ export const SpaceDatasetTabs: React.FC<{
                 const Icon = starterIcon(item.icon);
                 return <Tab key={item.id} value={item.id} id={`dataset-tab-${item.id}`} aria-controls="dataset-panel"
                     icon={<Icon sx={{ fontSize: iconVar.lg }} />} iconPosition="start" label={item.kicker || item.title}
-                    sx={{ minHeight: 46, py: 1, px: 1.75, textTransform: 'none', fontSize: spaceText.body, fontWeight: weight(500),
+                    sx={{ minHeight: 46, py: 1, px: 1.75, textTransform: 'none', fontSize: textVar.md, fontWeight: weight(500),
                         color: theme => inkColor(theme, 0.6),
                         border: 1, borderColor: 'transparent',
                         borderTopLeftRadius: cardRadius('10px'), borderTopRightRadius: cardRadius('10px'),
@@ -194,14 +187,14 @@ export const SpaceDatasetTabs: React.FC<{
             {/* The title with its source, what the dataset holds, its example sessions (the way in), then starting one's
                 own analysis. */}
             <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 2, rowGap: 1 }}>
-                <Typography component="h2" sx={{ flex: '1 1 auto', minWidth: 0, fontSize: spaceText.lead, fontWeight: weight(600) }}>
+                <Typography component="h2" sx={{ flex: '1 1 auto', minWidth: 0, fontSize: textVar.lg, fontWeight: weight(600) }}>
                     {starter.title}
                 </Typography>
                 <Box sx={{ ml: 'auto', display: 'flex', alignItems: 'center', columnGap: 2, flexShrink: 0 }}>
                     {!starter.available && <Typography variant="caption" color="text.secondary">Not available yet</Typography>}
                     {/* A reference, not an action: muted, turning to the link colour on hover; its full name as the tooltip. */}
                     {source && <Link href={source} target="_blank" rel="noopener noreferrer" underline="hover" title={starter.source_name || undefined}
-                        sx={{ fontSize: spaceText.small, whiteSpace: 'nowrap', color: 'text.secondary', textDecorationColor: 'currentColor',
+                        sx={{ fontSize: textVar.md, whiteSpace: 'nowrap', color: 'text.secondary', textDecorationColor: 'currentColor',
                             '&:hover': { color: 'primary.main' } }}>
                         View source
                     </Link>}
@@ -210,18 +203,18 @@ export const SpaceDatasetTabs: React.FC<{
             {/* What the dataset holds, in a short sentence (its summary, else the description); the full
                 description (UIS's own) on hover. */}
             {(starter.summary || starter.description) && <Typography variant="body2" title={starter.description}
-                sx={{ mt: 0.75, fontSize: spaceText.body, lineHeight: 1.55, color: theme => inkColor(theme, 0.78) }}>
+                sx={{ mt: 0.75, fontSize: textVar.md, lineHeight: 1.55, color: theme => inkColor(theme, 0.78) }}>
                 {starter.summary || starter.description}
             </Typography>}
             {!allStories.length && <Button variant="contained" disableElevation disabled={unavailable} onClick={() => onLoad(starter)}
-                size="small" sx={{ mt: 1.5, textTransform: 'none', fontSize: spaceText.body, px: 1.75 }}>
+                size="small" sx={{ mt: 1.5, textTransform: 'none', fontSize: textVar.md, px: 1.75 }}>
                 Start an analysis with this dataset
             </Button>}
             {topics.map(story => <Box key={story.id} sx={{ mt: 2.5 }}>
                 <TopicCard story={story} disabled={unavailable} onOpen={() => onOpenStory(starter, story)} />
             </Box>)}
             {stories.length > 0 && <Box sx={{ mt: 2.5 }}>
-                <Typography sx={{ fontSize: spaceText.small, fontWeight: weight(500), color: 'text.secondary', mb: 1 }}>Example sessions</Typography>
+                <Typography sx={{ fontSize: textVar.md, fontWeight: weight(500), color: 'text.secondary', mb: 1 }}>Example sessions</Typography>
                 <Box role="list" aria-label="Example sessions" sx={{ display: 'grid', columnGap: 2, rowGap: 1.5,
                     gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))' }}>
                     {stories.map(story => <Box role="listitem" key={story.id}>
@@ -230,7 +223,7 @@ export const SpaceDatasetTabs: React.FC<{
                 </Box>
             </Box>}
             {!allStories.length && starter.questions.length > 0 && <Box sx={{ mt: 1.5, display: 'flex', alignItems: 'baseline', gap: 1.25 }}>
-                <Typography sx={{ fontSize: spaceText.small, color: 'text.secondary', flexShrink: 0 }}>Try:</Typography>
+                <Typography sx={{ fontSize: textVar.md, color: 'text.secondary', flexShrink: 0 }}>Try:</Typography>
                 <Box role="list" aria-label="Questions" sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
                     {starter.questions.map(question => <Box role="listitem" key={question} sx={{ maxWidth: '100%' }}>
                         <Chip variant="outlined" label={question} disabled={unavailable} onClick={() => onLoad(starter, question)} sx={pillSx} />
@@ -239,7 +232,7 @@ export const SpaceDatasetTabs: React.FC<{
             </Box>}
             {allStories.length > 0 && <Button variant="text" size="small" disabled={unavailable} onClick={() => onLoad(starter)}
                 endIcon={<ArrowForwardIcon sx={{ fontSize: `${iconVar.sm} !important` }} />}
-                sx={{ mt: 1.25, ml: -0.75, px: 0.75, textTransform: 'none', fontSize: spaceText.small, fontWeight: weight(400) }}>
+                sx={{ mt: 1.25, ml: -0.75, px: 0.75, textTransform: 'none', fontSize: textVar.md, fontWeight: weight(400) }}>
                 Or start your own analysis with this dataset
             </Button>}
         </Box>

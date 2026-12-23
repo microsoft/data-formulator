@@ -206,8 +206,11 @@ function assertCurrentWorkspaceLoad(generation: number): void {
 async function prepareInputTablePreviews(
     state: Record<string, any>,
     workspaceId: string,
+    onProgress?: (done: number, total: number) => void,
 ): Promise<PreparedInputTablePreview[]> {
     const inputTables = (state.inputTables || []) as InputTable[];
+    let done = 0;
+    onProgress?.(done, inputTables.length);
     const previews = await Promise.all(inputTables.map(async table => {
         const workspaceTableId = workspaceTableIdOf(table);
         try {
@@ -223,6 +226,8 @@ async function prepareInputTablePreviews(
         } catch (error) {
             console.warn(`Failed to hydrate preview for ${table.id}:`, error);
             return null;
+        } finally {
+            onProgress?.(++done, inputTables.length);
         }
     }));
     return previews.filter((preview): preview is PreparedInputTablePreview => preview !== null);
@@ -252,8 +257,9 @@ export async function listWorkspaces(): Promise<WorkspaceSummary[]> {
 }
 
 /** Load a workspace's saved state. Returns null if not found. A scheduled-run session's checkpoints come back as
- *  `workflowRuns`, oldest first (a session that continues earlier runs holds several; design-docs/79). */
-export async function loadWorkspace(id: string): Promise<{ state: Record<string, any>; displayName: string; readOnly: boolean; workflowRuns?: any[] } | null> {
+ *  `workflowRuns`, oldest first (a session that continues earlier runs holds several; design-docs/79).
+ *  `onProgress` hears, once the saved state is here, how many table previews are read and how many runs will follow. */
+export async function loadWorkspace(id: string, onProgress?: (tables: { done: number; total: number }, runs: number) => void): Promise<{ state: Record<string, any>; displayName: string; readOnly: boolean; workflowRuns?: any[] } | null> {
     const generation = ++workspaceLoadGeneration;
     const ephemeral = await isEphemeralBackend();
     assertCurrentWorkspaceLoad(generation);
@@ -280,7 +286,9 @@ export async function loadWorkspace(id: string): Promise<{ state: Record<string,
                 state.viewMode = 'editor';
             }
         }
-        const previews = await prepareInputTablePreviews(state, id);
+        const previews = await prepareInputTablePreviews(state, id, (done, total) => {
+            if (generation === workspaceLoadGeneration) onProgress?.({ done, total }, workflowRuns.length);
+        });
         assertCurrentWorkspaceLoad(generation);
         replaceInputTablePreviews(previews);
         const savedWs = state.activeWorkspace;
