@@ -58,7 +58,8 @@ Company financials and filings (SEC EDGAR: companies filing with the SEC), econo
 - find_company resolves a name or ticker to the company the SEC knows; the other company tools take a ticker, name or CIK.
 - company_financials returns reported figures (revenue, income, EPS, cash flow, balance sheet) as a tidy table, annual or
   quarterly. A quarterly Q4 is derived (the year minus its first three quarters) and flagged. Figures are as filed, in the
-  company's reporting currency, and fiscal years can end in any month: say so when comparing companies.
+  company's reporting currency, and fiscal years can end in any month: say so when comparing companies. `notes` says when
+  a filing has two different revenue figures, and which one the rows use: tell the user.
 - list_filings lists recent 10-K, 10-Q, 8-K and other filings, with links.
 - economic_series fetches FRED series by id, e.g. UNRATE (unemployment rate), CPIAUCSL (CPI), FEDFUNDS, DGS10 (10-year
   Treasury yield), GDP, PAYEMS (payrolls); search_economic_series finds ids by keyword (it needs a FRED key).
@@ -98,6 +99,11 @@ DEFAULT_METRICS = ["revenue", "gross_profit", "operating_income", "net_income", 
 _UNITS = {"money": re.compile(r"^[A-Z]{3}$"), "per_share": re.compile(r"^[A-Z]{3}/shares$"), "shares": re.compile(r"^shares$")}
 _INSTANT = {"total_assets", "total_liabilities", "shareholders_equity", "cash", "long_term_debt", "shares_outstanding"}
 _ANNUAL_FORMS = ("10-K", "20-F", "40-F")
+# "Revenues" is all revenue; the contract concept is the part from contracts with customers, without e.g. premiums,
+# interest or leases. Pairs of concepts that add up to a filing's total revenue tell which one a company used for it.
+_TOTAL_REVENUE, _CONTRACT_REVENUE = "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax"
+_REVENUE_SUMS = [("GrossProfit", "CostOfRevenue"), ("GrossProfit", "CostOfGoodsAndServicesSold"),
+                 ("OperatingIncomeLoss", "CostsAndExpenses")]
 
 
 class FinanceError(ToolError):
@@ -240,6 +246,46 @@ def _reported(facts: dict[str, Any], metric: str) -> list[dict[str, Any]]:
     return items
 
 
+def _differs(item: dict[str, Any]) -> bool:
+    return "other" in item and item["other"]["val"] != item["val"]
+
+
+def _total_revenue(facts: dict[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``items`` with one revenue per filing and period where a filing reports both total and contract revenue: the one
+    its own profit and costs add up to, else the larger (a part is not more than the whole). It keeps the one left out
+    as ``other``. The larger alone would not do: Williams' income statement has less in total than its contract revenue."""
+    def key(item: dict[str, Any]) -> tuple:
+        return item.get("accn"), item.get("start"), item["end"]
+
+    def values(concept: str) -> dict[tuple, float]:
+        units = ((facts.get("us-gaap") or {}).get(concept) or {}).get("units", {})
+        return {key(item): item["val"] for item in units.get(items[0]["unit"], [])}
+
+    pairs: dict[tuple, dict[str, dict[str, Any]]] = {}
+    for item in items:
+        if item["concept"] in (_TOTAL_REVENUE, _CONTRACT_REVENUE) and item.get("accn"):
+            pairs.setdefault(key(item), {})[item["concept"]] = item
+    pairs = {filed: pair for filed, pair in pairs.items() if len(pair) == 2}
+    if not pairs:
+        return items
+    sums = [(values(profit), values(cost)) for profit, cost in _REVENUE_SUMS]
+    kept = []
+    for filed, pair in pairs.items():
+        total, contract = pair[_TOTAL_REVENUE], pair[_CONTRACT_REVENUE]
+        wanted = [profit[filed] + cost[filed] for profit, cost in sums if filed in profit and filed in cost]
+        # Within rounding.
+        fits = [item for item in (total, contract) if any(abs(value - item["val"]) <= abs(value) / 1000 for value in wanted)]
+        chosen = fits[0] if len(fits) == 1 else max(total, contract, key=lambda item: item["val"])
+        kept.append({**chosen, "other": contract if chosen is total else total})
+    rest = [item for item in items if key(item) not in pairs or item["concept"] not in (_TOTAL_REVENUE, _CONTRACT_REVENUE)]
+    # A later filing often repeats only one of the two, unchanged: that restates nothing, and the pair says more.
+    known = {(version.get("start"), version["end"], version["concept"], version["val"])
+             for item in kept for version in (item, item["other"])}
+    rest = [item for item in rest if (item.get("start"), item["end"], item["concept"], item["val"]) not in known]
+    # First, so that they still come before the lesser concepts of the same filing.
+    return kept + rest
+
+
 def _periods(items: list[dict[str, Any]], period: str, instant: bool) -> list[dict[str, Any]]:
     """One value per period (the latest filed), of a year or a quarter, or balances at a year's or quarter's end."""
     best: dict[tuple[str, str], dict[str, Any]] = {}
@@ -260,6 +306,17 @@ def _periods(items: list[dict[str, Any]], period: str, instant: bool) -> list[di
     return sorted(best.values(), key=lambda item: item["end"])
 
 
+def _same_concept(items: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """``items`` all in one concept, the first one's if possible: total minus contract revenue is no one's fourth
+    quarter. None if two concepts that differ would have to be mixed."""
+    for concept in [version["concept"] for version in (items[0], items[0].get("other")) if version]:
+        found = [next((version for version in (item, item.get("other")) if version and version["concept"] == concept), None)
+                 for item in items]
+        if all(found):
+            return found
+    return None if any(map(_differs, items)) else items
+
+
 def _fourth_quarters(quarters: list[dict[str, Any]], years: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Q4s, which companies report only within the year: the year minus its first three quarters."""
     derived = []
@@ -267,8 +324,11 @@ def _fourth_quarters(quarters: list[dict[str, Any]], years: list[dict[str, Any]]
         inside = [item for item in quarters if item["start"] >= year["start"] and item["end"] <= year["end"]]
         if len(inside) == 3 and all(item["end"] < year["end"] for item in inside):
             last = max(item["end"] for item in inside)
-            derived.append({**year, "start": (date.fromisoformat(last) + timedelta(days=1)).isoformat(),
-                            "val": year["val"] - sum(item["val"] for item in inside), "derived": True})
+            if (alike := _same_concept([year, *inside])) is None:
+                continue
+            whole = {name: value for name, value in alike[0].items() if name != "other"}
+            derived.append({**whole, "start": (date.fromisoformat(last) + timedelta(days=1)).isoformat(),
+                            "val": whole["val"] - sum(item["val"] for item in alike[1:]), "derived": True})
     return derived
 
 
@@ -297,7 +357,8 @@ def company_financials(company: str, metrics: list[str] | None = None, period: L
     `metrics` from: revenue, gross_profit, operating_income, net_income, eps_diluted, rd_expense, operating_cash_flow,
     capital_expenditure, total_assets, total_liabilities, shareholders_equity, cash, long_term_debt, shares_outstanding
     (a common set if none). `company` is a ticker, name or CIK. Each row has the period's dates and its `year` (the year
-    the fiscal year ends) or `quarter` (the calendar quarter it ends in, so companies line up)."""
+    the fiscal year ends) or `quarter` (the calendar quarter it ends in, so companies line up). `notes` says where a
+    filing reports two different revenue figures."""
     chosen = list(dict.fromkeys(metrics or DEFAULT_METRICS))
     unknown = [metric for metric in chosen if metric not in METRICS]
     if unknown:
@@ -307,8 +368,11 @@ def company_financials(company: str, metrics: list[str] | None = None, period: L
     facts = data.get("facts") or {}
     rows: list[dict[str, Any]] = []
     missing = []
+    notes = []
     for metric in chosen:
         reported = _reported(facts, metric)
+        if metric == "revenue":
+            reported = _total_revenue(facts, reported)
         instant = metric in _INSTANT
         values = _periods(reported, period, instant)
         if period == "quarterly" and not instant and METRICS[metric][0] == "money":
@@ -317,6 +381,7 @@ def company_financials(company: str, metrics: list[str] | None = None, period: L
             missing.append(metric)
             continue
         latest = date.fromisoformat(values[-1]["end"]).year
+        differing = []
         for item in values:
             if date.fromisoformat(item["end"]).year <= latest - max(1, int(years)):
                 continue
@@ -324,8 +389,17 @@ def company_financials(company: str, metrics: list[str] | None = None, period: L
                          **({"quarter": _quarter(item["end"])} if period == "quarterly" else {"year": int(item["end"][:4])}),
                          "value": item["val"], "unit": item["unit"], "form": item.get("form"), "filed": item.get("filed"),
                          "derived": bool(item.get("derived")), "concept": item["concept"]})
+            if _differs(item):
+                differing.append((rows[-1], item["other"]))
+        if differing:
+            row, other = differing[-1]
+            notes.append(f"{metric}: in {len(differing)} of these periods the filing also reports a different figure, not used "
+                         f"here. In the latest, {row.get('quarter') or row.get('year')}, the row has {row['value']} "
+                         f"({row['concept']}) and the other is {other['val']} ({other['concept']}). {_TOTAL_REVENUE} should be "
+                         "all revenue and the other concept only revenue from contracts with customers, but some companies "
+                         "use them differently: check the income statement if it matters.")
     return {"company": data.get("entityName") or match["name"], "ticker": match["ticker"], "cik": match["cik"],
-            "period": period, "missing": missing, "rows": rows,
+            "period": period, "missing": missing, "notes": notes, "rows": rows,
             "source": f"SEC EDGAR company facts, https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={match['cik']}"}
 
 
