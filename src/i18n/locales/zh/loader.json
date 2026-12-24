@@ -69,6 +69,13 @@
     "ckan": {
       "authInstructions": "**示例**\n\nurl: `https://data.boston.gov` · dataset: `cityscore`\n\n**查找门户网址**\n\nCKAN 运营着许多开放数据门户，例如 `https://data.gov.au/data`（澳大利亚）、`https://open.canada.ca/data`（加拿大）、`https://data.boston.gov`（波士顿）、`https://data.wprdc.org`（匹兹堡）和 `https://data.stadt-zuerich.ch`（苏黎世）。使用门户首页的地址。有些门户把 CKAN 放在 `/data` 之类的路径下，请保留该路径。粘贴的数据集页面地址会自动截回门户地址。\n\n**API 令牌（可选）**\n\n已发布的数据集无需令牌即可加载。只有私有数据集，或要求登录才能访问数据的门户，才需要令牌：登录门户，打开你的用户页面，选择 **API Tokens**，创建令牌并粘贴。令牌只发送给该门户，不会发送给资源所链接的其他网站。\n\n**缩小目录范围（可选）**\n\n大型门户只列出最近更新的 2,000 个数据集；其他数据集可通过搜索找到。输入组织的 URL 名称（`city-of-boston`）可只列出该组织的数据集，输入数据集的 URL 名称可只打开该数据集。\n\n**数据**\n\n每个数据集列出应用可读取的资源：门户 DataStore 中的表，以及 CSV、TSV、Excel、JSON 和 Parquet 文件。资源按其 ID 寻址，并以门户上的资源名称作为标题。列名是 DataStore 的字段名；标签和说明显示在列描述中。Excel 文件加载第一个工作表。\n\n**限制**\n\n对于 DataStore 表，当门户允许 SQL 搜索时，筛选、分组、聚合、排序和行数限制都在门户上执行，因此结果覆盖整张表。其他门户在门户上按相等条件筛选，其余部分在应用中对最多 500,000 行匹配数据计算。许多 DataStore 表把每一列都存为文本；求和与平均值需要数值列。文件在每个连接中只下载一次，每个最大 512 MB。"
     },
+    "world_bank": {
+      "countries": "世界银行经济体代码",
+      "countries_hint": "多个代码用英文逗号分隔。全球汇总用 WLD。",
+      "start_year": "起始年份（含）",
+      "end_year": "结束年份（含）",
+      "authInstructions": "**示例**\n\ncountries: `CHN,USA,IND` · start_year: `2000` · end_year: `2023`\n\n**数据范围**\n\n无需 API 密钥。最多输入 30 个世界银行三字母经济体代码，用英文逗号分隔。默认值为 `CHN,USA,IND`，全球汇总用 `WLD`。\n\n年份可选 1960 年至今，默认从 2000 年到当前年份，包含起止年份。\n\n**数据**\n\n[世界发展指标](https://databank.worldbank.org/source/world-development-indicators)表 `world_development_indicators` 用 `country` 和 `country_code` 标识经济体，按 `year` 列出三项指标。缺失值保留为 `null`。\n\n- `gdp_usd` — [GDP（现价美元）](https://data.worldbank.org/indicator/NY.GDP.MKTP.CD)\n- `inflation_pct` — [居民消费价格年变化率（%）](https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG)\n- `exports_pct_gdp` — [货物和服务出口占 GDP 的比重（%）](https://data.worldbank.org/indicator/NE.EXP.GNFS.ZS)\n\n**试着问**\n\n用折线图对比 2000 至 2023 年中国、美国和印度的货物和服务出口占 GDP 的比重，每个国家一条线。"
+    },
     "athena": {
       "aws_profile": "default",
       "aws_access_key_id": "访问密钥 ID",

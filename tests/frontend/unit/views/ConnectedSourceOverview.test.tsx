@@ -7,7 +7,8 @@ import { dataFormulatorReducer } from '../../../../src/app/dfSlice';
 import { apiRequest } from '../../../../src/app/apiClient';
 import { CONNECTOR_ACTION_URLS, CONNECTOR_URLS } from '../../../../src/app/utils';
 import { ConnectedSourceOverview } from '../../../../src/components/ConnectedSourceOverview';
-import { DataLoadMenu, UnifiedDataUploadDialog } from '../../../../src/views/UnifiedDataUploadDialog';
+import { ConnectorSetupForm, DataLoadMenu, UnifiedDataUploadDialog } from '../../../../src/views/UnifiedDataUploadDialog';
+import { connectorCategory } from '../../../../src/icons';
 import { LandingDataEntry } from '../../../../src/views/LandingDataEntry';
 import * as workspaceService from '../../../../src/app/workspaceService';
 
@@ -172,6 +173,27 @@ it('finds and heads tables by their readable title, keeping the id as context', 
     const details = screen.getByRole('region', { name: 'Table details' });
     const heading = within(details).getByRole('heading', { name: 'Building Permits' });
     expect(heading.parentElement?.textContent).toContain('egc4-d24i');
+});
+
+it('lists World Bank under Open data and submits the country and year selection without credentials', async () => {
+    const store = configureStore({ reducer: dataFormulatorReducer });
+    const onBeforeConnect = vi.fn().mockResolvedValue('world_bank:wdi');
+    vi.mocked(apiRequest).mockReset().mockResolvedValue({ data: { status: 'connected' } } as any);
+    render(<Provider store={store}><ConnectorSetupForm selectedType="world_bank" onSelectType={vi.fn()}
+        loaderTypes={[{ type: 'world_bank', name: 'World Bank', auth_mode: 'connection', params: [
+            { name: 'countries', type: 'string', tier: 'connection', required: false, default: 'CHN,USA,IND' },
+            { name: 'start_year', type: 'int', tier: 'connection', required: false, default: 2000 },
+            { name: 'end_year', type: 'int', tier: 'connection', required: false },
+        ] }]}
+        formProps={{ onImport: vi.fn(), onFinish: vi.fn(), onBeforeConnect }} /></Provider>);
+    expect(connectorCategory('WorldBankDataLoader')).toBe('openData');
+    expect(screen.getByText('Open data')).toBeInTheDocument();
+    expect(within(screen.getByRole('button', { name: 'World Bank' })).getByTestId('PublicIcon')).toBeInTheDocument();
+    fireEvent.change(screen.getByDisplayValue('CHN,USA,IND'), { target: { value: 'KEN,BRA' } });
+    fireEvent.change(screen.getByDisplayValue('2000'), { target: { value: '2010' } });
+    fireEvent.change(screen.getByPlaceholderText('Last year (inclusive)'), { target: { value: '2025' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Connector' })); });
+    expect(onBeforeConnect).toHaveBeenCalledWith({ countries: 'KEN,BRA', start_year: '2010', end_year: '2025' });
 });
 
 it('offers upload, a new connection, and each data source directly, with a hand-off to the agent instead of a chat composer', () => {
