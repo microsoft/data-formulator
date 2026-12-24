@@ -2,7 +2,7 @@
 How to set up your local machine.
 
 ## Prerequisites
-* Python >= 3.11
+* Python >= 3.12 (3.14 recommended; it is what CI, the desktop app and the hosted sites use)
 * Node.js
 * Yarn
 * [uv](https://docs.astral.sh/uv/) (recommended) or pip

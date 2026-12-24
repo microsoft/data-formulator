@@ -7,7 +7,7 @@ openai
 python-dotenv
 # litellm >=1.92 is a native build; 1.99+ ships macOS, Windows and Linux wheels.
 # 1.106 imports its MCP server on every Responses call, which needs `mcp` 2.x installed.
-litellm>=1.106,<1.107
+litellm>=1.106.9,<1.107
 # MCP client for user-added MCP servers (local mode).
 mcp>=2.3,<3
 duckdb>=2.0,<3

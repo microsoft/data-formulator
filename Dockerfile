@@ -22,7 +22,7 @@ RUN yarn build
 # ---------------------------------------------------------------------------
 # Stage 2: Python runtime with the built frontend bundled in
 # ---------------------------------------------------------------------------
-FROM python:3.11-slim AS runtime
+FROM python:3.14-slim AS runtime
 
 # System dependencies needed by some Python packages.
 # bubblewrap gives the Python sandbox OS-level isolation (see sandbox/confinement.py);
