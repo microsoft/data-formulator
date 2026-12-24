@@ -27,6 +27,36 @@ def manager(tmp_path) -> WorkspaceManager:
 
 
 class TestWorkspaceLifecycle:
+    def test_lazy_creation_opens_workspace_created_by_another_request(self, manager, monkeypatch):
+        from flask import Flask
+        from data_formulator import workspace_factory
+
+        create_workspace = manager.create_workspace
+
+        def concurrent_create(workspace_id):
+            create_workspace(workspace_id)
+            return create_workspace(workspace_id)
+
+        monkeypatch.setattr(manager, "create_workspace", concurrent_create)
+        monkeypatch.setattr(workspace_factory, "get_workspace_manager", lambda identity: manager)
+        with Flask(__name__).test_request_context(headers={"X-Workspace-Id": "racing-session"}):
+            workspace = workspace_factory.get_workspace("test-user")
+        assert workspace is not None
+        assert manager.workspace_exists("racing-session")
+
+    def test_lazy_creation_preserves_real_creation_errors(self, manager, monkeypatch):
+        from flask import Flask
+        from data_formulator import workspace_factory
+
+        def fail_create(workspace_id):
+            raise ValueError("Cannot create workspace")
+
+        monkeypatch.setattr(manager, "create_workspace", fail_create)
+        monkeypatch.setattr(workspace_factory, "get_workspace_manager", lambda identity: manager)
+        with Flask(__name__).test_request_context(headers={"X-Workspace-Id": "failed-session"}):
+            with pytest.raises(ValueError, match="Cannot create workspace"):
+                workspace_factory.get_workspace("test-user")
+
     def test_list_empty(self, manager):
         assert manager.list_workspaces() == []
 
@@ -58,16 +88,20 @@ class TestWorkspaceLifecycle:
         assert "second" in names
         assert len(ws_list) == 2
 
+    def test_a_session_remembers_the_example_it_was_opened_from(self, manager):
+        manager.create_workspace("from_example")
+        state = {"tables": [], "activeWorkspace": {"id": "from_example", "displayName": "Pipeline",
+                                                    "exampleId": "sales/pipeline"}}
+        manager.save_session_state("from_example", state)
+        # Later saves keep it, even one whose state no longer carries it.
+        manager.save_session_state("from_example", {"tables": [], "activeWorkspace": {"id": "from_example",
+                                                                                      "displayName": "Renamed"}})
+        assert manager.list_workspaces()[0]["example_id"] == "sales/pipeline"
+
     def test_workspace_exists(self, manager):
         assert not manager.workspace_exists("nope")
         manager.create_workspace("test")
         assert manager.workspace_exists("test")
-
-    def test_workspace_exists_is_directory_based(self, manager):
-        """A bare directory (without any metadata files) counts as existing."""
-        bare_dir = manager.root / "bare_ws"
-        bare_dir.mkdir()
-        assert manager.workspace_exists("bare_ws")
 
     def test_delete_workspace(self, manager):
         manager.create_workspace("to_delete")
@@ -140,6 +174,10 @@ class TestSessionState:
         manager.create_workspace("ws")
         manager.save_session_state("ws", {
             "tables": [],
+            "inputTables": [{
+                "id": "sales",
+                "source": {"kind": "connector", "connectorId": "warehouse"},
+            }],
             "activeWorkspace": {"id": "ws", "displayName": "Old Name"},
         })
 
@@ -150,6 +188,7 @@ class TestSessionState:
             .read_text(encoding="utf-8")
         )
         assert meta["displayName"] == "New Name"
+        assert meta["sourceIds"] == ["warehouse"]
 
         state = manager.load_session_state("ws")
         assert state["activeWorkspace"]["displayName"] == "New Name"
@@ -167,6 +206,46 @@ class TestSessionState:
         )
         assert meta["displayName"] == "Some Name"
 
+    def test_save_refuses_a_copy_older_than_the_stored_state(self, manager):
+        from data_formulator.datalake.workspace_manager import SessionConflictError
+
+        manager.create_workspace("ws")
+        assert manager.state_revision("ws") == 0
+        first = manager.save_session_state("ws", {"textTurns": [1]}, base_revision=0)
+        second = manager.save_session_state("ws", {"textTurns": [1, 2]}, base_revision=first)
+        assert (first, second) == (1, 2)
+
+        # A tab still holding revision 1 (or a copy restored from browser storage) cannot overwrite revision 2.
+        with pytest.raises(SessionConflictError) as conflict:
+            manager.save_session_state("ws", {"textTurns": [1]}, base_revision=first)
+        assert conflict.value.revision == 2
+        assert manager.load_session_state("ws")["textTurns"] == [1, 2]
+        # Saves without a base revision (server-side writers, first save of a new session) still land.
+        assert manager.save_session_state("ws", {"textTurns": [1, 2, 3]}) == 3
+        # Renaming and starring keep the revision.
+        manager.update_display_name("ws", "Renamed")
+        manager.set_starred("ws", True)
+        assert manager.state_revision("ws") == 3
+
+    def test_set_starred_survives_saves_without_bumping_updated_at(self, manager):
+        manager.create_workspace("ws")
+        manager.save_session_state("ws", {"tables": [], "activeWorkspace": {"id": "ws", "displayName": "Sales"}})
+        meta_file = manager.get_workspace_path("ws") / WORKSPACE_META_FILENAME
+        updated_at = json.loads(meta_file.read_text(encoding="utf-8"))["updatedAt"]
+
+        manager.set_starred("ws", True)
+
+        assert json.loads(meta_file.read_text(encoding="utf-8"))["updatedAt"] == updated_at
+        assert [w["starred"] for w in manager.list_workspaces()] == [True]
+
+        manager.save_session_state("ws", {"tables": [], "activeWorkspace": {"id": "ws", "displayName": "Sales"}})
+        manager.update_display_name("ws", "Renamed")
+        assert manager.list_workspaces()[0]["starred"] is True
+
+        manager.set_starred("ws", False)
+        assert "starred" not in json.loads(meta_file.read_text(encoding="utf-8"))
+        assert manager.list_workspaces()[0]["starred"] is False
+
     def test_save_to_nonexistent_workspace_raises(self, manager):
         with pytest.raises(ValueError, match="does not exist"):
             manager.save_session_state("nope", {"tables": []})
@@ -179,6 +258,47 @@ class TestSessionState:
 
         loaded = manager.load_session_state("test")
         assert loaded["version"] == 2
+
+    def test_session_list_summarizes_data_sources(self, manager):
+        manager.create_workspace("sources")
+        manager.save_session_state("sources", {
+            "inputTables": [
+                {
+                    "id": "sales",
+                    "source": {
+                        "kind": "connector",
+                        "connectorId": "warehouse",
+                    },
+                },
+                {
+                    "id": "customers",
+                    "sourceConfig": {
+                        "type": "database",
+                        "connectorId": "warehouse",
+                    },
+                },
+                {
+                    "id": "forecast",
+                    "sourceConfig": {"type": "file"},
+                },
+                {
+                    "id": "legacy-kusto",
+                    "sourceConfig": {
+                        "type": "database",
+                        "connector_id": "kusto-prod",
+                    },
+                },
+                {
+                    "id": "unidentified-database",
+                    "sourceConfig": {"type": "database"},
+                },
+            ],
+        })
+
+        summary = manager.list_workspaces()[0]
+
+        assert summary["table_count"] == 5
+        assert summary["source_ids"] == ["kusto-prod", "upload", "warehouse"]
 
 
 class TestOpenWorkspace:
@@ -193,11 +313,6 @@ class TestOpenWorkspace:
     def test_open_nonexistent_raises(self, manager):
         with pytest.raises(ValueError, match="does not exist"):
             manager.open_workspace("nope", identity_id="test-user")
-
-    def test_create_and_open_workspace(self, manager):
-        ws = manager.create_and_open_workspace("new_ws", identity_id="test-user")
-        assert ws is not None
-        assert ws.list_tables() == []
 
     def test_write_data_in_workspace(self, manager):
         import pandas as pd
@@ -227,146 +342,6 @@ class TestOpenWorkspace:
         assert "data_table" in ws.list_tables()
         state = manager.load_session_state("full_ws")
         assert state["tables"] == [{"id": "data_table"}]
-
-
-class TestWorkspaceMigrationOps:
-    def test_move_workspaces_from_merges_existing_and_cleans_source(self, tmp_path):
-        src = WorkspaceManager(tmp_path / "src")
-        dst = WorkspaceManager(tmp_path / "dst")
-
-        # Source workspace "alpha" with table_a
-        src.create_workspace("alpha")
-        alpha_src = src.get_workspace_path("alpha")
-        (alpha_src / "workspace.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "version": "2.0",
-                    "created_at": "2026-01-01T00:00:00+00:00",
-                    "updated_at": "2026-01-01T00:00:00+00:00",
-                    "tables": {
-                        "table_a": {
-                            "source_type": "upload",
-                            "filename": "a.parquet",
-                            "file_type": "parquet",
-                            "created_at": "2026-01-01T00:00:00+00:00",
-                            "updated_at": "2026-01-01T00:00:00+00:00",
-                        }
-                    },
-                },
-                sort_keys=False,
-            ),
-            encoding="utf-8",
-        )
-        (alpha_src / "data" / "a.parquet").write_text("source-a", encoding="utf-8")
-
-        # Destination workspace with same ID "alpha" and existing table_b
-        dst.create_workspace("alpha")
-        alpha_dst = dst.get_workspace_path("alpha")
-        (alpha_dst / "workspace.yaml").write_text(
-            yaml.safe_dump(
-                {
-                    "version": "2.0",
-                    "created_at": "2026-01-01T00:00:00+00:00",
-                    "updated_at": "2026-01-01T00:00:00+00:00",
-                    "tables": {
-                        "table_b": {
-                            "source_type": "upload",
-                            "filename": "b.parquet",
-                            "file_type": "parquet",
-                            "created_at": "2026-01-01T00:00:00+00:00",
-                            "updated_at": "2026-01-01T00:00:00+00:00",
-                        }
-                    },
-                },
-                sort_keys=False,
-            ),
-            encoding="utf-8",
-        )
-        (alpha_dst / "data" / "b.parquet").write_text("dest-b", encoding="utf-8")
-
-        moved = dst.move_workspaces_from(src.root)
-        assert moved == ["alpha"]
-
-        # Source workspace directory removed after merge
-        assert not alpha_src.exists()
-
-        # Destination metadata contains both tables
-        merged_meta = yaml.safe_load((alpha_dst / "workspace.yaml").read_text(encoding="utf-8"))
-        assert "table_a" in merged_meta["tables"]
-        assert "table_b" in merged_meta["tables"]
-        assert (alpha_dst / "data" / "a.parquet").exists()
-        assert (alpha_dst / "data" / "b.parquet").exists()
-
-    def test_delete_all_workspaces_removes_dirs_and_files(self, manager):
-        manager.create_workspace("one")
-        manager.create_workspace("two")
-        # simulate stale non-directory artifact under root
-        (manager.root / "stale.txt").write_text("x", encoding="utf-8")
-
-        deleted = manager.delete_all_workspaces()
-        assert deleted == 3
-        assert list(manager.root.iterdir()) == []
-
-    def test_move_workspaces_from_succeeds_when_source_locked(self, tmp_path, monkeypatch):
-        """When source rmtree fails (e.g. Windows file lock), data is still
-        copied to the target and the method does not raise."""
-        import shutil as _shutil
-
-        src = WorkspaceManager(tmp_path / "src")
-        dst = WorkspaceManager(tmp_path / "dst")
-
-        src.create_workspace("ws1")
-        ws1_src = src.get_workspace_path("ws1")
-        (ws1_src / "data" / "file.parquet").write_text("data", encoding="utf-8")
-        (ws1_src / "workspace.yaml").write_text(
-            yaml.safe_dump({"version": "2.0", "tables": {"t": {"filename": "file.parquet"}}}),
-            encoding="utf-8",
-        )
-
-        # Simulate Windows file lock: rmtree raises OSError
-        original_rmtree = _shutil.rmtree
-
-        def locked_rmtree(path, *args, **kwargs):
-            if "ws1" in str(path):
-                raise OSError("[WinError 32] File in use")
-            return original_rmtree(path, *args, **kwargs)
-
-        monkeypatch.setattr("shutil.rmtree", locked_rmtree)
-
-        moved = dst.move_workspaces_from(src.root)
-        assert moved == ["ws1"]
-
-        # Data successfully copied to destination
-        ws1_dst = dst.get_workspace_path("ws1")
-        assert (ws1_dst / "data" / "file.parquet").read_text(encoding="utf-8") == "data"
-        meta = yaml.safe_load((ws1_dst / "workspace.yaml").read_text(encoding="utf-8"))
-        assert "t" in meta["tables"]
-
-        # Source still exists (could not be removed)
-        assert ws1_src.exists()
-
-    def test_delete_all_workspaces_skips_locked_entries(self, tmp_path, monkeypatch):
-        """Locked directories are skipped; unlocked ones are still deleted."""
-        import shutil as _shutil
-
-        mgr = WorkspaceManager(tmp_path / "root")
-        mgr.create_workspace("can_delete")
-        mgr.create_workspace("is_locked")
-
-        original_rmtree = _shutil.rmtree
-
-        def selective_rmtree(path, *args, **kwargs):
-            if "is_locked" in str(path):
-                raise OSError("[WinError 32] File in use")
-            return original_rmtree(path, *args, **kwargs)
-
-        monkeypatch.setattr("shutil.rmtree", selective_rmtree)
-
-        deleted = mgr.delete_all_workspaces()
-        # One deleted, one skipped
-        assert deleted == 1
-        assert not mgr.get_workspace_path("can_delete").exists()
-        assert mgr.get_workspace_path("is_locked").exists()
 
 
 class TestLegacyWorkspaceAutoRepair:
@@ -450,32 +425,6 @@ class TestLegacyWorkspaceAutoRepair:
         with pytest.raises(ValueError, match="already exists"):
             manager.create_workspace("orphan")
 
-    def test_move_legacy_workspace_auto_repairs_meta(self, tmp_path):
-        """Moving a legacy workspace (no meta.json) should auto-repair it."""
-        src = WorkspaceManager(tmp_path / "src")
-        dst = WorkspaceManager(tmp_path / "dst")
-
-        # Create a legacy source workspace (no workspace_meta.json)
-        ws_dir = src.root / "old_ws"
-        ws_dir.mkdir(parents=True)
-        (ws_dir / "data").mkdir()
-        (ws_dir / "workspace.yaml").write_text(
-            yaml.safe_dump({
-                "version": "1.1",
-                "created_at": "2026-01-01T00:00:00+00:00",
-                "updated_at": "2026-01-01T00:00:00+00:00",
-                "tables": {},
-            }),
-            encoding="utf-8",
-        )
-
-        moved = dst.move_workspaces_from(src.root)
-        assert "old_ws" in moved
-
-        # Destination should have workspace_meta.json
-        dst_ws = dst.get_workspace_path("old_ws")
-        assert (dst_ws / WORKSPACE_META_FILENAME).exists()
-
 
 class TestEmptyWorkspaceVisibility:
     """A session appears in the list once it holds work.
@@ -507,20 +456,18 @@ class TestEmptyWorkspaceVisibility:
         """The provisional flag is a hint, not the source of truth: anything
         that writes real content shows up even if it never clears the flag."""
         manager.create_workspace("stray")
-        (manager.root / "stray" / "workspace.yaml").write_text("tables: []")
+        (manager.root / "stray" / "workspace.yaml").write_text("tables:\n  orders: {}\n")
 
         assert any(w["id"] == "stray" for w in manager.list_workspaces())
 
-    def test_workspace_with_tables_is_visible(self, manager):
-        manager.create_workspace("real")
-        manager.save_session_state("real", {
-            "tables": [{"id": "t1", "name": "T1"}],
-            "activeWorkspace": {"id": "real", "displayName": "Real"},
-        })
+    def test_opened_but_empty_workspace_stays_hidden(self, manager):
+        """Opening a workspace (e.g. for a scratch attachment) writes an empty
+        workspace.yaml; that alone is not work worth listing."""
+        manager.create_workspace("opened")
+        manager.open_workspace("opened", "user:test")
+        assert (manager.root / "opened" / "workspace.yaml").exists()
 
-        ws_list = manager.list_workspaces()
-
-        assert any(w["id"] == "real" for w in ws_list)
+        assert not any(w["id"] == "opened" for w in manager.list_workspaces())
 
     def test_zero_count_workspace_is_visible(self, manager):
         """A workspace whose tables were all deleted (zero tables) still

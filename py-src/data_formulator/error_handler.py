@@ -21,13 +21,16 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
+import time
+from contextlib import contextmanager
 from uuid import uuid4
 
 import flask
 from flask import g, jsonify, request
 
 from data_formulator.errors import AppError, ErrorCode
-from data_formulator.security.sanitize import classify_llm_error, sanitize_error_message
+from data_formulator.security.sanitize import classify_llm_error, llm_error_text, sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +57,15 @@ def _safe_unexpected_detail(exc: Exception, request_id: str) -> str:
 
 _LLM_CODE_PATTERNS: list[tuple[str, str, bool]] = [
     # (regex, ErrorCode, retryable?)
+    (r'response incomplete: \{"reason": "content_filter"',
+     ErrorCode.LLM_CONTENT_FILTERED, False),
+    (r'response incomplete: \{"reason": "max_output_tokens"',
+     ErrorCode.LLM_OUTPUT_LIMIT, False),
     (r"401|unauthorized|invalid.{0,15}api.?key|invalid.{0,15}key|auth\w*.{0,10}fail",
      ErrorCode.LLM_AUTH_FAILED, False),
     (r"429|rate.?limit|too many requests|quota",
      ErrorCode.LLM_RATE_LIMIT, True),
-    (r"context.{0,10}length|too many tokens|max.{0,10}tokens|token limit|maximum context",
+    (r"context.{0,10}(length|window)|input tokens exceed|prompt is too long|too many tokens|max.{0,10}tokens|token limit|maximum context",
      ErrorCode.LLM_CONTEXT_TOO_LONG, False),
     (r"model.{0,20}not.{0,5}found|model.{0,20}does not exist|no such model|decommissioned|deprecated model",
      ErrorCode.LLM_MODEL_NOT_FOUND, False),
@@ -81,8 +88,15 @@ def classify_and_wrap_llm_error(exc: Exception) -> AppError:
     The original exception text is preserved in ``detail`` for server-side
     logging but is **never** included in the client-facing ``message``.
     """
+    text = llm_error_text(exc)
+    if "unknown items in responses api response: []" in text:
+        return AppError(
+            ErrorCode.LLM_SERVICE_ERROR,
+            "Could not read the model's response. Try again.",
+            detail=str(exc),
+            retry=False,
+        )
     safe_message = classify_llm_error(exc)
-    text = str(exc).lower()
 
     error_code = ErrorCode.LLM_UNKNOWN_ERROR
     retry = False
@@ -134,6 +148,9 @@ def stream_error_event(error: AppError | Exception) -> str:
 # Streaming warning event
 # ---------------------------------------------------------------------------
 
+# Agent streams collect warnings in a worker thread and flush them from the request thread too.
+_stream_warnings_lock = threading.Lock()
+
 def stream_warning_event(
     message: str,
     *,
@@ -166,15 +183,16 @@ def collect_stream_warning(message: str, *, detail: str = "", message_code: str 
     :func:`flush_stream_warnings`.
     """
     try:
-        warnings = getattr(g, "_stream_warnings", None)
-        if warnings is None:
-            g._stream_warnings = warnings = []
         entry: dict = {"message": message}
         if detail:
             entry["detail"] = detail
         if message_code:
             entry["message_code"] = message_code
-        warnings.append(entry)
+        with _stream_warnings_lock:
+            warnings = getattr(g, "_stream_warnings", None)
+            if warnings is None:
+                g._stream_warnings = warnings = []
+            warnings.append(entry)
     except RuntimeError:
         pass
 
@@ -184,16 +202,57 @@ def flush_stream_warnings() -> list[str]:
 
     Call this inside a streaming generator (wrapped with
     ``stream_with_context``) to inject pending warnings into the stream.
+    Safe to call from the request thread while an agent thread collects.
     """
     try:
-        warnings = getattr(g, "_stream_warnings", None)
-        if not warnings:
-            return []
-        g._stream_warnings = []
+        with _stream_warnings_lock:
+            warnings = getattr(g, "_stream_warnings", None)
+            if not warnings:
+                return []
+            g._stream_warnings = []
         return [
             json.dumps({"type": "warning", "warning": w}, ensure_ascii=False) + "\n"
             for w in warnings
         ]
+    except RuntimeError:
+        return []
+
+
+# A step shows only once it has taken this long, so quick ones do not flicker.
+STREAM_STEP_SHOW_AFTER = 1.0
+
+
+@contextmanager
+def stream_step(step: str, name: str = ""):
+    """Mark slow work the run is waiting on (``connecting`` / ``indexing`` a source ``name``) so the
+    stream can tell the user what it is waiting for (see :func:`flush_stream_step`). Code that cannot
+    ``yield`` uses it; outside a request it does nothing."""
+    entry = {"step": step, "name": name, "since": time.monotonic(), "sent": False}
+    try:
+        with _stream_warnings_lock:
+            previous = getattr(g, "_stream_step", None)
+            g._stream_step = entry
+    except RuntimeError:
+        yield
+        return
+    try:
+        yield
+    finally:
+        with _stream_warnings_lock:
+            if getattr(g, "_stream_step", None) is entry:
+                g._stream_step = previous
+
+
+def flush_stream_step() -> list[str]:
+    """The current step as a ``status`` event, once, after it has run :data:`STREAM_STEP_SHOW_AFTER` seconds."""
+    try:
+        with _stream_warnings_lock:
+            entry = getattr(g, "_stream_step", None)
+            if not entry or entry["sent"] or time.monotonic() - entry["since"] < STREAM_STEP_SHOW_AFTER:
+                return []
+            entry["sent"] = True
+        return [json.dumps({"type": "status", "phase": "preparing", "step": entry["step"], "name": entry["name"]},
+                           ensure_ascii=False) + "\n"]
     except RuntimeError:
         return []
 

@@ -5,6 +5,7 @@ Exercises the real chain: Flask request -> create_table route -> save_uploaded_f
 """
 from __future__ import annotations
 
+import io
 import shutil
 import tempfile
 from pathlib import Path
@@ -139,6 +140,34 @@ def test_upload_xls_rejects_missing_table_name(client):
     data = resp.get_json()
     assert data["status"] == "error"
     assert data["error"]["code"] == "INVALID_REQUEST"
+
+
+def test_list_tables_narrows_to_named_tables_and_rows(client, tmp_workspace):
+    for name in ("first", "second"):
+        created = client.post("/api/tables/create-table", data={
+            "file": (io.BytesIO(b"value\n1\n2\n3\n"), f"{name}.csv"), "table_name": name}, content_type="multipart/form-data")
+        assert created.get_json()["status"] == "success"
+
+    def listed(**options):
+        tables = client.post("/api/tables/list-tables", json=options).get_json()["data"]["tables"]
+        return {table["name"]: (table["row_count"], len(table["sample_rows"])) for table in tables}
+
+    assert listed() == {"first": (3, 3), "second": (3, 3)}
+    assert listed(names=["second", "missing"], sample_rows=2) == {"second": (3, 2)}
+    assert listed(sample_rows=0) == {"first": (3, 0), "second": (3, 0)}
+    for bad in ({"names": "first"}, {"sample_rows": -1}, {"sample_rows": "2"}):
+        assert client.post("/api/tables/list-tables", json=bad).get_json()["error"]["code"] == "INVALID_REQUEST"
+
+
+def test_list_tables_tells_dates_from_date_times_beyond_the_rows_sent(client, tmp_workspace):
+    tmp_workspace.write_parquet(pd.DataFrame({
+        "day": pd.to_datetime(["2026-01-01", "2026-01-02", None]),
+        "restored": pd.to_datetime(["2026-01-01 00:00", "2026-01-02 00:00", "2026-01-03 14:30"]),
+        "count": [1, 2, 3],
+    }), "outages")
+    [table] = client.post("/api/tables/list-tables", json={"sample_rows": 1}).get_json()["data"]["tables"]
+    assert len(table["sample_rows"]) == 1
+    assert {column["name"]: column.get("date_only") for column in table["columns"]} == {"day": True, "restored": False, "count": None}
 
 
 def test_list_tables_returns_sample_rows_for_xls(client, tmp_workspace):

@@ -4,7 +4,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: Build the React/TypeScript frontend
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS frontend-builder
+FROM node:22-slim AS frontend-builder
 
 WORKDIR /app
 
@@ -14,6 +14,7 @@ RUN yarn install --frozen-lockfile
 
 # Copy source and build
 COPY index.html tsconfig.json vite.config.ts eslint.config.js ./
+COPY vite-plugins ./vite-plugins
 COPY public ./public
 COPY src ./src
 RUN yarn build
@@ -21,15 +22,18 @@ RUN yarn build
 # ---------------------------------------------------------------------------
 # Stage 2: Python runtime with the built frontend bundled in
 # ---------------------------------------------------------------------------
-FROM python:3.11-slim AS runtime
+FROM python:3.14-slim AS runtime
 
-# System dependencies needed by some Python packages
+# System dependencies needed by some Python packages.
+# bubblewrap gives the Python sandbox OS-level isolation (see sandbox/confinement.py);
+# without it the sandbox falls back to audit hooks only.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc \
         g++ \
         libpq-dev \
         unixodbc-dev \
         curl \
+        bubblewrap \
     && rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user to run the application

@@ -1,0 +1,119 @@
+WEBVTT
+
+NOTE
+Captions for neurips-demo.mp4. Times come from where each voice clip sits in the Recordly project
+(video-production/neurips-demo) plus where speech starts and pauses inside it; text follows voiceover-script.md.
+
+1
+00:00:00.970 --> 00:00:05.400
+This is Data Formulator.
+Let's explore NeurIPS paper trends together.
+
+2
+00:00:08.830 --> 00:00:12.900
+First question: what's the distribution
+of papers across areas this year?
+
+3
+00:00:17.480 --> 00:00:23.300
+The agent loads the 2026 papers, fixes an
+issue it ran into, and creates a chart.
+
+4
+00:00:27.300 --> 00:00:32.300
+Here it is: applications and computer vision
+are the two biggest areas this year.
+
+5
+00:00:35.500 --> 00:00:38.900
+Next, let's check how this changed over time.
+
+6
+00:00:39.060 --> 00:00:44.500
+The agent needs to find new data, and show
+how each area's percentage has changed.
+
+7
+00:00:48.510 --> 00:00:52.900
+Since 2016, vision and social aspects
+have grown a lot,
+
+8
+00:00:53.150 --> 00:00:57.300
+while theory dropped from 20 percent
+to about 6 percent.
+
+9
+00:00:58.690 --> 00:01:01.600
+Now, let's take a look:
+where do the authors work?
+
+10
+00:01:05.470 --> 00:01:10.000
+There's no data for this yet, so the agent
+derives it from the paper lists.
+
+11
+00:01:10.290 --> 00:01:13.200
+Then it shows the author distribution
+as an interactive map.
+
+12
+00:01:22.970 --> 00:01:27.400
+The map shows how the author distribution
+changed from 1987 to today.
+
+13
+00:01:35.010 --> 00:01:40.250
+Since 2016, papers with a US author
+went from 71 percent to 46 percent,
+
+14
+00:01:40.390 --> 00:01:45.300
+while China rose from 7 to 34 percent.
+
+15
+00:01:46.970 --> 00:01:49.500
+Finally, let's create a story we can share.
+
+16
+00:01:52.290 --> 00:01:55.500
+The agent loads its app skill
+and writes a story,
+
+17
+00:01:55.650 --> 00:01:58.000
+using the charts we created together.
+
+18
+00:01:59.250 --> 00:02:01.600
+By the way, we didn't speed up the video.
+
+19
+00:02:01.730 --> 00:02:05.150
+The reason agents run pretty fast
+and reliably in Data Formulator
+
+20
+00:02:05.330 --> 00:02:08.100
+is that we provide
+a unified data-loading protocol,
+
+21
+00:02:08.210 --> 00:02:12.700
+and let agents create visualizations
+in a language we designed, called Flint.
+
+22
+00:02:16.230 --> 00:02:17.600
+Now we get the story.
+
+23
+00:02:17.610 --> 00:02:22.200
+The story is an HTML app that walks through
+all the findings we collected in the session.
+
+24
+00:02:32.350 --> 00:02:37.900
+That's Data Formulator: from a plain question
+to an interactive story, in about two minutes.

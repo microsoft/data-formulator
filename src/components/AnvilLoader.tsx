@@ -2,8 +2,9 @@
 // Licensed under the MIT License.
 
 import React, { useEffect, useState } from 'react';
-import { Box, SxProps, Theme, Typography } from '@mui/material';
+import { Box, LinearProgress, SxProps, Theme, Typography } from '@mui/material';
 import { keyframes } from '@mui/system';
+import { weight } from '../app/tokens';
 
 const ROWS = 3;
 const COLS = 12;
@@ -53,7 +54,7 @@ function BinaryGrid() {
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 fontSize: '0.75rem',
-                                fontWeight: 500,
+                                fontWeight: weight(500),
                                 color: cell === 1 ? 'primary.main' : 'text.disabled',
                                 opacity: cell === 1 ? 0.9 : 0.25,
                                 transition: 'opacity 0.2s ease, color 0.2s ease',
@@ -76,11 +77,13 @@ export interface AnvilLoaderProps {
     label?: React.ReactNode;
     /** Optional control shown beside the loading label. */
     action?: React.ReactNode;
+    /** How much is done, 0 to 1, when known; shown as a bar under the label. */
+    progress?: number;
     /** Extra sx applied to the outermost container. */
     sx?: SxProps<Theme>;
 }
 
-export function AnvilLoader({ height = '100vh', label, action, sx }: AnvilLoaderProps) {
+export function AnvilLoader({ height = '100vh', label, action, progress, sx }: AnvilLoaderProps) {
     return (
         <Box sx={{
             display: 'flex', flexDirection: 'column', alignItems: 'center',
@@ -99,7 +102,7 @@ export function AnvilLoader({ height = '100vh', label, action, sx }: AnvilLoader
                                 fontFamily: '"Courier New", monospace',
                                 letterSpacing: 3,
                                 fontSize: '0.75rem',
-                                fontWeight: 400,
+                                fontWeight: weight(400),
                                 animation: `${pulse} 2.5s ease-in-out infinite`,
                                 textTransform: 'uppercase',
                             }}
@@ -109,6 +112,14 @@ export function AnvilLoader({ height = '100vh', label, action, sx }: AnvilLoader
                     )}
                     {action}
                 </Box>
+            )}
+            {progress !== undefined && (
+                <LinearProgress
+                    variant="determinate"
+                    value={Math.round(Math.min(1, Math.max(0, progress)) * 100)}
+                    aria-label={typeof label === 'string' ? label : undefined}
+                    sx={{ width: 240, maxWidth: '80%', height: 3, borderRadius: 1.5 }}
+                />
             )}
         </Box>
     );

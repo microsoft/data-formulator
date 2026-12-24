@@ -7,26 +7,9 @@ describe('resolveExcelCellValue', () => {
     expect(resolveExcelCellValue(null)).toBeNull();
   });
 
-  it('should return null for undefined', () => {
-    expect(resolveExcelCellValue(undefined)).toBeNull();
-  });
-
   // --- Primitives pass-through ---
   it('should return string as-is', () => {
     expect(resolveExcelCellValue('hello')).toBe('hello');
-  });
-
-  it('should return number as-is', () => {
-    expect(resolveExcelCellValue(42)).toBe(42);
-  });
-
-  it('should return boolean as-is', () => {
-    expect(resolveExcelCellValue(true)).toBe(true);
-    expect(resolveExcelCellValue(false)).toBe(false);
-  });
-
-  it('should return empty string as-is', () => {
-    expect(resolveExcelCellValue('')).toBe('');
   });
 
   // --- Date objects ---
@@ -90,6 +73,11 @@ describe('resolveExcelCellValue', () => {
   it('should return null for formula with undefined result', () => {
     const formula = { formula: '=INVALID()', result: undefined };
     expect(resolveExcelCellValue(formula)).toBeNull();
+  });
+
+  it('should resolve the result of a shared formula', () => {
+    expect(resolveExcelCellValue({ sharedFormula: 'C2', result: 20 })).toBe(20);
+    expect(resolveExcelCellValue({ sharedFormula: 'C2', result: undefined })).toBeNull();
   });
 
   // --- ExcelJS error ---

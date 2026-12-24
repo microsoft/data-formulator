@@ -53,3 +53,44 @@ export const threadPaneWidth = (n: number): number => threadPaneWidthFor(n);
  */
 export const fittableThreadColumns = (containerWidth: number): number =>
     fittableThreadColumnsFor(containerWidth);
+
+/** About how tall one artifact runs in a thread (its card, chart and the chat around them), in px. */
+export const ARTIFACT_LAYOUT_HEIGHT = 300;
+
+/**
+ * About how tall a sub-thread runs (px) before the next request starts a new one: some four or five turns. It is
+ * fixed, not the column height: breaking a thread into parts is separate from packing parts into columns.
+ */
+export const THREAD_PART_HEIGHT = 5 * ARTIFACT_LAYOUT_HEIGHT;
+
+/** How many chat entries in a row (between results) make a stretch long: as many as fold into a stack. */
+export const CHAT_RUN_MIN_ENTRIES = 6;
+
+/**
+ * Where a long thread breaks into sub-threads: the block indices each part starts at.
+ *
+ * A block is one request and everything it produced (answers, plan, workflow output); its weight is how much
+ * room it takes: its height as drawn, or an estimate for one not drawn yet. Blocks wrap like words on a line: a
+ * part takes blocks until the next would pass `budget`, a block over the budget gets a part to itself, and none
+ * is ever cut. A thread up to a quarter over the budget stays whole. A part starts only where `cuttable` allows
+ * (all blocks by default), so a back-and-forth runs on past the budget rather than split mid-conversation.
+ * `sealed` are breaks already made: they stay where they are (if still cuttable), and only the blocks after the
+ * last of them wrap, so new turns move nothing above.
+ */
+export const wrapThreadBlocks = (weights: number[], budget: number, sealed: number[] = [],
+    cuttable: boolean[] = weights.map(() => true)): number[] => {
+    const kept = [...new Set(sealed)].filter(index => index > 0 && index < weights.length && cuttable[index])
+        .sort((a, b) => a - b);
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
+    if (!kept.length && total <= budget * 1.25) return [0];
+    const starts = [0, ...kept];
+    let current = 0;
+    for (let index = starts[starts.length - 1]; index < weights.length; index++) {
+        if (current > 0 && current + weights[index] > budget && cuttable[index]) {
+            starts.push(index);
+            current = 0;
+        }
+        current += weights[index];
+    }
+    return starts;
+};
