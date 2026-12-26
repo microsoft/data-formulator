@@ -243,6 +243,48 @@ def test_no_fourth_quarter_from_two_kinds_of_revenue(finance, monkeypatch):
     assert [quarter for quarter, _ in revenue(1032208, "quarterly")[0]] == ["2024Q1", "2024Q2", "2024Q3"]
 
 
+OLDER = "SalesRevenueNet"
+
+
+@pytest.mark.parametrize("year, quarters, fourth", [
+    ([(TOTAL, 400)], [CONTRACT] * 3, []),  # no filing has both, so nothing says how they differ
+    ([(CONTRACT, 400)], [TOTAL] * 3, []),
+    ([(TOTAL, 400), (CONTRACT, 400)], [CONTRACT, TOTAL, CONTRACT], []),  # one concept or the other in each quarter
+    ([(TOTAL, 400), (CONTRACT, 400)], [CONTRACT] * 3, [("2024Q4", 370)]),
+    ([(TOTAL, 400)], [TOTAL] * 3, [("2024Q4", 370)]),
+    ([(CONTRACT, 400)], [OLDER] * 3, [("2024Q4", 370)]),  # a company that moved to another concept, as before
+    ([(TOTAL, 400), (CONTRACT, 300)], [OLDER] * 3, []),  # which of the two the quarters go with is unknown
+])
+def test_a_fourth_quarter_needs_the_year_and_quarters_in_one_kind_of_revenue(finance, monkeypatch, year, quarters, fourth):
+    finance()
+    monkeypatch.setitem(REAL, 1, company(
+        "MADE UP", *[(f"q{number}", "10-Q", filed, [(concept, *quarter, 10)]) for number, (concept, quarter, filed) in
+                     enumerate(zip(quarters, (Q1, Q2, Q3), ("2024-05-07", "2024-08-06", "2024-11-06")))],
+        ("y", "10-K", "2025-02-25", [(concept, *YEAR, value) for concept, value in year])))
+    assert revenue(1, "quarterly")[0] == [("2024Q1", 10), ("2024Q2", 10), ("2024Q3", 10), *fourth]
+
+
+@pytest.mark.parametrize("later, value, filed", [
+    ([(TOTAL, 100)], 100, "2025-02-01"),  # an unchanged repeat: the filing with both stands
+    ([(TOTAL, 120)], 120, "2025-05-01"),
+    ([(TOTAL, 120), (TOTAL, 100)], 100, "2025-08-01"),  # restated, and restated back
+    ([(TOTAL, 120), (TOTAL, 100), (TOTAL, 100)], 100, "2025-11-01"),
+    ([(TOTAL, 100), (TOTAL, 120)], 120, "2025-08-01"),
+    ([(TOTAL, 120), (CONTRACT, 60)], 120, "2025-05-01"),  # the part is still a repeat
+])
+def test_a_figure_that_returns_after_a_restatement_is_not_a_repeat(finance, monkeypatch, later, value, filed):
+    finance()
+    dates = ("2025-05-01", "2025-08-01", "2025-11-01")
+    filings = [("first", "10-K", "2025-02-01", [(TOTAL, *YEAR, 100), (CONTRACT, *YEAR, 60)])] + [
+        (f"later{day}", "10-K/A", day, [(concept, *YEAR, val)]) for day, (concept, val) in zip(dates, later)]
+    # Whatever order the SEC lists them in.
+    for order in (filings, filings[::-1]):
+        monkeypatch.setitem(REAL, 1, company("MADE UP", *order))
+        server._client._cache = server.DiskCache(None)
+        [row] = revenue(1)[1]["rows"]
+        assert (row["value"], row["filed"]) == (value, filed)
+
+
 def test_52_and_53_week_years_line_up_with_calendar_quarters_and_years(finance):
     finance()
     # Apple's quarters end on Dec 31, Apr 1, Jul 1, Sep 30 and Dec 30.

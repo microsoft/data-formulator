@@ -278,10 +278,19 @@ def _total_revenue(facts: dict[str, Any], items: list[dict[str, Any]]) -> list[d
         chosen = fits[0] if len(fits) == 1 else max(total, contract, key=lambda item: item["val"])
         kept.append({**chosen, "other": contract if chosen is total else total})
     rest = [item for item in items if key(item) not in pairs or item["concept"] not in (_TOTAL_REVENUE, _CONTRACT_REVENUE)]
-    # A later filing often repeats only one of the two, unchanged: that restates nothing, and the pair says more.
-    known = {(version.get("start"), version["end"], version["concept"], version["val"])
-             for item in kept for version in (item, item["other"])}
-    rest = [item for item in rest if (item.get("start"), item["end"], item["concept"], item["val"]) not in known]
+    # A later filing often repeats only one of the two, unchanged: that restates nothing, and the pair says more. In the
+    # order filed, since a figure that another filing changed in between is restated when it returns.
+    stated = [(item.get("filed", ""), alone, item) for alone, group in enumerate(
+        ([version for item in kept for version in (item, item["other"])], rest)) for item in group]
+    latest: dict[tuple, tuple[float, bool]] = {}
+    repeats = set()
+    for _, alone, item in sorted(stated, key=lambda entry: entry[:2]):
+        figure = item.get("start"), item["end"], item["concept"]
+        if alone and latest.get(figure) == (item["val"], True):
+            repeats.add(id(item))
+        else:
+            latest[figure] = item["val"], not alone
+    rest = [item for item in rest if id(item) not in repeats]
     # First, so that they still come before the lesser concepts of the same filing.
     return kept + rest
 
@@ -308,13 +317,15 @@ def _periods(items: list[dict[str, Any]], period: str, instant: bool) -> list[di
 
 def _same_concept(items: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
     """``items`` all in one concept, the first one's if possible: total minus contract revenue is no one's fourth
-    quarter. None if two concepts that differ would have to be mixed."""
+    quarter. None if total and contract revenue would have to be mixed."""
     for concept in [version["concept"] for version in (items[0], items[0].get("other")) if version]:
         found = [next((version for version in (item, item.get("other")) if version and version["concept"] == concept), None)
                  for item in items]
         if all(found):
             return found
-    return None if any(map(_differs, items)) else items
+    sides = [{version["concept"] for version in (item, item.get("other")) if version} for item in items]
+    mixed = {_TOTAL_REVENUE} in sides and {_CONTRACT_REVENUE} in sides
+    return None if mixed or any(map(_differs, items)) else items
 
 
 def _fourth_quarters(quarters: list[dict[str, Any]], years: list[dict[str, Any]]) -> list[dict[str, Any]]:
