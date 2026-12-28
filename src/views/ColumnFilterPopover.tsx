@@ -539,7 +539,10 @@ const KeywordFilterForm: React.FC<KeywordFormProps> = ({
                 placeholder={t('dataGrid.filter.contains') as string}
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') onApply(buildFilter()); }}
+                onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === 'Enter') onApply(buildFilter());
+                }}
                 autoComplete="off"
                 slotProps={{ htmlInput: { style: { fontSize: textVar.sm }, autoComplete: 'off', name: `df-filter-contains-${columnId}` } }}
                 sx={{ '& .MuiInputBase-root': { fontSize: textVar.sm } }}

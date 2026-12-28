@@ -1424,6 +1424,7 @@ const DataSourceSidebarPanel: React.FC<{
                         value={catalogSearch}
                         onChange={(e) => handleCatalogSearchChange(e.target.value)}
                         onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             if (e.key === 'Enter') {
                                 e.preventDefault();
                                 runCatalogSearch();

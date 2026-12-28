@@ -73,6 +73,7 @@ export const TableSearchField: FC<{ query: string; onSearch: (query: string) => 
         inputProps={{ autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'off', spellCheck: false,
             'aria-label': t('dataGrid.search', { defaultValue: 'Search' }) }}
         onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') { e.preventDefault(); submit(); }
             else if (e.key === 'Escape' && draft) { e.preventDefault(); clear(); }
         }}
