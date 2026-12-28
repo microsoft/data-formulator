@@ -111,7 +111,6 @@ __all__ = [
     # File manager
     "save_uploaded_file",
     "save_uploaded_file_from_path",
-    "get_supported_extensions",
     "is_supported_file",
     "get_file_type",
     "get_file_info",
