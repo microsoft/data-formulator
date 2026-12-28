@@ -130,3 +130,15 @@ class TestCreateAndGetTable:
 
         rows = body["data"]["rows"]
         assert any(row.get("姓名") == "张三" for row in rows)
+
+
+def test_duckdb_csv_export(client, tmp_workspace) -> None:
+    df = pd.read_csv(io.StringIO(CHINESE_CSV_TEXT))
+    df.insert(0, "#rowId", range(1, len(df) + 1))
+    tmp_workspace.write_parquet(df, "employees")
+
+    with patch("data_formulator.routes.tables._LARGE_TABLE_THRESHOLD", 0):
+        resp = client.post("/api/tables/export-table-csv", json={"table_name": "employees"})
+
+    assert resp.status_code == 200
+    assert resp.data.decode("utf-8-sig").splitlines() == CHINESE_CSV_TEXT.splitlines()
