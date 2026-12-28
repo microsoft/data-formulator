@@ -51,7 +51,6 @@ from data_formulator.datalake.parquet_utils import (
     get_arrow_column_info,
     written_column_info,
     compute_arrow_table_hash,
-    compute_dataframe_hash,
     sanitize_dataframe_for_arrow,
     DEFAULT_COMPRESSION,
 )
@@ -646,7 +645,7 @@ class AzureBlobWorkspace(Workspace):
             filename=filename,
             file_type="parquet",
             created_at=now,
-            content_hash=compute_dataframe_hash(df),
+            content_hash=compute_arrow_table_hash(arrow_table),
             file_size=len(blob_bytes),
             row_count=len(df),
             columns=written_column_info(arrow_table, df),

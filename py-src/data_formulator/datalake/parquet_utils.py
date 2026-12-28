@@ -288,31 +288,3 @@ def _stores_as_numbers(column: pd.Series) -> bool:
         return False
     return (pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type)
             or pa.types.is_decimal(arrow_type) or pa.types.is_boolean(arrow_type))
-
-
-def compute_dataframe_hash(df: pd.DataFrame, sample_rows: int = 100) -> str:
-    """
-    Compute an MD5 hash representing the DataFrame content.
-
-    Uses row count, column names, and sampled rows for efficiency.
-    """
-    hash_parts = [
-        f"rows:{len(df)}",
-        f"cols:{','.join(map(str, df.columns.tolist()))}",
-    ]
-
-    if len(df) > 0:
-        if len(df) <= sample_rows:
-            sample = df
-        else:
-            n = sample_rows // 3
-            first = df.head(n)
-            last = df.tail(n)
-            middle = df.iloc[len(df) // 4 : len(df) * 3 // 4].sample(
-                min(n, len(df) // 2), random_state=42
-            )
-            sample = pd.concat([first, middle, last])
-        hash_parts.append(f"data:{sample.to_string()}")
-
-    content = '|'.join(hash_parts)
-    return hashlib.md5(content.encode()).hexdigest()
