@@ -55,6 +55,7 @@ dependencies = [
     "clickhouse-connect", # clickhouse
     "mssql-python>=1.11.0", # mssql
     "psycopg2-binary", # postgresql
+    "trino", # trino
     "boto3", # s3, athena
     "google-cloud-bigquery", # bigquery
     "google-auth", # bigquery

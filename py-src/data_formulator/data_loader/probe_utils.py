@@ -109,6 +109,7 @@ BIGQUERY = SqlDialect(
     name="bigquery", open_quote="`", close_quote="`", ilike="lower_like",
 )
 ATHENA = SqlDialect(name="athena", ilike="lower_like")  # Trino: "…" quoting, LIMIT
+TRINO = SqlDialect(name="trino", ilike="lower_like")
 
 
 # ---------------------------------------------------------------------------
