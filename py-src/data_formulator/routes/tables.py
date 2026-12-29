@@ -1144,7 +1144,7 @@ def _stream_csv_from_duckdb(workspace, table_name: str, delimiter: str):
         conn = duckdb.connect(":memory:")
         try:
             cols = conn.execute(
-                f"SELECT column_name FROM parquet_schema('{path_escaped}')"
+                f"DESCRIBE SELECT * FROM read_parquet('{path_escaped}')"
             ).fetchall()
             has_row_id = any(c[0] == "#rowId" for c in cols)
             exclude = ' EXCLUDE ("#rowId")' if has_row_id else ""
