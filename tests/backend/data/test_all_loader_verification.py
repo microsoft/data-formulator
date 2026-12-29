@@ -29,6 +29,7 @@ _EXPECTED_HIERARCHIES = {
     "mysql": ["database", "table"],
     "clickhouse": ["database", "table"],
     "postgresql": ["database", "schema", "table"],
+    "trino": ["catalog", "schema", "table"],
     "mssql": ["database", "schema", "object_type", "table"],
     "bigquery": ["project_id", "dataset_id", "table"],
     "kusto": ["kusto_database", "table"],
@@ -91,6 +92,8 @@ class TestScopePinningAllLoaders:
     @pytest.mark.parametrize("loader_key,pin_param,expected_removed", [
         ("mysql", "database", "database"),
         ("postgresql", "database", "database"),
+        ("trino", "catalog", "catalog"),
+        ("trino", "schema", "schema"),
         ("mssql", "database", "database"),
         ("athena", "database", "database"),
     ])
@@ -142,7 +145,7 @@ class TestAuthModes:
     def test_default_auth_mode_is_connection(self):
         """Most loaders use the default 'connection' auth mode."""
         connection_loaders = {"mysql", "clickhouse", "postgresql", "mssql", "bigquery", "kusto",
-                              "athena", "mongodb", "s3", "azure_blob"}
+                              "athena", "mongodb", "s3", "azure_blob", "trino"}
         for key, cls in _get_available_loaders().items():
             if key in connection_loaders:
                 assert cls.auth_mode() == "connection", f"{key}: expected 'connection'"

@@ -31,6 +31,7 @@ pymysql
 clickhouse-connect
 mssql-python>=1.11.0
 psycopg2-binary
+trino
 boto3
 google-cloud-bigquery
 google-auth
