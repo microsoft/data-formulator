@@ -21,6 +21,7 @@ from data_formulator.analyst.workspace_inputs import (
     build_workspace_input_preview,
 )
 from data_formulator.datalake.file_manager import save_uploaded_file
+from data_formulator.datalake.text_edit import TextEditConflictError
 from data_formulator.datalake.workspace import Workspace
 from data_formulator.datalake.workspace_metadata import MemorySource
 
@@ -120,6 +121,21 @@ def test_agent_data_create_update_and_protected_sources(tmp_path):
             "expected_content_hash": workspace.get_table_metadata("uploaded").content_hash,
         }, ctx)
     assert workspace.read_data_as_df("uploaded")["value"].tolist() == [9]
+
+
+def test_update_data_refuses_a_hash_from_before_an_edit_to_any_row(tmp_path):
+    workspace = Workspace("test-user", root_dir=tmp_path)
+    prices = pd.DataFrame({"id": range(1000), "price": [10.0] * 1000})
+    read = workspace.save_agent_data(prices, "prices", input_sources=[])
+    edited = prices.copy()
+    edited.loc[100, "price"] = 99.0
+    saved = workspace.save_agent_data(edited, "prices", input_sources=[], expected_content_hash=read.content_hash)
+    assert saved.content_hash != read.content_hash
+
+    with pytest.raises(TextEditConflictError, match="changed"):
+        workspace.save_agent_data(
+            prices.assign(currency="USD"), "prices", input_sources=[], expected_content_hash=read.content_hash)
+    assert workspace.read_data_as_df("prices")["price"][100] == 99.0
 
 
 def test_agent_data_returns_the_semantic_types_it_was_given_for_its_columns(tmp_path):

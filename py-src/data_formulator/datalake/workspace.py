@@ -49,7 +49,6 @@ from data_formulator.datalake.parquet_utils import (
     get_arrow_column_info,
     written_column_info,
     compute_arrow_table_hash,
-    compute_dataframe_hash,
     sanitize_dataframe_for_arrow,
     DEFAULT_COMPRESSION,
 )
@@ -1362,7 +1361,7 @@ class Workspace:
         filename = f"{safe_name}-{uuid.uuid4().hex}.parquet"
         result = TableMetadata(
             name=safe_name, source_type="data_loader", filename=filename, file_type="parquet",
-            created_at=now, last_synced=now, content_hash=compute_dataframe_hash(df),
+            created_at=now, last_synced=now, content_hash=compute_arrow_table_hash(arrow_table),
             file_size=len(content), row_count=len(df), columns=get_arrow_column_info(arrow_table),
             original_name=display_name or safe_name, origin="agent",
             role="source" if acquisition is not None or not input_sources else "derived",
@@ -1497,7 +1496,7 @@ class Workspace:
             filename=filename,
             file_type="parquet",
             created_at=now,
-            content_hash=compute_dataframe_hash(df),
+            content_hash=compute_arrow_table_hash(arrow_table),
             file_size=file_path.stat().st_size,
             row_count=len(df),
             columns=written_column_info(arrow_table, df),

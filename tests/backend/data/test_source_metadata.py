@@ -442,6 +442,21 @@ class TestRefreshPreservesImportOptions:
         _, changed = workspace.refresh_parquet_from_arrow("orders", chunked)
         assert changed is False
 
+    def test_refresh_compares_with_the_table_a_dataframe_was_stored_as(self, tmp_path):
+        import pandas as pd
+        from data_formulator.datalake.workspace import Workspace
+
+        workspace = Workspace("test-user", root_dir=tmp_path)
+        df = pd.DataFrame({"id": range(1000), "price": [10.0] * 1000})
+        workspace.write_parquet(df, "prices")
+        _, changed = workspace.refresh_parquet("prices", df)
+        assert changed is False
+
+        df.loc[100, "price"] = 99.0
+        assert workspace.write_parquet(df, "edited").content_hash != workspace.get_table_metadata("prices").content_hash
+        _, changed = workspace.refresh_parquet("prices", df)
+        assert changed is True
+
     def test_import_options_retained_after_refresh(self, tmp_path):
         import pyarrow as pa
         from data_formulator.datalake.workspace import Workspace
