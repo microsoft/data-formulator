@@ -3,6 +3,7 @@
 
 import React from 'react';
 import { Box, SvgIcon, SvgIconProps } from '@mui/material';
+import { DomainIcon } from '../components/look/SharpGlyphs';
 
 export type AgentToyVariant = 'thinking' | 'clarify' | 'explain' | 'default';
 
@@ -24,6 +25,7 @@ interface AgentToyIconProps extends SvgIconProps {
  * highlight/dim state.
  */
 export const AgentToyIcon: React.FC<AgentToyIconProps> = ({ variant = 'default', ...rest }) => {
+    if (variant === 'default') return <DomainIcon kind="agent" {...rest} />;
     const renderMouth = () => {
         const common = { fill: 'none', stroke: 'currentColor', strokeLinecap: 'round' as const };
         switch (variant) {
@@ -34,7 +36,6 @@ export const AgentToyIcon: React.FC<AgentToyIconProps> = ({ variant = 'default',
                 // small open `o` — reads as "asking"
                 return <circle cx="12" cy="17" r="1.2" strokeWidth={1.2} {...common} />;
             case 'thinking':
-            case 'default':
             default:
                 return <line x1="9.5" y1="17" x2="14.5" y2="17" strokeWidth={1.4} {...common} />;
         }

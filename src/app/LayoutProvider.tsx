@@ -12,13 +12,14 @@
 // component never needs a token added on its behalf just to participate.
 // ════════════════════════════════════════════════════════════════════════
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { MenuProps } from '@mui/material/Menu';
 
 import {
     DENSITY_SCALE,
     clampDensityForViewport,
+    densityForScreen,
     layoutFor,
-    densityForWidthClass,
     resolveHeightClass,
     resolveWidthClass,
     type Density,
@@ -29,6 +30,17 @@ import {
 
 const DENSITY_STORAGE_KEY = 'df_density';
 
+export const menuPaperSlotProps = ({ anchorEl, open }: Pick<MenuProps, 'anchorEl' | 'open'>) => {
+    const anchor = open ? (typeof anchorEl === 'function' ? anchorEl() : anchorEl) : null;
+    const element = anchor && 'nodeType' in anchor ? anchor as HTMLElement : null;
+    const surface = element?.closest('button, [role="button"], .MuiButtonBase-root')?.parentElement ?? element;
+    const fontSize = surface?.ownerDocument.defaultView?.getComputedStyle(surface).fontSize;
+    const contextSize = fontSize && Number.parseFloat(fontSize) > 0 ? fontSize : '0px';
+    return {
+        style: { '--df-menu-font-size': `max(0.875rem, var(--df-text-md, 13px), ${contextSize})` } as React.CSSProperties,
+    };
+};
+
 export type DensityPreference = Density | 'auto';
 
 export interface LayoutContextValue {
@@ -36,7 +48,7 @@ export interface LayoutContextValue {
     height: number;
     widthClass: WidthClass;
     heightClass: HeightClass;
-    /** Effective density: the user's preference, else the width class default. */
+    /** Effective density: the user's preference, else what the screen suggests. */
     density: Density;
     /** Multiplier from the reference layout to the effective density. */
     scale: number;
@@ -62,10 +74,21 @@ const viewportSize = () => ({
     height: typeof window === 'undefined' ? 900 : window.innerHeight,
 });
 
+// `avail*` leaves out the dock/taskbar. Only changes when the window moves to
+// another display, so Auto never jumps on an ordinary resize or browser zoom.
+const screenSize = () => {
+    const screen = typeof window === 'undefined' ? undefined : window.screen;
+    return {
+        width: screen?.availWidth || screen?.width || 1440,
+        height: screen?.availHeight || screen?.height || 900,
+    };
+};
+
 const LayoutContext = createContext<LayoutContextValue | null>(null);
 
 export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [size, setSize] = useState(viewportSize);
+    const [screenDims, setScreenDims] = useState(screenSize);
     const [densityPreference, setDensityPreferenceState] = useState<DensityPreference>(readStoredDensity);
 
     useEffect(() => {
@@ -73,13 +96,22 @@ export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         let frame = 0;
         const onResize = () => {
             cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => setSize(viewportSize()));
+            frame = requestAnimationFrame(() => {
+                setSize(viewportSize());
+                const next = screenSize();
+                setScreenDims(prev => (prev.width === next.width && prev.height === next.height ? prev : next));
+            });
         };
         window.addEventListener('resize', onResize);
+        // Moving to another display of the same window size fires no resize;
+        // Chromium reports it on the Screen object instead.
+        const screenEvents = window.screen as unknown as Partial<EventTarget> | undefined;
+        screenEvents?.addEventListener?.('change', onResize);
         onResize();
         return () => {
             cancelAnimationFrame(frame);
             window.removeEventListener('resize', onResize);
+            screenEvents?.removeEventListener?.('change', onResize);
         };
     }, []);
 
@@ -94,7 +126,9 @@ export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const value = useMemo<LayoutContextValue>(() => {
         const widthClass = resolveWidthClass(size.width);
         const heightClass = resolveHeightClass(size.height);
-        const requested = densityPreference === 'auto' ? densityForWidthClass(widthClass) : densityPreference;
+        const requested = densityPreference === 'auto'
+            ? densityForScreen(screenDims.width, screenDims.height)
+            : densityPreference;
         const density = clampDensityForViewport(requested, size.width, size.height);
         const scale = DENSITY_SCALE[density];
         const tokens = layoutFor(density);
@@ -111,7 +145,7 @@ export const LayoutProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             densityPreference,
             setDensityPreference,
         };
-    }, [size.width, size.height, densityPreference, setDensityPreference]);
+    }, [size.width, size.height, screenDims, densityPreference, setDensityPreference]);
 
     // Publish to CSS so `src/scss/*` can participate without reading the theme.
     useEffect(() => {
@@ -176,6 +210,9 @@ const FALLBACK: LayoutContextValue = {
  */
 export const useContainerSize = (ref: React.RefObject<HTMLElement | null>) => {
     const [size, setSize] = useState({ width: 0, height: 0 });
+    // Bumped when the ref points at a different node than the one observed.
+    const [generation, setGeneration] = useState(0);
+    const observedRef = useRef<HTMLElement | null>(null);
 
     useEffect(() => {
         if (typeof ResizeObserver === 'undefined') return;
@@ -191,6 +228,7 @@ export const useContainerSize = (ref: React.RefObject<HTMLElement | null>) => {
                 frame = requestAnimationFrame(attach);
                 return;
             }
+            observedRef.current = element;
             const update = () => {
                 const rect = element.getBoundingClientRect();
                 setSize(prev => (prev.width === rect.width && prev.height === rect.height
@@ -205,8 +243,16 @@ export const useContainerSize = (ref: React.RefObject<HTMLElement | null>) => {
         return () => {
             cancelAnimationFrame(frame);
             observer?.disconnect();
+            observedRef.current = null;
         };
-    }, [ref]);
+    }, [ref, generation]);
+
+    // The node can also be replaced later (workspace → landing → another
+    // workspace). Without re-attaching, the observer keeps measuring the
+    // detached node and the size stays 0 until a reload.
+    useEffect(() => {
+        if (ref.current && observedRef.current && ref.current !== observedRef.current) setGeneration(value => value + 1);
+    });
 
     return useMemo(() => ({
         ...size,

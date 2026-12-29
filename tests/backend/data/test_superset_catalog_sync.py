@@ -62,8 +62,10 @@ def _make_mock_loader(datasets=None, columns_by_id=None, dashboards=None):
 
 class TestGetDatasetColumns:
     def test_calls_correct_endpoint(self):
-        with patch("data_formulator.data_loader.superset_client.requests.get") as mock_get:
+        with patch("data_formulator.data_loader.superset_client.requests.request") as mock_request:
             mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.headers = {}
             mock_resp.json.return_value = {
                 "result": [
                     {"column_name": "id", "type": "INTEGER", "is_dttm": False},
@@ -71,26 +73,31 @@ class TestGetDatasetColumns:
                 ]
             }
             mock_resp.raise_for_status = MagicMock()
-            mock_get.return_value = mock_resp
+            mock_request.return_value = mock_resp
 
             client = SupersetClient("https://superset.example.com")
             result = client.get_dataset_columns("test-token", 42)
 
-            mock_get.assert_called_once_with(
+            mock_request.assert_called_once_with(
+                "GET",
                 "https://superset.example.com/api/v1/dataset/42/column",
+                params=None,
                 headers={"Authorization": "Bearer test-token"},
                 timeout=60,
+                allow_redirects=False,
             )
             assert len(result) == 2
             assert result[0]["column_name"] == "id"
             assert result[1]["is_dttm"] is True
 
     def test_returns_empty_on_empty_result(self):
-        with patch("data_formulator.data_loader.superset_client.requests.get") as mock_get:
+        with patch("data_formulator.data_loader.superset_client.requests.request") as mock_request:
             mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.headers = {}
             mock_resp.json.return_value = {"result": []}
             mock_resp.raise_for_status = MagicMock()
-            mock_get.return_value = mock_resp
+            mock_request.return_value = mock_resp
 
             client = SupersetClient("https://superset.example.com")
             result = client.get_dataset_columns("test-token", 999)
@@ -102,9 +109,11 @@ class TestGetDatasetColumns:
 
         call_count = {"n": 0}
 
-        def _mock_get(url, **kwargs):
+        def _mock_request(method, url, **kwargs):
             call_count["n"] += 1
             resp = MagicMock()
+            resp.status_code = 200
+            resp.headers = {}
             if "/column" in url:
                 resp.raise_for_status.side_effect = _requests.HTTPError("404")
             else:
@@ -118,7 +127,7 @@ class TestGetDatasetColumns:
                 }
             return resp
 
-        with patch("data_formulator.data_loader.superset_client.requests.get", side_effect=_mock_get):
+        with patch("data_formulator.data_loader.superset_client.requests.request", side_effect=_mock_request):
             client = SupersetClient("https://superset.example.com")
             result = client.get_dataset_columns("test-token", 42)
 
@@ -129,10 +138,12 @@ class TestGetDatasetColumns:
     def test_propagates_error_when_both_endpoints_fail(self):
         import requests
 
-        with patch("data_formulator.data_loader.superset_client.requests.get") as mock_get:
+        with patch("data_formulator.data_loader.superset_client.requests.request") as mock_request:
             mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_resp.headers = {}
             mock_resp.raise_for_status.side_effect = requests.HTTPError("404")
-            mock_get.return_value = mock_resp
+            mock_request.return_value = mock_resp
 
             client = SupersetClient("https://superset.example.com")
             with pytest.raises(requests.HTTPError):
@@ -359,3 +370,61 @@ class TestBuildColumnEntryExtra:
         assert "Sum of line items" in desc
         assert "expr: SUM(line_total)" in desc
         assert "Verified metric" in desc
+
+
+# ── SupersetLoader.list_tables_tree ───────────────────────────────────
+
+class TestListTablesTreeTableKey:
+    """``list_tables_tree`` bypasses ``_tables_to_catalog_tree`` entirely.
+
+    It builds nodes from ``ls()``, so the ``table_key`` backfill has to reach
+    this path on its own.  The key also has to agree with the one the
+    ``list_tables`` path already uses, which is the dataset uuid.
+    """
+
+    def test_all_datasets_children_carry_uuid_key(self):
+        datasets = [
+            {
+                "id": 42,
+                "table_name": "orders",
+                "uuid": "uuid-42",
+                "row_count": 100,
+                "schema": "public",
+                "database": {"database_name": "analytics"},
+            },
+        ]
+        loader = _make_mock_loader(datasets=datasets)
+
+        tree = loader.list_tables_tree()["tree"]
+        tables = [
+            child
+            for node in tree
+            for child in (node.get("children") or [])
+            if child.get("node_type") == "table"
+        ]
+
+        assert tables
+        assert tables[0]["metadata"]["table_key"] == "uuid-42"
+
+    def test_dashboard_children_carry_uuid_key(self):
+        loader = _make_mock_loader(
+            datasets=[],
+            dashboards=[{"id": 3, "dashboard_title": "Sales Overview"}],
+        )
+        loader._client.get_dashboard_datasets.side_effect = (
+            lambda token, dashboard_id: {
+                "result": [
+                    {
+                        "id": 42,
+                        "table_name": "orders",
+                        "uuid": "uuid-42",
+                        "row_count": 100,
+                    },
+                ],
+            }
+        )
+
+        tree = loader.list_tables_tree()["tree"]
+        group = [n for n in tree if n.get("node_type") == "table_group"][0]
+
+        assert group["children"][0]["metadata"]["table_key"] == "uuid-42"

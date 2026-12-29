@@ -20,10 +20,12 @@ File format::
 """
 
 import json
+import threading
 import logging
 import os
 import re
 from dataclasses import dataclass
+from functools import wraps
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -81,7 +83,7 @@ def _age_and_freshness(
     age = max(0, int((now - timestamp).total_seconds()))
     if ttl_seconds is None:
         return age, "fresh"
-    return age, "fresh" if age <= max(0, ttl_seconds) else "stale"
+    return age, "fresh" if age < ttl_seconds else "stale"
 
 
 class CatalogSearchError(ValueError):
@@ -137,12 +139,8 @@ def _merge_catalog_listing(
     previous_tables: list[dict[str, Any]],
     listing_tables: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    def identity(table: dict[str, Any]) -> tuple[Any, ...]:
-        return (
-            table.get("table_key") or "",
-            tuple(table.get("path") or []),
-            table.get("name") or "",
-        )
+    def identity(table: dict[str, Any]) -> str:
+        return table.get("table_key") or table["name"]
 
     previous_by_identity = {identity(table): table for table in previous_tables}
     merged: list[dict[str, Any]] = []
@@ -151,19 +149,48 @@ def _merge_catalog_listing(
         if not prior:
             merged.append(table)
             continue
-        combined = {**prior, **table}
+        combined = dict(table)
         prior_metadata = prior.get("metadata") or {}
         listing_metadata = table.get("metadata") or {}
         metadata = dict(prior_metadata)
+        if prior.get("name") != table.get("name"):
+            metadata.pop("display_name", None)
+            metadata.pop("_source_name", None)
+        if prior.get("inspected_at"):
+            combined["inspected_at"] = prior["inspected_at"]
+        if (listing_metadata.get("schema_version") is not None
+                and listing_metadata["schema_version"] != prior_metadata.get("schema_version")):
+            combined.pop("inspected_at", None)
+            for key in ("columns", "relationships", "sample_rows", "inspection", "row_count"):
+                metadata.pop(key, None)
+            metadata["schema_invalidated"] = True
         for key, value in listing_metadata.items():
+            if combined.get("inspected_at") and key in {
+                    "columns", "sample_rows", "inspection", "relationships", "row_count", "source_metadata_status"}:
+                continue
             if value not in (None, "", [], {}):
                 metadata[key] = value
+        if listing_metadata.get("columns"):
+            metadata.pop("schema_invalidated", None)
         if metadata:
             combined["metadata"] = metadata
         merged.append(combined)
     return merged
 
 
+_TABLE_UPDATE_LOCK = threading.Lock()
+
+
+def _serialized_write(func):
+    """Serialize read-modify-write operations, never the connector calls themselves."""
+    @wraps(func)
+    def write(*args, **kwargs):
+        with _TABLE_UPDATE_LOCK:
+            return func(*args, **kwargs)
+    return write
+
+
+@_serialized_write
 def save_catalog(
     workspace_root: Path | str,
     source_id: str,
@@ -172,13 +199,19 @@ def save_catalog(
     mode: str = "replace",
     refresh_kind: str = "full",
     refresh_status: str = "complete",
+    strict: bool = False,
 ) -> None:
-    """Persist catalog data to disk. Best-effort — errors are logged, not raised.
+    """Persist catalog data to disk. Best-effort unless a refresh requires confirmed persistence.
 
     ``mode="replace"`` stores a fresh source snapshot. ``mode="seed_if_missing"``
     only writes when no cache exists, so lightweight list calls cannot downgrade
     a richer sync-catalog-metadata snapshot.
     """
+    from data_formulator.data_loader.external_data_loader import PartialListing
+
+    if isinstance(tables, PartialListing) or refresh_status == "partial":
+        refresh_status = "partial"
+        refresh_kind = "listing"
     try:
         path = _cache_file(workspace_root, source_id, mkdir=True)
         if mode == "seed_if_missing" and path.exists():
@@ -193,10 +226,14 @@ def save_catalog(
             refresh_kind = "full"
         if refresh_kind == "listing":
             tables = _merge_catalog_listing(previous.get("tables") or [], tables)
+            if refresh_status == "partial":
+                seen = {row.get("table_key") or row["name"] for row in tables}
+                tables.extend(row for row in previous.get("tables", [])
+                              if (row.get("table_key") or row["name"]) not in seen)
         metadata_refreshed_at = (
             now
             if refresh_kind == "full"
-            else previous.get("metadata_refreshed_at") or previous.get("synced_at")
+            else previous.get("metadata_refreshed_at", previous.get("synced_at"))
         )
         payload = {
             "schema_version": CATALOG_CACHE_SCHEMA_VERSION,
@@ -213,9 +250,120 @@ def save_catalog(
         _atomic_write_payload(workspace_root, source_id, payload)
         logger.debug("Catalog cache written: %s (%d tables)", path, len(tables))
     except Exception:
+        if strict:
+            raise
         logger.debug("Failed to write catalog cache for %s", source_id, exc_info=True)
 
 
+def inspection_fresh(table: dict[str, Any], ttl: int | None) -> bool:
+    return (not (table.get("metadata") or {}).get("schema_invalidated")
+            and _age_and_freshness(table.get("inspected_at"), ttl, _utc_now())[1] == "fresh")
+
+
+@_serialized_write
+def update_table_metadata(
+    workspace_root: Path | str,
+    source_id: str,
+    updates: dict[str, dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Install complete inspections by stable key without advancing the namespace clock."""
+    payload = _load_catalog_raw(workspace_root, source_id)
+    if not payload:
+        return {}
+    changed = {}
+    now = _utc_now().isoformat()
+    for table in payload["tables"]:
+        key = table.get("table_key") or table["name"]
+        fetched = updates.get(key)
+        if not fetched or not fetched.get("columns") or fetched.get("source_metadata_status") in (
+                "partial", "unavailable"):
+            continue
+        metadata = dict(table.get("metadata") or {})
+        for field in ("schema_invalidated", "sample_rows", "row_count", "relationships", "inspection",
+                      "source_metadata_status"):
+            metadata.pop(field, None)
+        metadata.update(fetched)
+        table["metadata"] = metadata
+        table["inspected_at"] = now
+        changed[key] = table
+    if changed:
+        _atomic_write_payload(workspace_root, source_id, payload)
+    return changed
+
+
+def catalog_table_identifiers(table: dict[str, Any]) -> set[str]:
+    """Every name a caller may use for a cached table (key, display name, loader ids)."""
+    metadata = table.get("metadata") or {}
+    values = (table.get("table_key"), table.get("name"), metadata.get("uuid"),
+              metadata.get("dataset_id"), metadata.get("_source_name"))
+    return {str(value) for value in values if value not in (None, "")}
+
+
+def note_table_outcome(
+    workspace_root: Path | str,
+    source_id: str,
+    identifier: str,
+    *,
+    table_state: str = "",
+    reason: str = "",
+) -> int:
+    """Keep the cached catalog honest after reading one table.
+
+    ``table_state="missing"`` drops every entry naming the table (the source
+    confirmed it is gone); ``"unreadable"`` flags them with ``read_error`` (the
+    source lists the table but cannot read it); ``"schema"`` invalidates columns
+    contradicted by the source; ``""`` clears the read error after a
+    successful read. Returns how many entries changed. Best-effort.
+    """
+    if not identifier:
+        return 0
+    try:
+        with _TABLE_UPDATE_LOCK:
+            payload = _load_catalog_raw(workspace_root, source_id)
+            if not payload:
+                return 0
+            changed = 0
+            tables = []
+            for table in payload.get("tables") or []:
+                if identifier not in catalog_table_identifiers(table):
+                    tables.append(table)
+                    continue
+                metadata = dict(table.get("metadata") or {})
+                if table_state == "missing":
+                    changed += 1
+                    continue
+                if table_state == "schema":
+                    from data_formulator.data_loader.connector_errors import rejected_column
+                    column = rejected_column(reason)
+                    # A typo in the query is not evidence that the cached schema changed.
+                    if not column or not any(isinstance(item, dict) and item.get("name") == column
+                                             for item in metadata.get("columns") or []):
+                        tables.append(table)
+                        continue
+                    metadata.pop("columns")
+                    metadata.pop("sample_rows", None)
+                    metadata.pop("relationships", None)
+                    metadata.pop("source_metadata_status", None)
+                    metadata["schema_invalidated"] = True
+                    table.pop("inspected_at", None)
+                elif table_state == "unreadable":
+                    metadata["read_error"] = {"message": reason[:300], "at": _utc_now().isoformat()}
+                elif "read_error" in metadata:
+                    del metadata["read_error"]
+                else:
+                    tables.append(table)
+                    continue
+                changed += 1
+                tables.append({**table, "metadata": metadata})
+            if changed:
+                _atomic_write_payload(workspace_root, source_id, {**payload, "tables": tables})
+            return changed
+    except Exception:
+        logger.debug("Failed to record a table outcome for %s", source_id, exc_info=True)
+        return 0
+
+
+@_serialized_write
 def record_catalog_refresh_failure(
     workspace_root: Path | str,
     source_id: str,
@@ -256,17 +404,12 @@ def load_catalog(workspace_root: Path | str, source_id: str) -> list[dict[str, A
     In disabled-connectors mode, only admin source_ids (e.g.
     ``sample_datasets``) are readable — user catalogs on disk are hidden.
     """
-    try:
-        from flask import current_app
-        disabled = bool(
-            current_app.config.get('CLI_ARGS', {}).get('disable_data_connectors')
-        )
-    except RuntimeError:
-        disabled = False
+    from data_formulator.configuration import user_connectors_disabled
+    disabled = user_connectors_disabled()
     if disabled:
         try:
-            from data_formulator.data_connector import _ADMIN_CONNECTOR_IDS
-            if source_id not in _ADMIN_CONNECTOR_IDS:
+            from data_formulator.data_connector import visible_admin_connector_ids
+            if source_id not in visible_admin_connector_ids():
                 return None
         except Exception:
             pass
@@ -291,13 +434,15 @@ def load_catalog_snapshot(
     current = (now or _utc_now()).astimezone(timezone.utc)
     legacy_synced_at = raw.get("synced_at")
     listing_refreshed_at = raw.get("listing_refreshed_at") or legacy_synced_at
-    metadata_refreshed_at = raw.get("metadata_refreshed_at") or legacy_synced_at
+    metadata_refreshed_at = raw.get("metadata_refreshed_at", legacy_synced_at)
     listing_age, listing_freshness = _age_and_freshness(
         listing_refreshed_at, listing_ttl_seconds, current,
     )
     metadata_age, metadata_freshness = _age_and_freshness(
         metadata_refreshed_at, metadata_ttl_seconds, current,
     )
+    if any((table.get("metadata") or {}).get("schema_invalidated") for table in raw.get("tables") or []):
+        metadata_freshness = "stale"
     return CatalogSnapshot(
         source_id=str(raw.get("source_id") or source_id),
         tables=raw.get("tables") or [],
@@ -364,202 +509,301 @@ def list_cached_sources(workspace_root: Path | str) -> list[str]:
         sources.append(original or path.stem)
 
     # Filter to admin-only sources when external connectors are disabled.
-    try:
-        from flask import current_app
-        disabled = bool(
-            current_app.config.get('CLI_ARGS', {}).get('disable_data_connectors')
-        )
-    except RuntimeError:
-        disabled = False
+    from data_formulator.configuration import user_connectors_disabled
+    disabled = user_connectors_disabled()
     if disabled:
         try:
-            from data_formulator.data_connector import _ADMIN_CONNECTOR_IDS
-            allowed = set(_ADMIN_CONNECTOR_IDS)
+            from data_formulator.data_connector import visible_admin_connector_ids
+            allowed = visible_admin_connector_ids()
             sources = [s for s in sources if s in allowed]
         except Exception:
             logger.debug("Failed to filter cached sources by admin set", exc_info=True)
+    try:
+        from data_formulator.datalake.connector_preferences import disabled_connector_ids
+        disabled_sources = disabled_connector_ids(workspace_root)
+        sources = [source for source in sources if source not in disabled_sources]
+    except Exception:
+        logger.debug("Failed to filter disabled cached sources", exc_info=True)
     return sources
 
 
-def _search_python(
+def find_catalog_cache(
     workspace_root: Path | str,
-    needle: str,
-    all_ids: list[str],
-    exclude: set[str],
-    limit_per_source: int,
+    query: str | None = None,
+    source_ids: list[str] | None = None,
+    limit: int = 100,
     *,
-    exclude_pattern: re.Pattern | None = None,
-    fields: set[str] | None = None,
+    filter_by: str | None = None,
+    fields: list[str] | None = None,
     path_prefix: list[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Structured field search over the on-disk catalog cache.
+    exclude_tables: set[str] | None = None,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Recursively find typed catalog nodes below an exact path.
 
-    ``needle`` is always a regex pattern (case-insensitive).  Callers who
-    want literal substring matching should ``re.escape`` first.  Invalid
-    patterns raise :class:`CatalogSearchError`.
+    ``query`` is an optional case-insensitive regex. Omitting it enumerates all
+    selected descendants. Results are flat and include exact source paths.
     """
-    match_fields = fields if fields is not None else {"name", "description", "columns"}
+    node_filter = (filter_by or "").strip().lower() or None
+    if node_filter not in {None, "folder", "table"}:
+        raise ValueError("filter_by must be 'folder' or 'table'")
 
+    pattern = None
+    if query and query.strip():
+        try:
+            pattern = re.compile(query.strip(), re.IGNORECASE)
+        except re.error as exc:
+            raise CatalogSearchError(f"Invalid query regex: {exc}") from exc
+
+    match_fields = set(fields or ["name", "description", "columns"])
+    prefix = [str(segment) for segment in (path_prefix or [])]
+    excluded_tables = exclude_tables or set()
+    all_ids = source_ids if source_ids is not None else list_cached_sources(workspace_root)
     try:
-        compiled = re.compile(needle, re.IGNORECASE)
-    except re.error as exc:
-        raise CatalogSearchError(f"Invalid query regex: {exc}") from exc
-
-    def _matches(text: str) -> bool:
-        return bool(text) and compiled.search(text) is not None
-
+        from data_formulator.datalake.connector_preferences import disabled_connector_ids
+        disabled_sources = disabled_connector_ids(workspace_root)
+        all_ids = [source_id for source_id in all_ids if source_id not in disabled_sources]
+    except Exception:
+        logger.debug("Failed to filter disabled catalog finder sources", exc_info=True)
+    cap = max(1, min(int(limit or 100), 500))
     results: list[dict[str, Any]] = []
-    plen = len(path_prefix) if path_prefix else 0
-    prefix = list(path_prefix or [])
 
-    for sid in all_ids:
-        raw = _load_catalog_raw(workspace_root, sid)
+    for source_id in all_ids:
+        raw = _load_catalog_raw(workspace_root, source_id)
+        if not raw:
+            continue
+        original_source_id = raw.get("source_id", source_id)
+        tables = raw.get("tables", []) or []
+        normalized_tables: list[tuple[dict[str, Any], list[str]]] = []
+        folder_stats: dict[tuple[str, ...], dict[str, Any]] = {}
+
+        for table in tables:
+            table_name = str(table.get("name", ""))
+            raw_path = table.get("path")
+            table_path = [str(segment) for segment in raw_path] if isinstance(raw_path, list) else []
+            if not table_path and table_name:
+                table_path = [table_name]
+            normalized_tables.append((table, table_path))
+
+            for depth in range(1, len(table_path)):
+                folder_path = tuple(table_path[:depth])
+                stats = folder_stats.setdefault(
+                    folder_path,
+                    {"children": set(), "descendant_table_count": 0},
+                )
+                child_type = "folder" if depth < len(table_path) - 1 else "table"
+                stats["children"].add((child_type, table_path[depth]))
+                stats["descendant_table_count"] += 1
+
+        if node_filter != "table":
+            for folder_path, stats in folder_stats.items():
+                if len(folder_path) <= len(prefix) or list(folder_path[:len(prefix)]) != prefix:
+                    continue
+                name = folder_path[-1]
+                if pattern is not None and pattern.search(name) is None:
+                    continue
+                results.append({
+                    "type": "folder",
+                    "source_id": original_source_id,
+                    "name": name,
+                    "path": list(folder_path),
+                    "child_count": len(stats["children"]),
+                    "descendant_table_count": stats["descendant_table_count"],
+                    "score": 10 if pattern is not None else 0,
+                    "match_reasons": ["folder_name"] if pattern is not None else [],
+                })
+
+        if node_filter == "folder":
+            continue
+
+        for table, table_path in normalized_tables:
+            if len(table_path) <= len(prefix) or table_path[:len(prefix)] != prefix:
+                continue
+
+            table_name = str(table.get("name", ""))
+            leaf_name = table_path[-1]
+            if table_name in excluded_tables:
+                continue
+
+            metadata = table.get("metadata") or {}
+            description = str(metadata.get("description", ""))
+            score = 0
+            matched_columns: list[str] = []
+            match_reasons: list[str] = []
+            if pattern is not None:
+                if "name" in match_fields and (
+                    pattern.search(leaf_name) or pattern.search(table_name)
+                ):
+                    score += 10
+                    match_reasons.append("table_name")
+                if "description" in match_fields and pattern.search(description):
+                    score += 5
+                    match_reasons.append("source_description")
+                if "columns" in match_fields:
+                    for column in metadata.get("columns", []):
+                        column_name = str(column.get("name", ""))
+                        column_description = str(column.get("description", ""))
+                        if pattern.search(column_name):
+                            score += 2
+                            matched_columns.append(column_name)
+                            if "column_name" not in match_reasons:
+                                match_reasons.append("column_name")
+                        if pattern.search(column_description):
+                            score += 1
+                            matched_columns.append(column_name)
+                            if "source_column_description" not in match_reasons:
+                                match_reasons.append("source_column_description")
+                if score == 0:
+                    continue
+
+            results.append({
+                "type": "table",
+                "source_id": original_source_id,
+                "name": leaf_name,
+                "path": table_path,
+                "table_key": table.get("table_key", "") or "",
+                "description": description[:120],
+                "matched_columns": list(dict.fromkeys(matched_columns)),
+                "score": score,
+                "match_reasons": match_reasons,
+                "metadata_status": metadata.get("source_metadata_status", ""),
+            })
+
+    results.sort(key=lambda item: (
+        -item["score"],
+        item["source_id"].casefold(),
+        0 if item["type"] == "folder" else 1,
+        [segment.casefold() for segment in item["path"]],
+        item["path"],
+    ))
+    return results[:cap], len(results) > cap
+
+
+# ---------------------------------------------------------------------------
+# Hierarchy navigation (used by catalog discovery)
+# ---------------------------------------------------------------------------
+
+# Directory listings default to 100 immediate children and allow callers to
+# request at most 500.
+LIST_DATA_DEFAULT_LIMIT = 100
+LIST_DATA_MAX_LIMIT = 500
+
+# Compact orientation only; agents inspect a source before describing its data.
+SOURCE_TOP_LEVEL_PREVIEW = 12
+SUMMARY_TOP_LEVEL_LIMIT = 5
+SUMMARY_TABLE_LIMIT = 5
+
+
+def summarize_catalog_sources(
+    workspace_root: Path | str,
+    top_level_limit: int = SUMMARY_TOP_LEVEL_LIMIT,
+    table_limit: int = SUMMARY_TABLE_LIMIT,
+) -> list[dict[str, Any]]:
+    """Return bounded, branch-diverse impressions of cached sources."""
+    summaries: list[dict[str, Any]] = []
+    for source_id in list_cached_sources(workspace_root):
+        raw = _load_catalog_raw(workspace_root, source_id)
         if not raw:
             continue
 
-        original_source_id = raw.get("source_id", sid)
-        tables = raw.get("tables", [])
+        original_source_id = raw.get("source_id", source_id)
+        tables = raw.get("tables", []) or []
+        folder_paths: set[tuple[str, ...]] = set()
+        top_folders: dict[str, int] = {}
+        root_tables: list[dict[str, Any]] = []
+        tables_by_branch: dict[str, list[dict[str, Any]]] = {}
+        max_depth = 0
 
-        source_hits: list[dict[str, Any]] = []
-        for t in tables:
-            tname = t.get("name", "")
-            if tname in exclude:
+        for table in tables:
+            name = str(table.get("name", ""))
+            raw_path = table.get("path")
+            path = [str(segment) for segment in raw_path] if isinstance(raw_path, list) else []
+            if not path and name:
+                path = [name]
+            if not path:
                 continue
 
-            # Path-prefix filter
-            if plen:
-                tpath = t.get("path") or []
-                if not isinstance(tpath, list) or len(tpath) < plen:
-                    continue
-                if [str(s) for s in tpath[:plen]] != prefix:
-                    continue
+            max_depth = max(max_depth, len(path) - 1)
+            for depth in range(1, len(path)):
+                folder_paths.add(tuple(path[:depth]))
 
-            # Exclude pattern (regex on name)
-            if exclude_pattern is not None and exclude_pattern.search(tname):
-                continue
+            item = {
+                "type": "table",
+                "name": path[-1],
+                "path": path,
+                "table_key": table.get("table_key", "") or "",
+            }
+            description = str((table.get("metadata") or {}).get("description", ""))
+            if description:
+                item["description"] = description[:80]
 
-            score = 0
-            matched_cols: list[str] = []
-            match_reasons: list[str] = []
-            meta = t.get("metadata") or {}
-            table_key = t.get("table_key", "")
+            if len(path) == 1:
+                root_tables.append(item)
+                branch = ""
+            else:
+                branch = path[0]
+                top_folders[branch] = top_folders.get(branch, 0) + 1
+            tables_by_branch.setdefault(branch, []).append(item)
 
-            if "name" in match_fields and _matches(tname):
-                score += 10
-                match_reasons.append("table_name")
+        top_level: list[dict[str, Any]] = [
+            {
+                "type": "folder",
+                "name": name,
+                "path": [name],
+                "descendant_table_count": count,
+            }
+            for name, count in sorted(
+                top_folders.items(), key=lambda entry: (-entry[1], entry[0].casefold(), entry[0])
+            )
+        ]
+        root_tables.sort(key=lambda item: (item["name"].casefold(), item["name"]))
+        top_level.extend(root_tables)
 
-            # Source description
-            src_desc = meta.get("description", "")
-            if "description" in match_fields and src_desc and _matches(src_desc):
-                score += 5
-                match_reasons.append("source_description")
+        for branch_tables in tables_by_branch.values():
+            branch_tables.sort(key=lambda item: (
+                [segment.casefold() for segment in item["path"]], item["path"]
+            ))
+        sample_tables: list[dict[str, Any]] = []
+        branch_names = sorted(tables_by_branch, key=lambda name: (name.casefold(), name))
+        sample_index = 0
+        while len(sample_tables) < table_limit:
+            added = False
+            for branch in branch_names:
+                branch_tables = tables_by_branch[branch]
+                if sample_index < len(branch_tables):
+                    sample_tables.append(branch_tables[sample_index])
+                    added = True
+                    if len(sample_tables) == table_limit:
+                        break
+            if not added:
+                break
+            sample_index += 1
 
-            # Source columns
-            if "columns" in match_fields:
-                for col in meta.get("columns", []):
-                    cname = col.get("name", "")
-                    if cname and _matches(cname):
-                        matched_cols.append(cname)
-                        score += 2
-                        if "column_name" not in match_reasons:
-                            match_reasons.append("column_name")
-                    cdesc = col.get("description", "")
-                    if cdesc and _matches(cdesc):
-                        matched_cols.append(cname)
-                        score += 1
-                        if "source_column_description" not in match_reasons:
-                            match_reasons.append("source_column_description")
+        summaries.append({
+            "source_id": original_source_id,
+            "table_count": len(tables),
+            "folder_count": len(folder_paths),
+            "max_depth": max_depth,
+            "top_level": top_level[:top_level_limit],
+            "sample_tables": sample_tables,
+            "omitted": {
+                "top_level": max(0, len(top_level) - top_level_limit),
+                "tables": max(0, len(tables) - len(sample_tables)),
+            },
+        })
 
-            if score > 0:
-                source_hits.append({
-                    "source_id": original_source_id,
-                    "table_key": table_key,
-                    "name": tname,
-                    "description": src_desc,
-                    "matched_columns": list(dict.fromkeys(matched_cols)),
-                    "score": score,
-                    "match_reasons": match_reasons,
-                    "metadata_status": meta.get("source_metadata_status", ""),
-                })
-
-        source_hits.sort(key=lambda r: -r["score"])
-        results.extend(source_hits[:limit_per_source])
-
-    results.sort(key=lambda r: -r["score"])
-    return results
-
-
-def search_catalog_cache(
-    workspace_root: Path | str,
-    query: str,
-    source_ids: list[str] | None = None,
-    limit_per_source: int = 20,
-    exclude_tables: set[str] | None = None,
-    *,
-    exclude_pattern: str | None = None,
-    fields: list[str] | None = None,
-    path_prefix: list[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Search across cached catalogs for tables matching a regex pattern.
-
-    ``query`` is treated as a case-insensitive regex.  Callers passing
-    user-typed keywords should ``re.escape`` the input first.  Invalid
-    patterns raise :class:`CatalogSearchError`.
-
-    Returns a flat list of match dicts with fields:
-    ``source_id``, ``table_key``, ``name``, ``description``,
-    ``matched_columns``, ``score``, ``match_reasons``, ``metadata_status``.
-
-    ``exclude_pattern``, ``fields``, and ``path_prefix`` further constrain
-    the search.
-    """
-    needle_raw = (query or "").strip()
-    if not needle_raw:
-        return []
-
-    exclude = exclude_tables or set()
-    all_ids = source_ids or list_cached_sources(workspace_root)
-
-    # Compile exclude pattern up-front so a bad pattern surfaces clearly.
-    excl_re = None
-    if exclude_pattern:
-        try:
-            excl_re = re.compile(exclude_pattern, re.IGNORECASE)
-        except re.error as exc:
-            raise CatalogSearchError(f"Invalid exclude regex: {exc}") from exc
-
-    fields_set = set(fields) if fields else None
-
-    return _search_python(
-        workspace_root,
-        needle_raw,
-        all_ids,
-        exclude,
-        limit_per_source,
-        exclude_pattern=excl_re,
-        fields=fields_set,
-        path_prefix=list(path_prefix or []),
-    )
-
-
-# ---------------------------------------------------------------------------
-# Hierarchy navigation (used by the data loading agent's list_data tool)
-# ---------------------------------------------------------------------------
-
-# Hard cap on entries returned in one list_path_children response.  See
-# design-docs/32-data-loading-agent-navigation.md §5.  Truncation pushes the
-# agent toward find_data or a tighter filter rather than pagination.
-LIST_DATA_LIMIT = 200
-
+    summaries.sort(key=lambda summary: summary["source_id"])
+    return summaries
 
 def list_sources_summary(
     workspace_root: Path | str,
 ) -> list[dict[str, Any]]:
-    """Return a per-source summary suitable for ``list_data()`` with no args.
+    """Return a per-source summary of every cached source.
 
-    Each entry: ``{source_id, table_count, is_hierarchical}``.  Sources whose
-    cache file is missing or unreadable are skipped silently — the agent
-    treats the cache as ground truth (see design-docs §8).
+    Each entry includes a bounded ``top_level`` preview and an explicit
+    ``top_level_truncated`` signal. The preview is orientation, not a substitute
+    for listing or finding data within the source.
+    Sources whose cache file is missing or unreadable are skipped silently — the
+    agent treats the cache as ground truth (see design-docs §8).
     """
     out: list[dict[str, Any]] = []
     for sid in list_cached_sources(workspace_root):
@@ -568,15 +812,28 @@ def list_sources_summary(
             continue
         tables = raw.get("tables", []) or []
         is_hier = False
+        folders: list[str] = []
+        seen_folders: set[str] = set()
+        leaves: list[str] = []
         for t in tables:
             p = t.get("path")
-            if isinstance(p, list) and len(p) >= 2:
+            p = [str(s) for s in p] if isinstance(p, list) else []
+            if len(p) >= 2:
                 is_hier = True
-                break
+                if p[0] not in seen_folders:
+                    seen_folders.add(p[0])
+                    folders.append(p[0])
+            else:
+                leaf = p[0] if p else str(t.get("name", ""))
+                if leaf:
+                    leaves.append(leaf)
+        top_level = folders + leaves
         out.append({
             "source_id": raw.get("source_id", sid),
             "table_count": len(tables),
             "is_hierarchical": is_hier,
+            "top_level": top_level[:SOURCE_TOP_LEVEL_PREVIEW],
+            "top_level_truncated": len(top_level) > SOURCE_TOP_LEVEL_PREVIEW,
         })
     out.sort(key=lambda r: r["source_id"])
     return out
@@ -586,8 +843,9 @@ def list_path_children(
     workspace_root: Path | str,
     source_id: str,
     path: list[str] | None = None,
-    filter: str | None = None,
-    limit: int = LIST_DATA_LIMIT,
+    filter_by: str | None = None,
+    limit: int = LIST_DATA_DEFAULT_LIMIT,
+    start_after: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """List direct children at a hierarchy level within a source's catalog.
 
@@ -601,35 +859,31 @@ def list_path_children(
       equal the input path.  At depth 0 we additionally surface records with
       empty path, using their ``name`` as the leaf.
 
-    ``filter`` is a case-insensitive substring match on the immediate child
-    segment / table name (the *next* segment after the prefix), equivalent to
-    ``ls <path>/*<filter>*``.  Not a regex — keep this primitive cheap.
-
-    Returns ``{source_id, path, folders, tables, total_folders, total_tables,
-    truncated, hint?}``.  Combined ``folders + tables`` are capped at ``limit``
-    (folders take precedence to preserve drill-down).
+    ``filter_by`` may be ``folder`` or ``table``. Results use deterministic
+    folder-first ordering and ``start_after`` is an exclusive node reference.
     """
     path = [str(p) for p in (path or [])]
     K = len(path)
-    cap = max(1, min(int(limit or LIST_DATA_LIMIT), LIST_DATA_LIMIT))
-    filt = (filter or "").strip().lower() or None
+    cap = max(1, min(int(limit or LIST_DATA_DEFAULT_LIMIT), LIST_DATA_MAX_LIMIT))
+    node_filter = (filter_by or "").strip().lower() or None
+    if node_filter not in {None, "folder", "table"}:
+        raise ValueError("filter_by must be 'folder' or 'table'")
 
     raw = _load_catalog_raw(workspace_root, source_id)
     if not raw:
         return {
             "source_id": source_id,
             "path": path,
-            "folders": [],
-            "tables": [],
-            "total_folders": 0,
-            "total_tables": 0,
+            "items": [],
+            "total_count": 0,
             "truncated": False,
         }
 
     original_sid = raw.get("source_id", source_id)
     tables_raw = raw.get("tables", []) or []
 
-    folder_counts: dict[str, int] = {}
+    folder_table_counts: dict[str, int] = {}
+    folder_child_names: dict[str, set[tuple[str, str]]] = {}
     leaf_tables: list[dict[str, Any]] = []
 
     for t in tables_raw:
@@ -649,9 +903,10 @@ def list_path_children(
         # Folder: at least one more segment after the prefix beyond the leaf.
         if plen >= K + 2:
             seg = tpath[K]
-            if filt and filt not in seg.lower():
-                continue
-            folder_counts[seg] = folder_counts.get(seg, 0) + 1
+            folder_table_counts[seg] = folder_table_counts.get(seg, 0) + 1
+            child_type = "folder" if plen >= K + 3 else "table"
+            child_name = tpath[K + 1]
+            folder_child_names.setdefault(seg, set()).add((child_type, child_name))
             continue
 
         # Table at this level.
@@ -663,53 +918,62 @@ def list_path_children(
         else:
             continue
 
-        if filt and filt not in leaf.lower():
-            continue
-
-        meta = t.get("metadata") or {}
-        desc = (meta.get("description") or "")[:120]
         leaf_tables.append({
+            "type": "table",
             "name": leaf,
+            "path": [*path, leaf],
             "table_key": t.get("table_key", "") or "",
-            "description": desc,
         })
 
-    # Sort folders by table_count desc then name; tables by name.
     folders = [
-        {"name": name, "table_count": cnt}
-        for name, cnt in sorted(
-            folder_counts.items(), key=lambda kv: (-kv[1], kv[0])
-        )
+        {
+            "type": "folder",
+            "name": name,
+            "path": [*path, name],
+            "child_count": len(folder_child_names[name]),
+            "descendant_table_count": table_count,
+        }
+        for name, table_count in folder_table_counts.items()
     ]
-    leaf_tables.sort(key=lambda r: r["name"])
+    folders.sort(key=lambda item: (item["name"].casefold(), item["name"]))
+    leaf_tables.sort(key=lambda item: (item["name"].casefold(), item["name"]))
+    items = (
+        folders if node_filter == "folder"
+        else leaf_tables if node_filter == "table"
+        else folders + leaf_tables
+    )
+    total_count = len(items)
 
-    total_folders = len(folders)
-    total_tables = len(leaf_tables)
-    total = total_folders + total_tables
-    truncated = total > cap
+    if start_after is not None:
+        try:
+            start_index = next(
+                index for index, item in enumerate(items)
+                if item["type"] == start_after.get("type")
+                and item["path"] == start_after.get("path")
+                and (
+                    item["type"] == "folder"
+                    or item["table_key"] == start_after.get("table_key")
+                )
+            )
+        except (AttributeError, StopIteration) as exc:
+            raise ValueError("start_after does not identify an immediate child") from exc
+        items = items[start_index + 1:]
 
-    # Combined cap: folders first (drill-down has higher value), then tables.
-    if total_folders >= cap:
-        folders = folders[:cap]
-        leaf_tables = []
-    else:
-        leaf_tables = leaf_tables[: cap - total_folders]
+    page_items = items[:cap]
+    truncated = len(items) > len(page_items)
 
     result: dict[str, Any] = {
         "source_id": original_sid,
         "path": path,
-        "folders": folders,
-        "tables": leaf_tables,
-        "total_folders": total_folders,
-        "total_tables": total_tables,
+        "items": page_items,
+        "total_count": total_count,
         "truncated": truncated,
     }
     if truncated:
-        remaining = total - len(folders) - len(leaf_tables)
-        result["hint"] = (
-            f"{remaining} more entries not shown. Use list_path_children(filter=...) "
-            f"to narrow, or find_data(query=..., scope='{original_sid}"
-            + (":" + "/".join(path) if path else "")
-            + "') to search this subtree."
-        )
+        last_item = page_items[-1]
+        result["next_start_after"] = {
+            key: last_item[key]
+            for key in ("type", "path", "table_key")
+            if key in last_item
+        }
     return result

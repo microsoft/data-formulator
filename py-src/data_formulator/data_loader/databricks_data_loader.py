@@ -5,6 +5,7 @@ from typing import Any
 import pyarrow as pa
 
 from data_formulator.data_loader.external_data_loader import (
+    PartialListing,
     ExternalDataLoader,
     MAX_IMPORT_ROWS,
     build_where_clause_inline,
@@ -42,6 +43,9 @@ class DatabricksDataLoader(ExternalDataLoader):
 
     DISPLAY_NAME = "Databricks"
     DESCRIPTION = "Query Databricks Unity Catalog tables through a SQL warehouse."
+
+    # http_path routes to a warehouse; the workspace host is what names the instance.
+    IDENTITY_PARAMS = ("server_hostname",)
 
     @staticmethod
     def list_params() -> list[dict[str, Any]]:
@@ -193,7 +197,7 @@ class DatabricksDataLoader(ExternalDataLoader):
             rows = self._query_rows("SHOW CATALOGS")
         except Exception as e:
             logger.warning("SHOW CATALOGS failed: %s", e)
-            return []
+            raise
         names = [str(r.get("catalog") or r.get("catalog_name") or "") for r in rows]
         names = [n for n in names if n and n not in _HIDDEN_CATALOGS]
         return names[:_MAX_CATALOGS]
@@ -205,16 +209,19 @@ class DatabricksDataLoader(ExternalDataLoader):
         columns and comments (two queries per catalog) so browsing stays fast.
         """
         results: list[dict[str, Any]] = []
-        for catalog in self._catalogs():
+        catalogs = self._catalogs()
+        partial = len(catalogs) >= _MAX_CATALOGS
+        for catalog in catalogs:
             self._report_progress(f"Listing tables in catalog {catalog}…")
             try:
                 results.extend(self._list_tables_in_catalog(catalog, table_filter))
             except Exception as e:
                 logger.warning("Skipped catalog '%s': %s", catalog, e)
+                partial = True
             if len(results) >= _MAX_TABLES:
                 logger.info("Reached %d table limit, stopping enumeration", _MAX_TABLES)
                 break
-        return results[:_MAX_TABLES]
+        return PartialListing(results[:_MAX_TABLES]) if partial or len(results) >= _MAX_TABLES else results
 
     def _list_tables_in_catalog(
         self, catalog: str, table_filter: str | None = None,
@@ -270,6 +277,9 @@ class DatabricksDataLoader(ExternalDataLoader):
                 "metadata": metadata,
             })
         return results
+
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        return self.get_column_types(table["name"])
 
     def get_column_types(self, source_table: str) -> dict[str, Any]:
         """Return source-level column types/comments for a single table.

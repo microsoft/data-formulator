@@ -13,10 +13,11 @@
     "llmAuthFailed": "API Key 无效，请检查配置",
     "llmRateLimit": "请求过于频繁，请稍后再试",
     "llmContextTooLong": "输入过长，请减少数据量或提示词长度",
+    "llmOutputLimit": "模型的回复过长，已被截断。请重试，或一次少问一些。",
     "llmModelNotFound": "模型不存在，请检查模型名称",
     "llmTimeout": "请求超时，请检查网络后重试",
     "llmServiceError": "模型服务返回错误，请稍后再试",
-    "llmContentFiltered": "请求被内容安全过滤器拦截",
+    "llmContentFiltered": "模型的内容过滤器拦截了此请求。它有时会误拦无害的请求，请重试或换种说法。",
     "llmUnknownError": "模型请求失败",
 
     "connectorAuthFailed": "数据源认证失败，请检查连接凭据",

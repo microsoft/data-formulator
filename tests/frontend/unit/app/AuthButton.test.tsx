@@ -1,9 +1,15 @@
 /**
- * Scenario tests for AuthButton logout behavior.
+ * Scenario tests for AuthButton sign-in / sign-out behavior.
  *
  * Covers the regression case where a backend OIDC user signs out on a shared
  * browser: DF must clear the backend session and immediately fall back to the
  * anonymous browser identity in persisted frontend state.
+ *
+ * Also covers the Azure EasyAuth ("transparent") mode: anonymous visitors
+ * get a "Sign In" button that navigates to the platform login endpoint,
+ * signed-in users get a sign-out control that navigates to the platform
+ * logout endpoint, and with no auth provider (local/desktop) the button
+ * renders nothing.
  */
 import React from "react";
 import "@testing-library/jest-dom/vitest";
@@ -16,16 +22,17 @@ const mocks = vi.hoisted(() => ({
     getAuthInfo: vi.fn(),
     getUserManager: vi.fn(),
     getBrowserId: vi.fn(() => "browser-123"),
+    identity: {
+        type: "user",
+        id: "alice",
+        displayName: "Alice",
+    } as { type: string; id: string; displayName?: string },
 }));
 
 vi.mock("react-redux", () => ({
     useDispatch: () => mocks.dispatch,
     useSelector: (selector: any) => selector({
-        identity: {
-            type: "user",
-            id: "alice",
-            displayName: "Alice",
-        },
+        identity: mocks.identity,
     }),
 }));
 
@@ -52,8 +59,9 @@ vi.mock("react-i18next", () => ({
     useTranslation: () => ({
         t: (key: string) => ({
             "auth.signOut": "Sign out",
+            "auth.signIn": "Sign In",
             "auth.ssoDescription": "Single sign-on",
-            "auth.ssoLogin": "Sign in",
+            "auth.ssoLogin": "SSO Login",
         }[key] ?? key),
     }),
 }));
@@ -65,6 +73,11 @@ beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
 
+    mocks.identity = {
+        type: "user",
+        id: "alice",
+        displayName: "Alice",
+    };
     mocks.getAuthInfo.mockResolvedValue({
         action: "backend",
         logout_url: "/api/auth/oidc/logout",
@@ -78,7 +91,7 @@ beforeEach(() => {
 
     Object.defineProperty(window, "location", {
         writable: true,
-        value: { href: "/workspace" },
+        value: { href: "/workspace", pathname: "/workspace", search: "" },
     });
 });
 
@@ -109,5 +122,82 @@ describe("AuthButton backend logout", () => {
         expect(localStorage.getItem("df_browser_id")).toBe("browser-123");
         expect(mocks.flush).toHaveBeenCalledOnce();
         expect(window.location.href).toBe("/");
+    });
+});
+
+describe("AuthButton Azure EasyAuth (transparent) mode", () => {
+    beforeEach(() => {
+        mocks.getAuthInfo.mockResolvedValue({
+            action: "transparent",
+            label: "Azure App Service Authentication",
+            login_url: "/.auth/login/aad",
+            logout_url: "/.auth/logout",
+        });
+        mocks.getUserManager.mockResolvedValue(null);
+    });
+
+    it("shows a Sign In button for anonymous visitors that navigates to the platform login endpoint", async () => {
+        mocks.identity = { type: "browser", id: "browser-123" };
+
+        render(<AuthButton />);
+
+        // The MUI Tooltip overrides the button's accessible name with the
+        // tooltip text, so locate it by its visible label instead.
+        const label = await screen.findByText("Sign In");
+        fireEvent.click(label.closest("button")!);
+
+        expect(window.location.href).toBe(
+            "/.auth/login/aad?post_login_redirect_uri=%2Fworkspace",
+        );
+    });
+
+    it("shows the signed-in user and a Sign out control that navigates to the platform logout endpoint", async () => {
+        render(<AuthButton />);
+
+        await waitFor(() => {
+            expect(screen.getByText("Alice")).toBeInTheDocument();
+        });
+
+        const button = await screen.findByRole("button", { name: "Sign out" });
+        fireEvent.click(button);
+
+        expect(window.location.href).toBe(
+            "/.auth/logout?post_logout_redirect_uri=%2F",
+        );
+        // Platform sign-out must not touch the backend OIDC session endpoint
+        // or rewrite the persisted identity; the platform owns the session.
+        expect(globalThis.fetch).not.toHaveBeenCalled();
+        expect(mocks.dispatch).not.toHaveBeenCalled();
+    });
+});
+
+describe("AuthButton with no auth provider (local/desktop)", () => {
+    beforeEach(() => {
+        mocks.getAuthInfo.mockResolvedValue({ action: "none" });
+        mocks.getUserManager.mockResolvedValue(null);
+    });
+
+    it("renders nothing for an anonymous browser identity", async () => {
+        mocks.identity = { type: "browser", id: "browser-123" };
+
+        const { container } = render(<AuthButton />);
+
+        await waitFor(() => {
+            expect(mocks.getAuthInfo).toHaveBeenCalled();
+        });
+        expect(screen.queryByRole("button")).not.toBeInTheDocument();
+        expect(container).toBeEmptyDOMElement();
+    });
+
+    it("renders nothing for a local identity", async () => {
+        mocks.identity = { type: "local", id: "local-user" };
+
+        const { container } = render(<AuthButton />);
+
+        await waitFor(() => {
+            expect(mocks.getAuthInfo).toHaveBeenCalled();
+        });
+        expect(screen.queryByRole("button")).not.toBeInTheDocument();
+        expect(container).toBeEmptyDOMElement();
     });
 });

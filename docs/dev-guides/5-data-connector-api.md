@@ -106,7 +106,7 @@ connectors:
 | `name` | 前端显示名称 |
 | `icon` | 可选，前端图标 key |
 | `params` | 非敏感默认参数或 pinned 参数 |
-| `auto_connect` | admin 配置可用；用于启动时自动建立连接的场景 |
+| `auto_connect` | admin 配置可用；`true` 时，连接管理界面列出连接时即用 connector 配置的凭据（如服务器的托管身份）同步连接。Agent 准备会话、列出数据源或跨源搜索时只读取本地配置和目录缓存，不测试连接。指定数据源浏览时按策略等待索引更新；读取已知表只检查该表的详情。详见[目录同步](11-catalog-metadata-sync.md)。索引时间不代表数据更新时间。同一用户的并发请求共享连接结果，失败后一分钟内不再自动重试。Agent 等待连接、读取目录或查询超过一秒时，界面会显示操作名称；完成后恢复上层操作的提示。 |
 
 `params` 支持 `${ENV_VAR}` 引用：
 
@@ -133,6 +133,7 @@ connectors:
 DF_SOURCES__<connector_id>__type=<loader_type>
 DF_SOURCES__<connector_id>__name=<display_name>
 DF_SOURCES__<connector_id>__icon=<icon>
+DF_SOURCES__<connector_id>__auto_connect=true
 DF_SOURCES__<connector_id>__params__<param_name>=<value>
 ```
 
