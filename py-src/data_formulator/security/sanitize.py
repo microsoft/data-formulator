@@ -114,21 +114,32 @@ def safe_error_response(
 
 _LLM_ERROR_GENERIC = "Model request failed"
 
+# A request too long for the model, in the words providers use for it. The agent makes a request smaller and
+# asks again only when its error matches here.
+CONTEXT_TOO_LONG_PATTERN = (
+    r"context.{0,10}(length|window|size)|input tokens exceed|prompt (is )?too long|too many tokens|"
+    r"max.{0,10}tokens|token limit|maximum context|"
+    r"(input|prompt) token count.{0,40}(exceeds|only supports)|"  # Gemini, GitHub Copilot
+    r"range of input length|"  # Qwen
+    r"prompt exceeds max"  # GLM
+)
+
 _LLM_ERROR_PATTERNS: list[tuple[str, str]] = [
     # (regex matched against llm_error_text(exception), safe client message)
+    # Status codes are matched as whole numbers: a token count (140123) can contain one.
     # — A response the provider ended early, for the reason it gave (client_utils raises these)
     (r'response incomplete: \{"reason": "content_filter"',
      "The model's content filter blocked this request. It sometimes flags harmless requests — try again or rephrase."),
     (r'response incomplete: \{"reason": "max_output_tokens"',
      "The model's reply was too long and was cut off — try again, or ask for less at once."),
     # — Authentication / credentials
-    (r"401|unauthorized|invalid.{0,15}api.?key|invalid.{0,15}key|auth\w*.{0,10}fail",
+    (r"\b401\b|unauthorized|invalid.{0,15}api.?key|invalid.{0,15}key|auth\w*.{0,10}fail",
      "Authentication failed — please check your API key"),
     # — Rate limiting
-    (r"429|rate.?limit|too many requests|quota",
+    (r"\b429\b|rate.?limit|too many requests|quota",
      "Rate limit exceeded — please wait and try again"),
     # — Context / token length
-    (r"context.{0,10}(length|window)|input tokens exceed|prompt is too long|too many tokens|max.{0,10}tokens|token limit|maximum context",
+    (CONTEXT_TOO_LONG_PATTERN,
      "Input too long — please reduce the data size or prompt length"),
     # — Model not found / not available
     (r"model.{0,20}not.{0,5}found|model.{0,20}does not exist|no such model|decommissioned|deprecated model",
