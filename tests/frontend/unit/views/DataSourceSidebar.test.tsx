@@ -197,6 +197,28 @@ describe('DataSourceSidebar', () => {
         dialog.remove();
     });
 
+    it('leaves the Enter and Escape of an IME composition in the table search to the IME', async () => {
+        vi.mocked(apiRequest).mockImplementation(async (url: string) => (url === '/api/connectors' ? { data: { connectors: [
+            { id: 'warehouse', display_name: 'Warehouse', source_type: 'PostgreSQLDataLoader', connected: true },
+        ] } } : { data: {} }) as any);
+        const searches = () => vi.mocked(apiRequest).mock.calls.filter(([url]) => url === '/api/connectors/search-catalog');
+        render(<DataSourceSidebar />);
+        await screen.findByText('Warehouse');
+        fireEvent.click(screen.getByRole('button', { name: 'Search tables...' }));
+        const input = screen.getByPlaceholderText('Search tables...');
+        fireEvent.change(input, { target: { value: '매출' } });
+        const before = searches().length;
+
+        fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+        fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+        fireEvent.keyDown(input, { key: 'Escape', isComposing: true });
+        expect(searches()).toHaveLength(before);
+        expect(input).toHaveValue('매출');
+
+        fireEvent.keyDown(input, { key: 'Enter' });
+        await waitFor(() => expect(searches()).toHaveLength(before + 1));
+    });
+
     it('shows only the button tooltip when hovering the workflow icon', async () => {
         vi.useFakeTimers();
         try {

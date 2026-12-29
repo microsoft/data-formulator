@@ -100,6 +100,7 @@ export function createSavedStateSearchPanel(view: EditorView): Panel {
     };
     searchInput.addEventListener('input', updateQuery);
     searchInput.addEventListener('keydown', event => {
+        if (event.isComposing || event.keyCode === 229) return;
         if (event.key === 'Enter') {
             event.preventDefault();
             (event.shiftKey ? findPrevious : findNext)(view);
