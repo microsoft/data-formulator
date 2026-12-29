@@ -197,3 +197,75 @@ class TestResponseParsing:
         # Assistant reply must be the last message
         assert dialog[-1]["role"] == "assistant"
         assert dialog[-1]["content"] == content
+
+# ---------------------------------------------------------------------------
+# Deterministic ISO date sorting
+# ---------------------------------------------------------------------------
+
+class TestDeterministicDateSorting:
+    def test_sorts_iso_date_strings_without_calling_the_llm(self):
+        client = MagicMock()
+        agent = SortDataAgent(client)
+
+        candidates = agent.run("date", ["2024-01-01", "2023-03-09", "2023-12-31"])
+
+        client.get_completion.assert_not_called()
+        assert candidates[0]["status"] == "ok"
+        assert candidates[0]["content"]["sorted_values"] == [
+            "2023-03-09",
+            "2023-12-31",
+            "2024-01-01",
+        ]
+        assert "chronologically" in candidates[0]["content"]["reason"]
+        assert candidates[0]["agent"] == "SortDataAgent"
+
+    def test_sorts_a_long_monthly_date_domain_like_the_issue_reproduction(self):
+        values = [
+            f"{2020 + index // 12}-{index % 12 + 1:02d}-01"
+            for index in range(60)
+        ]
+        client = MagicMock()
+        agent = SortDataAgent(client)
+
+        candidates = agent.run("date", list(reversed(values)))
+
+        client.get_completion.assert_not_called()
+        assert candidates[0]["content"]["sorted_values"] == values
+
+    def test_places_missing_values_after_valid_dates(self):
+        client = MagicMock()
+        agent = SortDataAgent(client)
+
+        candidates = agent.run("date", ["2024-01-01", None, "2023-03-09", ""])
+
+        client.get_completion.assert_not_called()
+        assert candidates[0]["content"]["sorted_values"] == [
+            "2023-03-09",
+            "2024-01-01",
+            None,
+            "",
+        ]
+
+    def test_normalizes_timezone_offsets_before_sorting(self):
+        client = MagicMock()
+        agent = SortDataAgent(client)
+        later_utc = "2024-01-01T00:00:00Z"
+        earlier_utc = "2024-01-01T01:00:00+02:00"
+
+        candidates = agent.run("timestamp", [later_utc, earlier_utc])
+
+        client.get_completion.assert_not_called()
+        assert candidates[0]["content"]["sorted_values"] == [earlier_utc, later_utc]
+
+    def test_non_iso_categories_still_use_the_llm(self):
+        client = MagicMock()
+        client.get_completion.return_value = _make_response(
+            '{"name": "status", "sorted_values": ["pending", "done"], '
+            '"reason": "natural order"}'
+        )
+        agent = SortDataAgent(client)
+
+        candidates = agent.run("status", ["done", "pending"])
+
+        client.get_completion.assert_called_once()
+        assert candidates[0]["status"] == "ok"

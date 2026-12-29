@@ -2,15 +2,49 @@
 # Licensed under the MIT License.
 
 import json
-from data_formulator.agent_config import reasoning_effort_for
-from data_formulator.agents.agent_utils import extract_json_objects
-from data_formulator.agents.agent_language import inject_language_instruction
-
 import logging
+from datetime import datetime, timezone
+
+from data_formulator.agent_config import reasoning_effort_for
+from data_formulator.agents.agent_language import inject_language_instruction
+from data_formulator.agents.agent_utils import extract_json_objects
 
 logger = logging.getLogger(__name__)
 
 _AGENT_ID = "sort_data"
+
+
+def _sort_iso_date_values(values):
+    """Sort ISO-8601 date values chronologically, or return None for mixed categories."""
+    if not isinstance(values, (list, tuple)) or not values:
+        return None
+
+    dated_values = []
+    missing_values = []
+    for index, value in enumerate(values):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            missing_values.append((index, value))
+            continue
+        if not isinstance(value, str):
+            return None
+
+        date_text = value.strip()
+        if date_text.endswith("Z"):
+            date_text = f"{date_text[:-1]}+00:00"
+        try:
+            parsed_date = datetime.fromisoformat(date_text)
+        except ValueError:
+            return None
+
+        if parsed_date.tzinfo is not None:
+            parsed_date = parsed_date.astimezone(timezone.utc).replace(tzinfo=None)
+        dated_values.append((parsed_date, index, value))
+
+    if not dated_values:
+        return None
+
+    dated_values.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in dated_values] + [item[1] for item in missing_values]
 
 
 SYSTEM_PROMPT = '''You are a data scientist to help user to sort data.
@@ -75,6 +109,19 @@ class SortDataAgent(object):
 
     def run(self, name, values, n=1):
 
+        sorted_dates = _sort_iso_date_values(values)
+        if sorted_dates is not None:
+            return [{
+                "status": "ok",
+                "content": {
+                    "name": name,
+                    "sorted_values": sorted_dates,
+                    "reason": "ISO-8601 date values sorted chronologically.",
+                },
+                "dialog": [],
+                "agent": "SortDataAgent",
+            }]
+
         input_obj = {
             'name': name,
             'values': values
@@ -83,7 +130,7 @@ class SortDataAgent(object):
         user_query = f"[INPUT]\n\n{json.dumps(input_obj, ensure_ascii=False)}\n\n[OUTPUT]"
 
         logger.debug(user_query)
-        logger.info(f"[SortDataAgent] run start")
+        logger.info("[SortDataAgent] run start")
 
         system_prompt = inject_language_instruction(
             SYSTEM_PROMPT, self.language_instruction,
