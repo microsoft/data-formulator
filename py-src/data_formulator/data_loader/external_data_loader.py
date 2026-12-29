@@ -124,6 +124,10 @@ class CatalogCachePolicy:
             raise ValueError(f"Unsupported automatic catalog refresh kind: {self.automatic_refresh_kind}")
 
 
+class PartialListing(list):
+    """A capped or interrupted enumeration cannot establish that unlisted tables are gone."""
+
+
 class SourceTableMissing(LookupError):
     """The source confirmed the table no longer exists, so catalog entries naming it are stale.
 
@@ -1306,6 +1310,23 @@ class ExternalDataLoader(ABC):
 
         tree = _build(entries, 0, [])
         return tree
+
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        """List identities and cheap bulk hints without inspecting each table."""
+        return self.list_tables(table_filter=table_filter)
+
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        """Fetch current details for one catalog entry, bypassing loader-local schema caches."""
+        path = table.get("path") or [table["name"]]
+        # Flat listings can include pinned parents that the browser's get_metadata omits.
+        levels = self.effective_hierarchy()
+        if levels and len(path) > len(levels) and self.pinned_scope():
+            path = path[-len(levels):]
+        return self.get_metadata(path)
+
+    def inspect_tables(self, table: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """Return complete inspections by key. Override only for economical bulk reads."""
+        return {table["table_key"]: self.inspect_table(table)}
 
     def list_tables_tree(self, table_filter: str | None = None) -> dict:
         """Build a nested tree from :meth:`list_tables` results.

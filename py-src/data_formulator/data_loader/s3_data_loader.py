@@ -231,8 +231,8 @@ class S3DataLoader(ExternalDataLoader):
                         "row_count": source.metadata.num_rows,
                         "inspection": {"schema_source": "footer", "row_count_status": "exact", "sample_status": "not_requested"},
                     }
-                preview = self.preview_data(s3_url, purpose="agent")
-                return {"columns": preview["columns"], "sample_rows": preview["rows"],
+            preview = self.preview_data(s3_url, purpose="agent")
+            return {"columns": preview["columns"], "sample_rows": preview["rows"],
                     "inspection": preview["inspection"]}
         except Exception as e:
             logger.warning(f"get_metadata failed for {path}: {e}")

@@ -7,7 +7,7 @@ import boto3
 import botocore.exceptions
 from pyarrow import fs as pa_fs
 
-from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name
+from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, PartialListing, sanitize_table_name
 from data_formulator.data_loader import probe_utils
 from typing import Any
 
@@ -404,6 +404,8 @@ class AthenaDataLoader(ExternalDataLoader):
             if self.database:
                 databases = [db for db in databases if db['Name'] == self.database]
 
+            if len(databases) > 10 or databases_response.get("NextToken"):
+                results = PartialListing()
             for db in databases[:10]:  # Limit to 10 databases
                 db_name = db['Name']
 
@@ -415,6 +417,8 @@ class AthenaDataLoader(ExternalDataLoader):
                         MaxResults=50
                     )
 
+                    if tables_response.get("NextToken"):
+                        results = PartialListing(results)
                     for table in tables_response.get('TableMetadataList', []):
                         table_name = table['Name']
                         full_table_name = f"{db_name}.{table_name}"
@@ -457,14 +461,16 @@ class AthenaDataLoader(ExternalDataLoader):
 
                         if len(results) >= 100:
                             log.info("Reached 100 table limit, stopping enumeration")
-                            return results
+                            return PartialListing(results)
 
                 except botocore.exceptions.ClientError as e:
                     log.warning(f"Error listing tables in database {db_name}: {e}")
+                    results = PartialListing(results)
                     continue
 
         except botocore.exceptions.ClientError as e:
             log.error(f"Error listing Athena databases: {e}")
+            return PartialListing()
 
         log.info(f"Returning {len(results)} tables")
         return results

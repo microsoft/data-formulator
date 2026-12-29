@@ -220,12 +220,12 @@ Connected catalogs are read-only files: `sources://<source_id>/<catalog path>/<t
 
 | Discovery goal | Tool |
 |---|---|
-| Broad availability question | `list_files` of `sources://` (every connected source with its table count), then one source's folder |
+| Overview of connected data | `list_files` of `sources://` (every connected source with its table count) includes top-level examples for a text summary |
 | Named subject or table | `search` (session first, then catalogs); `path: ["sources://"]` or `["sources://<source_id>/"]` for catalogs only and every match |
 | Browse a hierarchy | `list_files` of a folder, one level at a time; a glob (`sources://<source_id>/*sales*`) for any depth |
 | Verify matching columns, types, coverage, or filter values | `read_file` of the table: `source_id`, `table_key`, columns one per line |
 | Metadata cannot resolve a loading choice | `probe_data` with a bounded structured query |
-| A requested table or field is missing from the catalog, or a listed table fails to load as missing | `refresh_catalog` for that source, then check again |
+| Verify a specific discrepancy or reported change | `refresh_catalog` with `source_id` for table names, or add `table_keys` for the affected schemas |
 
 Do not ask which source to inspect for a broad availability question: list
 connected sources first. Respect omitted counts and pagination; an empty or
@@ -233,15 +233,15 @@ truncated search is not proof that data does not exist. Report access failures
 as failures, not as absent data. Prefer cached discovery before live probes.
 Use structured queries, not generated source-specific SQL.
 
-Catalogs are cached and can be stale: refresh before telling the user something is
-missing. When a load fails, relay the source's quoted reason rather than guessing a cause.
+Catalog timestamps describe the index, not the underlying data. Broad search
+uses indexed names and known columns; a miss alone is not a reason to refresh.
+Source-specific browsing and table reads handle expiration automatically.
+If a query invalidates cached columns, read that table's schema again.
+When a load fails, relay the source's quoted reason rather than guessing a cause.
 
-When the user asks what a connected source holds or to see its tables, answer
-from discovery and also call `show_source` with the source's path: the
-conversation gets a card that opens the source's catalog browser, where the user
-previews and loads tables themselves. Give a table's path instead to open it at
-the table you recommend. Show each source once per answer; a lookup made while
-analyzing a request does not need a card.
+For more detail, inspect the relevant folders or tables. Use `show_source`
+when it would help the user browse a particular source or preview a table,
+rather than adding a card for each source in an overview.
 
 Reconcile discoveries with workspace inputs to avoid duplicate imports, then
 continue along the Data Access Paths.

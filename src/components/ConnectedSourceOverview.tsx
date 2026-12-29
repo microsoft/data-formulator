@@ -229,6 +229,10 @@ export const ConnectedSourceOverview: React.FC<ConnectedSourceOverviewProps> = (
             if (!controller.signal.aborted) {
                 const rows = data.rows || [];
                 const total = data.total_row_count;
+                if (data.query_model === 'semantic' && data.semantic_fields?.length) {
+                    setSelected({ ...node, metadata: { ...node.metadata, columns: data.semantic_fields,
+                        relationships: data.relationships ?? node.metadata?.relationships } });
+                }
                 const columns = (data.columns || []).map((column: ColumnMeta) => {
                     const catalogColumn = node.metadata?.columns?.find((item: ColumnMeta) => item.name === column.name);
                     return { ...column, source_type: column.source_type ?? catalogColumn?.source_type ?? catalogColumn?.type,

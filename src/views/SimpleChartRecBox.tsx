@@ -1185,7 +1185,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
         };
         // The live status while the model works: what it is doing now (deciding, writing a chart, its own
         // narration), with elapsed time once it runs long. Replaced as it changes; never part of the saved steps.
-        let liveStatus: { label: string; since: number; waiting: boolean } | null = null;
+        let liveStatus: { label: string; since: number; waiting: boolean; preparing: boolean } | null = null;
         const liveStatusSteps = (): ProgressStep[] => {
             if (!liveStatus) return [];
             const seconds = Math.floor((Date.now() - liveStatus.since) / 1000);
@@ -1227,8 +1227,8 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 dispatch(dfActions.upsertTurnExecution({ turnId, toolCall: entry.call }));
             }
         };
-        const setLiveStatus = (label: string, waiting: boolean, restart: boolean) => {
-            liveStatus = { label, waiting, since: restart || !liveStatus ? Date.now() : liveStatus.since };
+        const setLiveStatus = (label: string, waiting: boolean, restart: boolean, preparing = false) => {
+            liveStatus = { label, waiting, preparing, since: restart || !liveStatus ? Date.now() : liveStatus.since };
             publishProgress();
         };
         const clearLiveStatus = () => {
@@ -1632,10 +1632,17 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                     else if (liveStatus) liveStatus.waiting = false;
                 } else if (result.phase === 'narrating' && typeof result.text === 'string' && result.text.trim()) {
                     setLiveStatus(result.text.trim(), false, false);
+                } else if (result.phase === 'step_finished' || (result.phase === 'preparing'
+                    && result.step === 'action' && pendingToolSteps.size)) {
+                    // A running tool already has a more specific label than its enclosing action.
+                    if (liveStatus?.preparing) clearLiveStatus();
                 } else if (result.phase === 'preparing' && typeof result.name === 'string' && result.name) {
-                    // Slow work the run waits on (a source connecting, a catalog read for the first time).
-                    const key = result.step === 'indexing' ? 'indexingSource' : 'connectingSource';
-                    setLiveStatus(t(`dataThread.status.${key}`, { name: result.name }), false, true);
+                    const key = result.step === 'action' ? WRITING_STATUS[result.name]
+                        : result.step === 'indexing' ? 'indexingSource'
+                        : result.step === 'querying' ? 'queryingSource' : 'connectingSource';
+                    const label = key ? t(`dataThread.status.${key}`, { name: result.name })
+                        : formatAnalystToolProgress(result.name, undefined, t);
+                    setLiveStatus(label, false, true, true);
                 }
                 return;
             }
@@ -1651,7 +1658,8 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             }
             // What the run shows on its own (a tool step, a chart, a report, the answer) replaces the live status;
             // heartbeats and narration do not.
-            if (CLEARS_LIVE_STATUS.has(result.type)) clearLiveStatus();
+            const answerDelta = result.type === 'text_delta' && result.channel === 'answer';
+            if (!answerDelta && CLEARS_LIVE_STATUS.has(result.type)) clearLiveStatus();
             if (result.type === 'terminal_running' && clarificationContext?.terminalResponse?.decision === 'approve') {
                 const execution = textTurns.find(turn => turn.id === clarificationContext.parentNodeId)?.executions
                     ?.find(execution => execution.id === clarificationContext.terminalResponse!.request_id);
@@ -1928,7 +1936,8 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
                 }
                 return;
             }
-            if (result.type === "text_delta" && result.channel === "answer") {
+            if (answerDelta) {
+                if (!answerText && result.content) setLiveStatus(t('dataThread.status.writingAnswer'), false, true);
                 answerText += result.content || '';
                 if (!answerFlushTimer && !answerDismissed) {
                     answerFlushTimer = setTimeout(() => {
@@ -1942,6 +1951,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             }
             if (result.type === "answer_retracted") {
                 clearStreamingAnswer();
+                clearLiveStatus();
                 return;
             }
             // report-channel markdown deltas → stream into the report content.
@@ -2062,6 +2072,7 @@ export const SimpleChartRecBox: FC<{ onInputFocus?: () => void }> = function ({ 
             }
 
             if (result.type === "tool_result") {
+                if (liveStatus?.preparing) clearLiveStatus();
                 const isError = result.status === "error" || !!result.error;
                 const matchingSteps = [...pendingToolSteps.values()].filter(step => step.tool === result.tool
                     && (!result.tool_call_id || step.toolCallId === result.tool_call_id));

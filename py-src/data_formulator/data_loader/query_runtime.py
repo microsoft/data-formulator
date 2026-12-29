@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import importlib
 import importlib.util
@@ -217,15 +217,33 @@ def query_worker_scope(signal: Event, worker: QueryWorker | None = None):
             cancellation.reset(cancellation_token)
 
 
-def execute_source_query(loader, method: str, *args, **kwargs) -> Any:
-    check_cancelled()
-    signal = cancellation.get()
-    if signal is None or getattr(loader, "QUERY_EXECUTION", "unknown") != "remote_file_scan":
-        result = getattr(loader, method)(*args, **kwargs)
-        check_cancelled()
-        return result
+@contextmanager
+def independent_query_workers():
+    """Let concurrent scans borrow separate slots instead of sharing one process and pipe."""
     worker = _run_worker.get()
     if worker is not None:
-        return worker.execute(loader, method, args, kwargs)
-    with query_worker_scope(signal) as worker:
-        return worker.execute(loader, method, args, kwargs)
+        # An idle process from an earlier step can hold the only available slot.
+        worker.close()
+    token = _run_worker.set(None)
+    try:
+        yield
+    finally:
+        _run_worker.reset(token)
+
+
+def execute_source_query(loader, method: str, *args, **kwargs) -> Any:
+    from data_formulator.error_handler import stream_step
+
+    check_cancelled()
+    signal = cancellation.get()
+    name = getattr(loader, "DISPLAY_NAME", None)
+    with stream_step("querying", name) if name else nullcontext():
+        if signal is None or getattr(loader, "QUERY_EXECUTION", "unknown") != "remote_file_scan":
+            result = getattr(loader, method)(*args, **kwargs)
+            check_cancelled()
+            return result
+        worker = _run_worker.get()
+        if worker is not None:
+            return worker.execute(loader, method, args, kwargs)
+        with query_worker_scope(signal) as worker:
+            return worker.execute(loader, method, args, kwargs)

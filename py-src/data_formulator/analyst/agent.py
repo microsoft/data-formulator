@@ -41,6 +41,8 @@ import threading
 import time
 import uuid
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import datetime, timezone as dt_timezone
 from itertools import chain, count
@@ -60,8 +62,10 @@ from data_formulator.agents.agent_utils import (
 )
 from data_formulator.agents.client_utils import Client
 from data_formulator.agents.tool_calls import exception_text, prepare_tool_arguments
+from data_formulator.data_loader.query_runtime import check_cancelled, independent_query_workers
 from data_formulator.datalake.parquet_utils import df_to_safe_records
 from data_formulator.datalake.workspace_metadata import MemorySource
+from data_formulator.error_handler import stream_step
 
 from data_formulator.analyst.skills import (
     Event,
@@ -1351,10 +1355,12 @@ class AnalystAgent:
         )
         rlog.log("action_execution", action=action_type, status="ok",
                  iteration=iteration, skill=skill_name)
-        gen = skill.handle_action(action_type, action, ctx)
-        observation = yield from self._route_skill_events(
-            gen, iteration, trajectory, completed_steps, action_type,
-        )
+        # Unlike inspection tools, actions need not emit a tool_start before blocking.
+        with stream_step("action", action_type):
+            gen = skill.handle_action(action_type, action, ctx)
+            observation = yield from self._route_skill_events(
+                gen, iteration, trajectory, completed_steps, action_type,
+            )
         if "workspace_inputs" in ctx.payload:
             self._run_payload["workspace_inputs"] = ctx.payload["workspace_inputs"]
         return observation
@@ -2305,11 +2311,33 @@ class AnalystAgent:
                 # between). So we defer them past the per-tc loop.
                 pending_skill_bodies: list[dict] = []
 
-                for tc in readonly_calls:
-                    tool_name = tc.function.name
-                    tool_args, argument_problem = prepare_tool_arguments(
-                        tc.function.arguments, tool_parameters.get(tool_name))
+                def batches():
+                    # Other tools can mutate the workspace, sandbox or loaded skills.
+                    # A connector may also reuse a single non-thread-safe live loader.
+                    batch = []
+                    sources = set()
+                    for tc in readonly_calls:
+                        name = tc.function.name
+                        args, problem = prepare_tool_arguments(tc.function.arguments, tool_parameters.get(name))
+                        call = (tc, args, problem)
+                        parallel = (not problem and name in skill_tool_owners
+                                    and name in {"list_files", "read_file", "search", "probe_data"})
+                        source = str(args.get("source_id") or "").strip() if name == "probe_data" else None
+                        if batch and (not parallel or source in sources):
+                            yield batch
+                            batch = []
+                            sources.clear()
+                        if parallel:
+                            batch.append(call)
+                            if source is not None:
+                                sources.add(source)
+                        else:
+                            yield [call]
+                    if batch:
+                        yield batch
 
+                def start_tool(tc, tool_args):
+                    tool_name = tc.function.name
                     yield {
                         "type": "tool_start",
                         "tool": tool_name,
@@ -2321,7 +2349,23 @@ class AnalystAgent:
                         "query": tool_args.get("query") if tool_name == "search" else None,
                     }
 
-                    tool_t0 = time.time()
+                    return time.time()
+
+                def run_skill_tool(name, args):
+                    check_cancelled()
+                    ctx = SkillContext(
+                        client=self.client, workspace=self.workspace,
+                        language_instruction=self.language_instruction, trajectory=messages,
+                        payload=dict(self._run_payload), runtime=self,
+                    )
+                    result = skill_tool_owners[name].handle_tool(name, args, ctx)
+                    if name in {"create_data", "update_data", "create_file", "edit_file", "delete_items", "move_file"}:
+                        self._run_payload["workspace_inputs"] = ctx.payload["workspace_inputs"]
+                    return result
+
+                def finish_tool(tc, tool_args, argument_problem, tool_t0, future=None):
+                    tool_name = tc.function.name
+                    images = ()
                     tool_status = "ok"
 
                     if argument_problem:
@@ -2387,26 +2431,14 @@ class AnalystAgent:
                                 error=None if ok else message, status=tool_status, started=tool_t0, ended=time.time()),
                         }
                     elif tool_name in skill_tool_owners:
-                        skill = skill_tool_owners[tool_name]
-                        skill_ctx = SkillContext(
-                            client=self.client,
-                            workspace=self.workspace,
-                            language_instruction=self.language_instruction,
-                            trajectory=messages,
-                            payload=dict(self._run_payload),
-                            runtime=self,
-                        )
                         try:
-                            result = skill.handle_tool(tool_name, tool_args, skill_ctx)
-                            if tool_name in {"create_data", "update_data", "create_file", "edit_file", "delete_items", "move_file"}:
-                                self._run_payload["workspace_inputs"] = skill_ctx.payload["workspace_inputs"]
+                            result = future.result() if future is not None else run_skill_tool(tool_name, tool_args)
                         except Exception as exc:
                             logger.warning("[AnalystAgent] Skill tool %r failed", tool_name, exc_info=exc)
                             result = ToolResult(text=f"Tool '{tool_name}' failed: {exception_text(exc)}")
                             tool_status = "error"
                         tool_content = result.text
-                        if result.images:
-                            pending_images.extend(result.images)
+                        images = result.images
                         yield {
                             "type": "tool_result",
                             "tool": tool_name,
@@ -2441,11 +2473,31 @@ class AnalystAgent:
                              output_summary=output_summary,
                              latency_ms=tool_latency, status=tool_status)
 
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tc.id,
-                        "content": tool_content,
-                    })
+                    return tool_content, images
+
+                for batch in batches():
+                    if len(batch) == 1:
+                        tc, args, problem = batch[0]
+                        started = yield from start_tool(tc, args)
+                        results = [(yield from finish_tool(tc, args, problem, started))]
+                    else:
+                        # Stream completions immediately, but keep history and images in request order.
+                        results = [None] * len(batch)
+                        probes = sum(tc.function.name == "probe_data" for tc, _, _ in batch)
+                        scope = independent_query_workers() if probes > 1 else nullcontext()
+                        with scope, ThreadPoolExecutor(max_workers=4, thread_name_prefix="analyst-read") as pool:
+                            pending = {}
+                            for index, (tc, args, _) in enumerate(batch):
+                                started = yield from start_tool(tc, args)
+                                future = pool.submit(contextvars.copy_context().run, run_skill_tool,
+                                                     tc.function.name, args)
+                                pending[future] = (index, started)
+                            for future in as_completed(pending):
+                                index, started = pending[future]
+                                results[index] = yield from finish_tool(*batch[index], started, future)
+                    for (tc, _, _), (content, images) in zip(batch, results):
+                        messages.append({"role": "tool", "tool_call_id": tc.id, "content": content})
+                        pending_images.extend(images)
 
                 # Attach any skill-tool images as a single follow-up vision turn
                 # (tool-result messages can't carry image content on most providers).

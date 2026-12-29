@@ -25,13 +25,13 @@ catalog_cache/<source>.json     — 从远端自动同步（刷新时覆盖）
 3. 无 cache 时降级调用 `loader.list_tables()`，但**不写入 cache**
 4. 前端将轻量树存入 React state
 
-**首次连接（connect）：**
-1. 后端调用 `loader.list_tables()` 获取表信息（Superset 的 `list_tables()` 已包含并行列信息拉取，其他 SQL loader 通过 `information_schema` 自带列信息）
-2. 以 `mode="seed_if_missing"` 写入 cache — **仅在无 cache 时写入**，不覆盖已有富数据
+**目录与表详情独立过期：**
 
-**Agent 数据发现：**
-1. `search_data_tables` 搜索 workspace + cache（返回 `source_id`/`table_key`）
-2. `read_catalog_metadata` 读取 cache 中的 metadata
+1. 目录发现调用 `loader.list_namespace()`，只获取稳定键、路径、名称、描述和可批量获取的提示。默认复用 `list_tables()`；若其会逐表请求详情或扫描数据，须重写 `list_namespace()`。不完整的结果返回 `PartialListing`，不能据此删除未列出的表。
+2. `read_file` 读取已知表时，以 `table_key` 和 `inspected_at` 判断详情是否过期，不先扫描目录。`inspect_table()` 默认调用 `get_metadata()`。列、关系、可选样例和统计共享这张表的时间戳。旧缓存缺少时间戳时首次读取会重新检查。
+3. 若一次请求能获取多张表的完整详情，可实现 `inspect_tables(table)`，返回按稳定键索引的详情字典。只更新成功的完整结果；不能用部分列、空结果或全局目录时间延长其他表的有效期。
+4. 跨源 `search` 仅读缓存，不因无结果而刷新全部连接。指定源的搜索和浏览等待该源过期的目录刷新（遵守禁用自动刷新策略）。目录刷新按稳定键保留表详情，不更新 `inspected_at`。
+5. `refresh_catalog` 传 `source_id` 时强制刷新目录；另传非空 `table_keys` 时只验证这些表，逐表返回结构或错误。需要当前数据值时使用实时 `probe_data` 或导入，而非缓存样例。
 
 ### 身份隔离
 

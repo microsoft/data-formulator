@@ -21,6 +21,7 @@ import pyarrow as pa
 import requests
 
 from data_formulator.data_loader.external_data_loader import (
+    PartialListing,
     CatalogNode,
     ExternalDataLoader,
     SourceTableMissing,
@@ -253,8 +254,14 @@ class SupersetLoader(ExternalDataLoader):
         written on connect already contains full column info for agent
         search and metadata display.
         """
-        from concurrent.futures import ThreadPoolExecutor, as_completed
+        results = self.list_namespace(table_filter)
+        self._enrich_columns(results, self._ensure_token())
+        return results
 
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        return self.get_metadata(["All Datasets", str(table["metadata"]["dataset_id"])])
+
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         token = self._ensure_token()
 
         all_datasets = self._fetch_all_datasets(token)
@@ -286,6 +293,8 @@ class SupersetLoader(ExternalDataLoader):
         # Walk dashboards → datasets
         raw = self._client.list_dashboards(token, page=0, page_size=500)
         dashboards = raw.get("result", [])
+        if len(dashboards) >= 500:
+            results = PartialListing()
         for dash in dashboards:
             dash_title = dash.get("dashboard_title", f"Dashboard {dash['id']}")
             try:
@@ -293,6 +302,7 @@ class SupersetLoader(ExternalDataLoader):
                 dash_datasets = ds_raw.get("result", [])
             except Exception:
                 logger.debug("Failed to fetch datasets for dashboard %s", dash.get("id"))
+                results = PartialListing(results)
                 continue
 
             for ds in dash_datasets:
@@ -309,9 +319,8 @@ class SupersetLoader(ExternalDataLoader):
                 continue
             results.append(_make_entry(ds, "All Datasets", ds_name))
 
-        # Enrich with per-dataset column metadata in parallel
-        self._enrich_columns(results, token)
-
+        for item in results:
+            item["table_key"] = item["metadata"].get("uuid") or item["name"]
         return results
 
     def _enrich_columns(

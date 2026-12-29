@@ -241,6 +241,12 @@ class CosmosDBDataLoader(ExternalDataLoader):
 
         return arrow_table
 
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        pinned = self.params.get("container")
+        names = [pinned] if pinned else [item["id"] for item in self.db.list_containers()]
+        return [{"name": name, "path": [name], "metadata": {}} for name in names
+                if not table_filter or table_filter.lower() in name.lower()]
+
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         """
         List all containers in the database.

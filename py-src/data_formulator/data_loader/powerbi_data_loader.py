@@ -262,25 +262,29 @@ class PowerBIDataLoader(ExternalDataLoader):
         except Exception:
             return False
 
-    def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         needle = (table_filter or "").casefold()
-        self._models = {}
+        models = {item["id"]: item for item in self._datasets() if item.get("id") and item.get("name")}
+        self._models = models
+        return [{"name": item["name"], "table_key": key, "path": [item["name"]],
+                 "metadata": {"query_model": "semantic", "dataset_id": key,
+                              "description": item.get("description") or ""}}
+                for key, item in models.items() if needle in item["name"].casefold()]
+
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        return self._leaf_metadata(table["table_key"], refresh=True)
+
+    def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         tables = []
-        for dataset in self._datasets():
-            if not dataset.get("id") or not dataset.get("name"):
-                continue
-            if needle and needle not in dataset["name"].casefold():
-                continue
-            self._models[dataset["id"]] = dataset
+        for table in self.list_namespace(table_filter):
             try:
-                metadata = self._leaf_metadata(dataset["id"], refresh=True)
+                metadata = self.inspect_table(table)
             except Exception as exc:
-                logger.info("Power BI metadata unavailable for %s: %s", dataset["name"], exc)
-                metadata = {"query_model": "semantic", "dataset_id": dataset["id"],
+                logger.info("Power BI metadata unavailable for %s: %s", table["name"], exc)
+                metadata = {"query_model": "semantic", "dataset_id": table["table_key"],
                             "source_metadata_status": "unavailable",
                             "description": f"Metadata unavailable: {exc}"}
-            tables.append({"name": dataset["name"], "table_key": dataset["id"], "path": [dataset["name"]],
-                           "metadata": metadata})
+            tables.append({**table, "metadata": metadata})
         return tables
 
     def _dataset_id(self, source_table: str) -> str:

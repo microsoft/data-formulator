@@ -23,8 +23,14 @@
       "moonBusy": "Mengecek bulan…",
       "moonHint": "Fase bulan selama dua bulan ke depan"
     },
+    "quickActions": {
+      "space": "Apa isi ruang ini?",
+      "spacePrompt": "Beri saya gambaran singkat tentang ruang ini dan apa yang bisa saya jelajahi di sini.",
+      "summary": "Lihat data",
+      "householdIncome": "Demo: Pendapatan rumah tangga"
+    },
     "sessionStart": {
-      "list": "Tunjukkan isi sumber yang terhubung",
+      "summary": "Bantu saya merangkum data yang sudah saya hubungkan",
       "scheduledWorkflow": "Saya ingin membuat alur kerja berulang untuk membuat laporan",
       "workflow": "Saya ingin membuat alur kerja yang bisa dipakai ulang untuk membuat laporan",
       "connect": "Pandu saya menghubungkan sumber data baru",
@@ -97,7 +103,7 @@
       "connectPrompt": "Sumber data apa saja yang bisa saya hubungkan, dan apa yang diperlukan untuk masing-masing?",
       "mcpPrompt": "Alat apa yang bisa saya tambahkan lewat MCP, dan apa kegunaan masing-masing?",
       "workflowPrompt": "Ubah “{{session}}” menjadi alur kerja yang bisa saya jalankan lagi.",
-      "createPrompt": "Buat dasbor pendapatan rumah tangga AS per negara bagian dari kumpulan data contoh.",
+      "createPrompt": "Gunakan contoh US Income untuk menampilkan dua visual di kanvas: diagram batang persentase rumah tangga nasional per kelompok pendapatan, dibobot menurut jumlah rumah tangga tiap negara bagian, dan peta persentase rumah tangga berpendapatan di bawah $50.000 di setiap negara bagian.",
       "sourcesPrompt": "Data apa yang ada di sumber saya yang terhubung, dan apa yang bisa dipelajari dengan menggabungkannya?",
       "historyPrompt": "Apa yang saya temukan di “{{session}}”, dan apa yang sebaiknya saya lihat berikutnya?",
       "browserPrompt": "Cari suhu global tahun ini dan buat grafik perbandingannya dengan tahun-tahun sebelumnya.",

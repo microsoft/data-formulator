@@ -825,6 +825,9 @@ Custom GitHub Enterprise hosts are not supported by this initial implementation.
     (every layer type and control, with generated data) and lets you edit their JSON or open
     the Style panel. See [design-docs/70-map-artifact.md](design-docs/70-map-artifact.md).
 
+    In local mode, `/dev/alt-main` previews the demo notice below the chat tips
+    instead of the source rows. It uses the real local workspace and settings.
+
 ### Advanced: developing against a local `flint-chart`
 
 DF depends on the published [`flint-chart`](https://www.npmjs.com/package/flint-chart) package;

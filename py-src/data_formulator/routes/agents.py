@@ -155,17 +155,17 @@ def preview_data_operation():
 
 
 def _with_warnings(gen):
-    """Wrap an NDJSON generator to flush accumulated stream warnings.
+    """Wrap an NDJSON generator to flush accumulated warnings and slow-step transitions.
 
     Any code running during chunk generation (e.g. agent helpers) may
     call :func:`collect_stream_warning`.  This wrapper drains the
     accumulated warnings before each application chunk so the frontend
     receives them in chronological order.
     """
-    from data_formulator.error_handler import flush_stream_warnings
+    from data_formulator.error_handler import flush_stream_step, flush_stream_warnings
     for chunk in gen:
-        for w in flush_stream_warnings():
-            yield w
+        yield from flush_stream_warnings()
+        yield from flush_stream_step()
         yield chunk
     for w in flush_stream_warnings():
         yield w

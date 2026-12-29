@@ -9,8 +9,9 @@ that loads *skills* on demand. See ``design-docs/35-unified-agent-skills-
 architecture.md`` for the full design.
 
 Core ideas:
-  - **Inspection tools** gather information and are parallel-safe; their results
-    come back to the agent and are never shown to the user. The shell ships a
+  - **Inspection tools** return results to the agent in call order. Independent
+    workspace reads and probes may execute concurrently; tools that change
+    workspace or sandbox state run sequentially. The shell ships a
     small core set (``execute_python_script``, ``load_skill``, the workspace file tools); a
     loaded skill may contribute additional tools (e.g. ``list_connectors``).
   - **Actions** are committing surfaces — at most one per turn. Each returns an

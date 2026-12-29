@@ -54,6 +54,9 @@ import {
     threadPaneWidthFor,
 } from '../app/layout';
 import { iconVar, textVar } from '../app/layout';
+import TerminalIcon from '@mui/icons-material/Terminal';
+import AppleIcon from '@mui/icons-material/Apple';
+import MicrosoftIcon from '@mui/icons-material/Microsoft';
 import { useContainerSize, useLayout } from '../app/LayoutProvider';
 
 import dfLogo from '../assets/df-logo.svg';
@@ -69,7 +72,6 @@ import { CanvasChromeContext } from './CanvasHeader';
 import { CanvasTabs } from './CanvasTabs';
 import { DataSourceSidebar } from './DataSourceSidebar';
 import { cardDate, latestRuns, sessionCardTitle, SessionsDialog, SessionSortButton, sessionTimeFor, sortSessions, type SessionSortKey } from './AllSessions';
-import GitHubIcon from '@mui/icons-material/GitHub';
 import { ExampleSession, exampleSessions, ExampleSessionCard, fetchExampleSessions, usePublishedExamples } from './ExampleSessions';
 import { WorkflowPanel, WorkflowRunObserver } from './WorkflowPanel';
 import { SpaceLanding } from '../spaces/SpaceLanding';
@@ -168,7 +170,7 @@ export const LandingSessions: React.FC<{ title?: string; titleAction?: React.Rea
     </Box>;
 };
 
-export const DataFormulatorFC = ({ }) => {
+export const DataFormulatorFC = ({ previewDemoLanding = false }: { previewDemoLanding?: boolean }) => {
 
     const derivedTables = useSelector(dfSelectors.getDerivedTables);
     const hasInputTables = useSelector((state: DataFormulatorState) => state.inputTables.length > 0);
@@ -185,6 +187,8 @@ export const DataFormulatorFC = ({ }) => {
     const appName = getToolName(serverConfig.APP_NAME);
     // In a space (/space/<id>), the landing page is the standard one filled in from its profile (design-docs/69).
     const space = serverConfig.SPACE;
+    const demoLanding = !space && (serverConfig.WORKSPACE_BACKEND === 'ephemeral'
+        || (previewDemoLanding && serverConfig.IS_LOCAL_MODE));
     // The dataset shown in a space's tabs, whose questions the chat's tips offer.
     const [spaceDataset, setSpaceDataset] = useState<SpaceStarter>();
     // A space's headline may break into lines ("\n" in its profile); the longest line sets the size.
@@ -1052,24 +1056,7 @@ export const DataFormulatorFC = ({ }) => {
     </Typography>;
 
 
-    let dataUploadRequestBox = <Box sx={{
-            margin: '4px 4px 4px 8px', 
-            ...canvasPattern(`
-                linear-gradient(90deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px),
-                linear-gradient(0deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px)
-            `, '24px 24px'),
-            flex: 1, minWidth: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', height: '100%',
-        }}>
-        <Box sx={{mx:'auto', pb: 8, display: "flex", flexDirection: "column", textAlign: "center", maxWidth: 1024, width: '100%', px: 2, boxSizing: 'border-box' }}>
-            {/* Hero: fills the first screen, the chat box just above its middle, with the title over it. */}
-            <Box sx={space
-                // A space's chat is just above the middle of the screen whatever follows it: this block (title to tip
-                // line) has a set height, and the dataset tabs follow it (design-docs/69).
-                ? { minHeight: SPACE_CHAT_CENTRE, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', boxSizing: 'border-box', pt: 3 }
-                : { minHeight: HERO_HEIGHT }}>
-            {/* The title block reaches down to the chat box's top margin, so what follows the box never moves it. */}
-            <Box sx={space ? { display: 'contents' }
-                : { minHeight: HERO_TITLE_HEIGHT, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', boxSizing: 'border-box', pt: 3 }}>
+    const landingTitle = <>
             <Box sx={{ mx: 'auto', width: '100%', minWidth: 0 }}>
                 {lockup ? (
                     // A space with its own logo: its logo, a rule, the title and tagline read from the left, a rule and
@@ -1113,92 +1100,58 @@ export const DataFormulatorFC = ({ }) => {
                 <Typography sx={{ ...taglineSx, textAlign: 'center' }}>{tagline}{versionTag}</Typography>
             </Box>}
 
-            {/* Hosted-demo notice — borderless strip (it's prose, not a
-                button) placed before the Import Data section. The rocket
-                gets a quiet lift to add a touch of life. A space space has its own note at the foot. */}
-            {serverConfig.WORKSPACE_BACKEND === 'ephemeral' && !space && (
-                <Box
-                    sx={{
-                        mt: 2,
-                        mx: 'auto',
-                        maxWidth: 760,
-                        textAlign: 'left',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 1.25,
-                        px: 0.5,
-                        py: 0.5,
-                        // Sparkle emoji twinkle. Modern browsers' filter:
-                        // drop-shadow honours the emoji's alpha channel,
-                        // so a small-radius shadow hugs the actual glyph
-                        // outline rather than a square box. We keep the
-                        // radius tight (1–2px) and the alpha modest so
-                        // the halo reads as a glow on the sparkle, not
-                        // a rectangle behind it.
-                        '& .df-sparkle': {
-                            display: 'inline-block',
-                            fontSize: textVar.xxl,
-                            lineHeight: 1,
-                            animation: 'df-sparkle-twinkle 3.6s ease-in-out infinite',
-                            transformOrigin: 'center',
-                        },
-                        '@keyframes df-sparkle-twinkle': {
-                            '0%, 100%': {
-                                transform: 'scale(1) rotate(0deg)',
-                                filter: 'drop-shadow(0 0 0 rgba(255,200,80,0))',
-                            },
-                            '40%': {
-                                transform: 'scale(1.2) rotate(20deg)',
-                                filter: 'drop-shadow(0 0 2px rgba(255,200,80,0.85)) drop-shadow(0 0 1px rgba(255,180,40,0.6))',
-                            },
-                            '60%': {
-                                transform: 'scale(1.05) rotate(-10deg)',
-                                filter: 'drop-shadow(0 0 1px rgba(255,200,80,0.5))',
-                            },
-                        },
-                    }}
-                >
-                    <Box
-                        component="span"
-                        className="df-sparkle"
-                        role="img"
-                        aria-label="sparkles"
-                        sx={{ flexShrink: 0 }}
-                    >
-                        ✨
-                    </Box>
-                    <Typography
-                        variant="caption"
-                        sx={{ color: 'text.secondary', fontSize: textVar.sm, lineHeight: 1.5, flex: 1 }}
-                    >
-                        {t('landing.demoBannerBody', {
-                            defaultValue:
-                                'This is a demo site! Try the examples below or upload files. To work with large datasets, connect to databases, link local folders, create persisted analysis sessions, use custom models, and manage users, check the ',
-                        })}
-                        <Link
-                            href="https://github.com/microsoft/data-formulator"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            underline="hover"
-                            sx={{
-                                color: 'primary.main',
-                                '&:hover': { color: 'primary.dark' },
-                            }}
-                        >
-                            <GitHubIcon
-                                sx={{
-                                    fontSize: '1em',
-                                    verticalAlign: '-0.15em',
-                                    mr: 0.4,
-                                }}
-                            />
-                            {t('landing.demoBannerCta', { defaultValue: 'installation guide' })}
-                        </Link>
-                        {t('landing.demoBannerSuffix', { defaultValue: '.' })}
-                    </Typography>
-                </Box>
-            )}
+    </>;
 
+    const demoNotice = <Box role="note" sx={{
+        mt: 3, mx: 'auto', maxWidth: 800, textAlign: 'start',
+        boxSizing: 'border-box', px: 1.75, py: 1.5, borderRadius: cardRadius('8px'),
+        bgcolor: alpha(theme.palette.primary.main, 0.05), color: 'text.primary',
+        fontSize: textVar.sm, lineHeight: 1.55, textWrap: 'pretty',
+    }}>
+        <Box>
+            <Box component="span" aria-hidden sx={{
+                fontSize: textVar.xl, lineHeight: 1, verticalAlign: 'middle',
+                filter: 'saturate(1.6) drop-shadow(0 1px 1px rgba(125, 76, 0, 0.45))',
+            }}>💡</Box>{' '}
+            {t('landing.demoBannerTitle')}{' '}
+            {t('landing.demoBannerBody')}
+            <Box sx={{ mt: 1, display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2.5, rowGap: 0.75,
+                '& > *': { display: 'inline-flex', alignItems: 'center', gap: 0.625, fontWeight: weight(400) },
+                '& .MuiSvgIcon-root': { fontSize: iconVar.sm } }}>
+                {[{ platform: 'Windows', Icon: MicrosoftIcon }, { platform: 'macOS', Icon: AppleIcon }].map(({ platform, Icon }) => (
+                    <Tooltip key={platform} title={t('landing.demoDownloadsSoon')} describeChild>
+                        <Box component="span" aria-disabled="true" sx={{ color: 'text.disabled' }}>
+                            <Icon />{t('landing.demoInstaller', { platform })}
+                        </Box>
+                    </Tooltip>
+                ))}
+                <Link href="https://github.com/microsoft/data-formulator#get-started"
+                    target="_blank" rel="noopener noreferrer" color="primary" underline="hover">
+                    <TerminalIcon />{t('landing.demoCli')} <span aria-hidden>↗</span>
+                </Link>
+            </Box>
+        </Box>
+    </Box>;
+
+    const dataUploadRequestBox = <Box sx={{
+            margin: '4px 4px 4px 8px',
+            ...canvasPattern(`
+                linear-gradient(90deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px),
+                linear-gradient(0deg, ${alpha(theme.palette.text.primary, 0.02)} 1px, transparent 1px)
+            `, '24px 24px'),
+            flex: 1, minWidth: 0, overflow: 'auto', display: 'flex', flexDirection: 'column', height: '100%',
+        }}>
+        <Box sx={{mx:'auto', pb: 8, display: "flex", flexDirection: "column", textAlign: "center", maxWidth: 1024, width: '100%', px: 2, boxSizing: 'border-box' }}>
+            {/* Hero: fills the first screen, the chat box just above its middle, with the title over it. */}
+            <Box sx={space
+                // A space's chat is just above the middle of the screen whatever follows it: this block (title to tip
+                // line) has a set height, and the dataset tabs follow it (design-docs/69).
+                ? { minHeight: SPACE_CHAT_CENTRE, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', boxSizing: 'border-box', pt: 3 }
+                : { minHeight: HERO_HEIGHT }}>
+            {/* The title block reaches down to the chat box's top margin, so what follows the box never moves it. */}
+            <Box sx={space ? { display: 'contents' }
+                : { minHeight: HERO_TITLE_HEIGHT, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', boxSizing: 'border-box', pt: 3 }}>
+                {landingTitle}
             </Box>
 
             <Box sx={{ mt: space ? 5 : 4.5 }}>
@@ -1206,6 +1159,7 @@ export const DataFormulatorFC = ({ }) => {
                     onStartChat={startAnalystChat}
                     ensureActiveWorkspace={() => dispatch(ensureActiveWorkspace())}
                     {...landingSources}
+                    hideSources={demoLanding}
                     readOnly={activeWorkspace?.readOnly || space?.status === 'not_installed'}
                     space={space ? {
                         questions: [...(spaceDataset?.questions ?? []), ...(space.suggestions ?? [])],
@@ -1216,6 +1170,7 @@ export const DataFormulatorFC = ({ }) => {
                     } : undefined}
                     tipContext={tipContext}
                 />
+                {demoLanding && demoNotice}
             </Box>
             </Box>
 

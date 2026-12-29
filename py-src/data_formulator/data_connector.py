@@ -56,6 +56,7 @@ _USER_CONNECTOR_PREFIX = "user::"
 # exponential backoff to ride out transient failures (network blips, token
 # exchange hiccups) before giving up / clearing stale credentials.
 _RECONNECT_MAX_ATTEMPTS = 3
+_AUTO_CONNECT_RETRY_SECONDS = 60
 _RECONNECT_BACKOFF_BASE = 0.5  # seconds; delays: 0.5s, 1.0s between attempts
 
 
@@ -550,7 +551,6 @@ class DataConnector:
         # Admin connectors marked auto_connect connect with their configured (host) credentials when listed.
         self._auto_connect = False
         self._auto_connect_failed: dict[str, float] = {}
-        self._auto_connecting: set[str] = set()
         # One reconnect at a time per connector: a use that arrives mid-reconnect waits for it.
         self._reconnect_lock = threading.Lock()
 
@@ -862,10 +862,20 @@ class DataConnector:
         if mode in ("token", "sso_exchange", "delegated", "oauth2"):
             return None
 
-        with self._reconnect_lock, stream_step("connecting", self._display_name):
+        with stream_step("connecting", self._display_name), self._reconnect_lock:
             if identity in self._loaders:
                 return self._loaders[identity]
-            return self._ambient_reconnect_attempts(identity)
+            # A concurrent request may have exhausted its retries while we waited for the lock.
+            failed = self._auto_connect_failed.get(identity)
+            if failed is not None and time.monotonic() - failed < _AUTO_CONNECT_RETRY_SECONDS:
+                return None
+            loader = self._ambient_reconnect_attempts(identity)
+            if loader is None and self._auto_connect:
+                self._auto_connect_failed[identity] = time.monotonic()
+                logger.info("Auto-connect failed for '%s'; retrying in %ds", self._source_id, _AUTO_CONNECT_RETRY_SECONDS)
+            else:
+                self._auto_connect_failed.pop(identity, None)
+            return loader
 
     def _ambient_reconnect_attempts(self, identity: str) -> ExternalDataLoader | None:
         for attempt in range(_RECONNECT_MAX_ATTEMPTS):
@@ -994,7 +1004,8 @@ class DataConnector:
             self._loaders[identity] = loader
             return loader
         # Try auto-reconnect from vault
-        loader = self._try_auto_reconnect(identity)
+        with stream_step("connecting", self._display_name):
+            loader = self._try_auto_reconnect(identity)
         if loader is not None:
             return loader
         # Last resort: connectors with ambient / host-provided auth (e.g. Kusto
@@ -1078,50 +1089,15 @@ def resolve_catalog_refresh_target(
     return loader_class, loader
 
 
-_AUTO_CONNECT_RETRY_SECONDS = 60
-
-
-def _auto_connect_now(connector: DataConnector, identity: str, *, wait: bool = True) -> bool:
-    """Connect an auto_connect admin connector with its configured credentials; after a failure, wait a minute
-    before trying again so listing connectors stays fast.
-
-    With ``wait=False`` the connect runs in the background and the connector counts as available
-    meanwhile (a slow source must not hold up an agent run); using it waits for that connect.
-    """
-    if time.time() - connector._auto_connect_failed.get(identity, 0) < _AUTO_CONNECT_RETRY_SECONDS:
-        return False
-    if not wait:
-        if identity not in connector._auto_connecting:
-            connector._auto_connecting.add(identity)
-            threading.Thread(target=_auto_connect_in_background, args=(connector, identity),
-                             name=f"auto-connect-{connector._source_id}", daemon=True).start()
-        return True
-    if connector._try_ambient_reconnect(identity) is not None:
-        connector._auto_connect_failed.pop(identity, None)
-        return True
-    connector._auto_connect_failed[identity] = time.time()
-    logger.info("Auto-connect failed for '%s'; retrying in %ds", connector._source_id, _AUTO_CONNECT_RETRY_SECONDS)
-    return False
-
-
-def _auto_connect_in_background(connector: DataConnector, identity: str) -> None:
-    try:
-        _auto_connect_now(connector, identity)
-    except Exception:
-        logger.debug("Background auto-connect failed for '%s'", connector._source_id, exc_info=True)
-    finally:
-        connector._auto_connecting.discard(identity)
-
-
 def _connector_connection_status(
     connector: DataConnector,
     identity: str | None,
     *,
     sso_token: Any = None,
     token_store: Any = None,
-    wait: bool = True,
+    connect: bool = True,
 ) -> tuple[bool, bool, bool]:
-    """Return ``(connected, has_stored_credentials, sso_auto_connect)``; ``wait`` as in :func:`_auto_connect_now`."""
+    """Return connection status. With connect=False, count configured auto-connect sources without testing them."""
     enabled = True
     if identity:
         from data_formulator.datalake.connector_preferences import connector_is_enabled
@@ -1140,7 +1116,9 @@ def _connector_connection_status(
     connected = connector._get_loader(identity) is not None or has_stored
     if connected:
         return True, has_stored, False
-    if getattr(connector, "_auto_connect", False) is True and _auto_connect_now(connector, identity, wait=wait):
+    if getattr(connector, "_auto_connect", False) is True and (
+        not connect or connector._try_ambient_reconnect(identity) is not None
+    ):
         return True, False, False
 
     sso_auto = False
@@ -1155,11 +1133,11 @@ def _connector_connection_status(
     return False, has_stored, sso_auto
 
 
-def connector_is_available(source_id: str) -> bool | None:
-    """Whether ``source_id`` could be loaded from right now, without touching it.
+def connector_is_available(source_id: str, *, connect: bool = True) -> bool | None:
+    """Whether ``source_id`` could be loaded from right now.
 
-    Deliberately avoids ``test_connection`` so discovery can screen every source
-    cheaply: a live loader, stored credentials, or usable SSO all count, since
+    Admin auto-connect sources connect on first check unless connect=False. For other sources
+    a live loader, stored credentials, or usable SSO all count, since
     each lets the load path reconnect on demand. Returns ``None`` when this
     can't be determined (no request context, connectors disabled, unknown id) —
     callers must not treat that as unavailable.
@@ -1175,6 +1153,7 @@ def connector_is_available(source_id: str) -> bool | None:
             connector,
             identity,
             sso_token=get_sso_token(),
+            connect=connect,
         )
         return connected or sso_auto
     except Exception:
@@ -1182,11 +1161,8 @@ def connector_is_available(source_id: str) -> bool | None:
         return None
 
 
-def list_available_connector_ids(*, wait: bool = False) -> list[str]:
-    """Return connector IDs the current identity can load from.
-
-    Auto-connect sources still connecting count as available unless ``wait`` (see :func:`_auto_connect_now`).
-    """
+def list_available_connector_ids(*, connect: bool = True) -> list[str]:
+    """List available connectors. Use connect=False for inventory without live checks."""
     try:
         identity = DataConnector._get_identity()
     except Exception:
@@ -1212,7 +1188,7 @@ def list_available_connector_ids(*, wait: bool = False) -> list[str]:
                 identity,
                 sso_token=sso_token,
                 token_store=token_store,
-                wait=wait,
+                connect=connect,
             )
         except Exception:
             logger.debug("availability check failed for %s", public_id, exc_info=True)
@@ -2226,36 +2202,28 @@ def connector_get_catalog():
             "next_offset": next_offset,
         }
         if path:
-            # Cache-first metadata. Columns, description, row_count and size are
-            # all collected in bulk at sync time and live in the catalog cache,
-            # so serve them from there instead of re-fetching per table (a live
-            # per-table fetch can cost several round-trips — e.g. Kusto's
-            # `.show table details` extent scan). We only fall back to a lean
-            # live fetch to fill a *missing structural gap* (columns absent,
-            # e.g. cluster-wide browse that skipped per-database schema), and
-            # never let that clobber cached stats/description.
+            # Browser and agent reads share the inspection clock, not the listing clock.
             metadata: dict[str, Any] = {}
             try:
                 from data_formulator.datalake.workspace import get_user_home
                 from data_formulator.datalake.catalog_cache import load_catalog
+                from data_formulator.datalake.catalog_refresh import inspect_catalog_table
                 identity = source._get_identity()
                 user_home = get_user_home(identity)
                 catalog = load_catalog(user_home, source._source_id) or []
-                for entry in catalog:
-                    if entry.get("path") == path:
-                        metadata = dict(entry.get("metadata") or {})
-                        break
-            except Exception as e:
-                logger.debug("Catalog cache lookup failed for path %s", path, exc_info=e)
-
-            if not metadata.get("columns"):
-                try:
-                    live = loader.get_metadata(path)
-                    for key, value in (live or {}).items():
-                        if value is not None and not metadata.get(key):
-                            metadata[key] = value
-                except Exception as e:
-                    logger.debug("Metadata gap-fill failed for path %s", path, exc_info=e)
+                entry = next((item for item in catalog if item.get("path") == path), None)
+                if entry is None:
+                    metadata = loader.get_metadata(path) or {}
+                else:
+                    metadata = dict(entry.get("metadata") or {})
+                    if metadata.get("artifact_kind") != "file":
+                        inspected = inspect_catalog_table(user_home, source._source_id, entry,
+                                                          loader.catalog_cache_policy().metadata_ttl_seconds,
+                                                          loader=loader)
+                        metadata = inspected["metadata"]
+            except Exception as exc:
+                logger.warning("Table inspection failed for %s", source._source_id, exc_info=True)
+                result["metadata_error"] = classify_connector_error(exc, operation="catalog").message
 
             if metadata:
                 result["metadata"] = metadata
@@ -2330,10 +2298,10 @@ def connector_get_catalog_tree():
             loader.progress_callback = (
                 lambda msg: _set_catalog_progress(progress_key, msg))
             try:
-                flat_tables = loader.list_tables(table_filter=name_filter)
+                from data_formulator.datalake.catalog_refresh import list_namespace
+                flat_tables = list_namespace(loader, name_filter)
             finally:
                 loader.progress_callback = None
-            loader.ensure_table_keys(flat_tables)
             flat_tables = _merged_catalog_tables(user_home, source._source_id, flat_tables)
             if relist and not name_filter:
                 # Persist the fresh listing so agent search stays in sync.
@@ -2489,7 +2457,9 @@ def connector_sync_catalog_metadata():
             from data_formulator.datalake.workspace import get_user_home
             identity = source._get_identity()
             user_home = get_user_home(identity)
-            save_catalog(user_home, source._source_id, flat_tables)
+            save_catalog(user_home, source._source_id, flat_tables,
+                         refresh_kind="listing" if name_filter else "full",
+                         refresh_status="partial" if name_filter else "complete")
             merged_tables = _merged_catalog_tables(user_home, source._source_id, flat_tables)
         except Exception:
             logger.debug(

@@ -160,12 +160,18 @@ class GoogleAnalyticsDataLoader(ExternalDataLoader):
         except Exception:
             return False
 
-    def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         properties = [(self.property_id, self.property_id)] if self.property_id else self._properties()
         needle = (table_filter or "").casefold()
-        # ponytail: Listing makes one metadata call per property; make it lazy if large accounts are slow.
-        return [{"name": name, "table_key": property_id, "path": [name], "metadata": self._leaf_metadata(name)}
+        return [{"name": name, "table_key": property_id, "path": [name], "metadata": {"query_model": "semantic"}}
                 for name, property_id in properties if needle in name.casefold()]
+
+    def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        return [{**item, "metadata": self._leaf_metadata(item["name"])} for item in self.list_namespace(table_filter)]
+
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        self._fields_cache.pop(table["table_key"], None)
+        return self._leaf_metadata(table["name"])
 
     def get_metadata(self, path: list[str]) -> dict[str, Any]:
         return self._leaf_metadata(path[-1]) if path else {}

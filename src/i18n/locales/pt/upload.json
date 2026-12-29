@@ -23,8 +23,14 @@
       "moonBusy": "Olhando a lua…",
       "moonHint": "As fases da lua nos próximos dois meses"
     },
+    "quickActions": {
+      "space": "O que há neste espaço?",
+      "spacePrompt": "Faça um breve resumo deste espaço e do que posso explorar aqui.",
+      "summary": "Listar dados",
+      "householdIncome": "Demonstração: rendimento familiar"
+    },
     "sessionStart": {
-      "list": "Mostre o que há nas minhas fontes conectadas",
+      "summary": "Ajude-me a resumir os dados que liguei",
       "scheduledWorkflow": "Quero criar um fluxo de trabalho recorrente que gere relatórios",
       "workflow": "Quero criar um fluxo de trabalho reutilizável que gere relatórios",
       "connect": "Guie-me para conectar uma nova fonte de dados",
@@ -97,7 +103,7 @@
       "connectPrompt": "A que origens de dados me posso ligar e o que preciso para cada uma?",
       "mcpPrompt": "Que ferramentas poderia adicionar através do MCP e o que me permitiria fazer cada uma?",
       "workflowPrompt": "Transforme “{{session}}” num fluxo de trabalho que eu possa executar de novo.",
-      "createPrompt": "Crie um painel do rendimento das famílias dos EUA por estado a partir dos conjuntos de dados de exemplo.",
+      "createPrompt": "Com o exemplo US Income, mostre na tela um gráfico de barras da percentagem nacional de famílias por faixa de rendimento, ponderada pelo número de famílias de cada estado, e um mapa da percentagem de famílias com rendimento inferior a 50 000 dólares por estado.",
       "sourcesPrompt": "Que dados existem nas minhas origens ligadas e o que poderia aprender ao combiná-los?",
       "historyPrompt": "O que descobri em “{{session}}” e o que devo ver a seguir?",
       "browserPrompt": "Procure as temperaturas globais deste ano e mostre num gráfico como se comparam com anos anteriores.",

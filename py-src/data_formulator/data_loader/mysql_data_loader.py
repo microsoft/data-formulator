@@ -283,12 +283,16 @@ class MySQLDataLoader(ExternalDataLoader):
             query, relation=relation, dialect=probe_utils.MYSQL, execute=execute,
         )
 
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            return self._list_tables(table_filter, strict=True)
+
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         """List available tables from MySQL database."""
         with self._lock:
             return self._list_tables(table_filter)
     
-    def _list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+    def _list_tables(self, table_filter: str | None = None, *, strict: bool = False) -> list[dict[str, Any]]:
         """List tables from MySQL database(s) within pinned scope.
 
         Only queries information_schema in batch; does NOT run per-table
@@ -358,6 +362,8 @@ class MySQLDataLoader(ExternalDataLoader):
             return results
 
         except Exception as e:
+            if strict:
+                raise
             logger.error(f"Error listing tables: {e}")
             return []
 

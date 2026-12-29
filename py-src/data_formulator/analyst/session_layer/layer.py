@@ -920,7 +920,7 @@ class SessionLayer:
             node = focus.get("draftId")
         return path, node
 
-    def index(self) -> str:
+    def index(self, *, include_sources: bool = True) -> str:
         """The session index: every item once, ``- `path` description #version``, with focus and flags."""
         workspace = self.state["activeWorkspace"] or {}
         lines = [f"# Session: {workspace.get('displayName') or 'untitled'}", ""]
@@ -1024,13 +1024,15 @@ class SessionLayer:
 
         try:
             from data_formulator.data_connector import list_available_connector_ids
-            connected = list_available_connector_ids()
+            connected = list_available_connector_ids(connect=False) if include_sources else []
         except Exception:
             connected = []
         if connected:
-            # Sources the user connected, beyond this session: searchable for more data.
+            from data_formulator.analyst.session_sources import Sources
+            sources = Sources(self.workspace)
+            entries = [sources.index_entry(source_id) for source_id in connected[:12]]
             lines.extend([f"## Connected data sources ({len(connected)})",
-                          "Catalogs under sources:// (search covers them; list_files sources:// to browse): " + ", ".join(connected[:12])
+                          "Catalogs under sources:// (search covers them; list_files sources:// to browse): " + ", ".join(entries)
                           + (f" (+{len(connected) - 12} more)" if len(connected) > 12 else ""), ""])
         if self.workspace is not None:
             try:
@@ -1080,7 +1082,8 @@ class SessionLayer:
 
     def changes(self, previous: dict[str, str], *, always_focus: bool = False) -> str:
         """``[SESSION CHANGES]`` since ``previous`` (versions from earlier index and changes messages)."""
-        self.index()
+        # The connector inventory has no session version tags.
+        self.index(include_sources=False)
         current = self.versions
         lines = []
         focus = current.get("@focus")

@@ -16,6 +16,7 @@ Covers:
 """
 from __future__ import annotations
 
+import json
 import os
 import textwrap
 from pathlib import Path
@@ -305,22 +306,56 @@ class TestAutoConnect:
             assert self._status(connector)[0] is False
             assert test_connection.call_count == attempts
 
-    def test_background_auto_connect_does_not_block_and_use_waits_for_it(self):
-        import threading
+    def test_overlapping_checks_share_one_failed_retry_sequence(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
         from data_formulator.data_connector import _connector_connection_status
+
         connector = DataConnector.from_loader(_StubLoader, "stub", default_params={"host": "h"})
         connector._auto_connect = True
-        release, calls = threading.Event(), []
-        with patch.object(_StubLoader, "test_connection", side_effect=lambda: calls.append(1) or release.wait(5)), \
+        ready = Barrier(2)
+        reconnect = connector._try_ambient_reconnect
+
+        def simultaneous(identity):
+            ready.wait(timeout=5)
+            return reconnect(identity)
+
+        with patch.object(connector, "_try_ambient_reconnect", side_effect=simultaneous), \
+                patch.object(connector, "_ambient_reconnect_attempts", return_value=None) as attempts, \
+                patch.object(connector, "has_stored_credentials", return_value=False), \
+                patch("data_formulator.datalake.connector_preferences.connector_is_enabled", return_value=True), \
+                patch("data_formulator.datalake.workspace.get_user_home", return_value=Path("/nonexistent")), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            checks = [pool.submit(_connector_connection_status, connector, "user:alice") for _ in range(2)]
+            assert all(not check.result()[0] for check in checks)
+            attempts.assert_called_once_with("user:alice")
+
+    def test_agent_inventory_defers_auto_connect_but_live_check_reports_slow_source(self, monkeypatch):
+        from data_formulator import data_connector, error_handler
+        from data_formulator.analyst.session_layer import SessionLayer
+        connector = DataConnector.from_loader(_StubLoader, "stub", default_params={"host": "h"})
+        connector._auto_connect = True
+        monkeypatch.setattr(error_handler, "STREAM_STEP_SHOW_AFTER", 0)
+        monkeypatch.setattr(data_connector, "_RECONNECT_BACKOFF_BASE", 0)
+        statuses = []
+
+        def fail():
+            statuses.extend(error_handler.flush_stream_step())
+            return False
+
+        with flask.Flask(__name__).test_request_context(), \
+                patch.object(DataConnector, "_get_identity", return_value="user:alice"), \
+                patch.object(data_connector, "_visible_connector_items", return_value=[("stub", connector, True)]), \
+                patch.object(_StubLoader, "test_connection", side_effect=fail), \
                 patch("data_formulator.datalake.connector_preferences.connector_is_enabled", return_value=True), \
                 patch("data_formulator.datalake.workspace.get_user_home", return_value=Path("/nonexistent")), \
                 patch.object(connector, "has_stored_credentials", return_value=False):
-            assert _connector_connection_status(connector, "user:alice", wait=False) == (True, False, False)
-            assert "user:alice" not in connector._loaders
-            threading.Timer(0.2, release.set).start()
-            loader = connector._try_ambient_reconnect("user:alice")
-        assert loader is connector._loaders["user:alice"]
-        assert len(calls) == 1  # the use joined the background connect instead of starting another
+            assert "stub" in SessionLayer({}).index()
+            assert not statuses
+            assert data_connector.list_available_connector_ids() == []
+        assert [json.loads(event) for event in statuses] == [
+            {"type": "status", "phase": "preparing", "step": "connecting", "name": connector._display_name}
+        ]
 
 # ==================================================================
 # Tests: _load_admin_specs (YAML + env priority)

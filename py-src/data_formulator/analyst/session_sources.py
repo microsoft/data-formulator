@@ -5,18 +5,22 @@ segments (a ``/`` inside a segment is written ``%2F``). A table's file is its me
 per line, so ``read_file`` offset/limit page them and ``search`` finds them; relationships; cached sample
 rows; and the ``source_id`` / ``table_key`` that ``probe_data`` and ``propose_data_operation`` take.
 
-Built from the per-user catalog cache. Listing, reading or searching a path under ``sources/`` first
-applies each named source's refresh policy (as the discovery tools did); a search over everything reads
-the cache only. Listings go one level at a time, like ``ls``: catalogs can hold thousands of tables.
+Broad searches read the cache only. Named listings and searches check the namespace clock;
+reading a known table checks its own inspection clock without enumerating the source.
 """
 
 from __future__ import annotations
 
 from data_formulator.analyst import names
+from data_formulator.datalake.catalog_cache import CatalogSnapshot, inspection_fresh, load_catalog_snapshot
+from data_formulator.datalake.catalog_refresh import catalog_refreshing, inspect_catalog_table
+from data_formulator.data_loader.external_data_loader import CatalogCachePolicy
+from data_formulator.error_handler import stream_step
 import fnmatch
 import json
 import logging
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +58,7 @@ class CatalogTable:
 
     @property
     def table_key(self) -> str:
-        return str(self.node.get("table_key") or "")
+        return str(self.node.get("table_key") or self.node.get("name") or "")
 
     @property
     def name(self) -> str:
@@ -67,7 +71,7 @@ def _column_line(column: dict[str, Any]) -> str:
 
 
 class Sources:
-    """The ``sources/`` folder of one run (``workspace.user_home`` holds the catalog cache)."""
+    """The ``sources/`` folder for one tool call (``workspace.user_home`` holds the catalog cache)."""
 
     def __init__(self, workspace: Any, layer: Any = None, *, enabled: bool = True):
         self.user_home = getattr(workspace, "user_home", None)
@@ -75,9 +79,12 @@ class Sources:
         # Callers without sources to show may turn it off.
         self.enabled = enabled
         self._catalogs: dict[str, list[CatalogTable]] = {}
+        self._snapshots: dict[str, CatalogSnapshot | None] = {}
+        self._policies: dict[str, CatalogCachePolicy] = {}
+        self._names: dict[str, str | None] = {}
         self._refreshed: set[str] = set()
+        self._errors: dict[str, str] = {}
         self._ids: list[str] | None = None
-        self._bootstrapped = False
 
     @property
     def available(self) -> bool:
@@ -85,102 +92,135 @@ class Sources:
 
     # -- sources ---------------------------------------------------------------
 
-    def bootstrap(self) -> None:
-        """Cache the catalog of each usable source that has none yet (zero-config sources such as the
-        sample datasets appear on first use); cached catalogs are read as they are."""
-        if self._bootstrapped or not self.available:
-            return
-        self._bootstrapped = True
-        try:
-            from data_formulator.data_connector import list_available_connector_ids, visible_admin_connector_ids
-            from data_formulator.datalake.catalog_cache import list_cached_sources
-            from data_formulator.datalake.catalog_refresh import ensure_catalog_freshness
-            from data_formulator.datalake.connector_preferences import connector_is_enabled
-            from data_formulator.data_operations.discovery import _source_is_discoverable
-            from data_formulator.error_handler import stream_step
-            cached = set(list_cached_sources(self.user_home))
-            for source_id in sorted((visible_admin_connector_ids() | set(list_available_connector_ids())) - cached):
-                if connector_is_enabled(self.user_home, source_id) and _source_is_discoverable(source_id):
-                    with stream_step("indexing", self.display_name(source_id) or source_id):
-                        ensure_catalog_freshness(Path(self.user_home), source_id)
-        except Exception:
-            logger.debug("catalog bootstrap failed", exc_info=True)
-        self._ids = None
+    @cached_property
+    def _connected(self) -> set[str]:
+        from data_formulator.data_connector import list_available_connector_ids
+        return set(list_available_connector_ids(connect=False))
+
+    def _policy(self, source_id: str) -> CatalogCachePolicy:
+        if source_id not in self._policies:
+            from data_formulator.data_connector import _resolve_connector_with_key
+            from data_formulator.errors import AppError
+            try:
+                _, connector = _resolve_connector_with_key({"connector_id": source_id})
+                self._names[source_id] = getattr(connector, "_display_name", None)
+                policy = connector._loader_class.catalog_cache_policy()
+            except (AppError, AttributeError):
+                # Offline workspaces can have a catalog without a registered loader.
+                policy = CatalogCachePolicy()
+            self._policies[source_id] = policy
+        return self._policies[source_id]
+
+    def _snapshot(self, source_id: str) -> CatalogSnapshot | None:
+        if source_id not in self._snapshots:
+            policy = self._policy(source_id)
+            self._snapshots[source_id] = load_catalog_snapshot(
+                self.user_home, source_id, listing_ttl_seconds=policy.listing_ttl_seconds,
+                metadata_ttl_seconds=policy.metadata_ttl_seconds)
+        return self._snapshots[source_id]
+
+    def index_entry(self, source_id: str) -> str:
+        if not self.available:
+            return source_id
+        snapshot = self._snapshot(source_id)
+        status = self._status(snapshot)
+        if catalog_refreshing(self.user_home, source_id):
+            status += ", refreshing"
+        if snapshot is None:
+            return f"{source_id} ({status})"
+        count = len(snapshot.tables)
+        return (f"{source_id} ({count} {'table' if count == 1 else 'tables'}, indexed "
+                f"{snapshot.listing_refreshed_at or 'unknown'}, {status})")
+
+    @staticmethod
+    def _status(snapshot: CatalogSnapshot | None) -> str:
+        if snapshot is None:
+            return "not indexed"
+        if snapshot.refresh_status == "failed":
+            return "last refresh failed"
+        if snapshot.listing_freshness != "fresh":
+            return f"listing {snapshot.listing_freshness}"
+        if snapshot.refresh_status == "partial":
+            return "partial listing"
+        return "fresh"
 
     def source_ids(self, *, connected: bool = False) -> list[str]:
         """Cached, enabled and discoverable sources; with ``connected``, also connected sources not cached yet."""
         if not self.available:
             return []
-        self.bootstrap()
         if self._ids is None:
+            from flask import has_request_context
             from data_formulator.data_operations.discovery import _source_is_discoverable
             from data_formulator.datalake.catalog_cache import list_cached_sources
             from data_formulator.datalake.connector_preferences import connector_is_enabled
-            try:
-                cached = list_cached_sources(self.user_home)
-            except Exception:
-                cached = []
+            # The request inventory already checks identity, visibility and preferences.
+            # Avoid deserializing every catalog just to check a single source.
+            if has_request_context():
+                self._ids = sorted(self._connected)
+                return list(self._ids)
+            cached = list_cached_sources(self.user_home)
             self._ids = sorted(source_id for source_id in cached
                                if connector_is_enabled(self.user_home, source_id) and _source_is_discoverable(source_id))
         ids = list(self._ids)
         if connected:
-            try:
-                from data_formulator.data_connector import list_available_connector_ids
-                ids += sorted(set(list_available_connector_ids()) - set(ids))
-            except Exception:
-                pass
+            ids += sorted(self._connected - set(ids))
         return ids
 
     def display_name(self, source_id: str) -> str | None:
-        try:
-            from data_formulator.data_connector import _resolve_connector_with_key
-            _, connector = _resolve_connector_with_key({"connector_id": source_id})
-            name = getattr(connector, "_display_name", None)
-            return name if name and name != source_id else None
-        except Exception:
-            return None
+        self._policy(source_id)
+        name = self._names.get(source_id)
+        return name if name and name != source_id else None
 
     def refresh(self, source_ids: list[str]) -> None:
-        """Apply each source's refresh policy once per run, bootstrapping a connected source's first catalog."""
-        from data_formulator.datalake.catalog_cache import list_cached_sources
+        """Apply each named source's listing policy once per tool call."""
         from data_formulator.datalake.catalog_refresh import ensure_catalog_freshness
         for source_id in source_ids:
             if source_id in self._refreshed or not self.available:
                 continue
+            if source_id not in self.source_ids(connected=True):
+                continue
             self._refreshed.add(source_id)
             try:
-                if source_id not in set(list_cached_sources(self.user_home)):
+                cached = self._snapshot(source_id) is not None
+                if not cached:
                     from data_formulator.data_connector import resolve_live_loader
                     resolve_live_loader(source_id)
-                ensure_catalog_freshness(Path(self.user_home), source_id)
+                with stream_step("indexing", self.display_name(source_id) or source_id):
+                    snapshot = ensure_catalog_freshness(
+                        Path(self.user_home), source_id, reconnect_if_stale=cached and source_id in self._connected,
+                        wait=True)
+            except TimeoutError:
+                self._errors[source_id] = "namespace refresh timed out; using cached information"
+                continue
             except Exception:
                 logger.debug("catalog refresh failed for %s", source_id, exc_info=True)
+                self._errors[source_id] = "namespace refresh failed; using cached information"
+                continue
+            self._snapshots[source_id] = snapshot
+            if snapshot is None:
+                self._errors[source_id] = "no index available after refresh"
+            if snapshot is not None and self._ids is not None and source_id not in self._ids:
+                self._ids.append(source_id)
+                self._ids.sort()
             self._catalogs.pop(source_id, None)
-            self._ids = None
 
     def refresh_named(self, paths: list[str]) -> None:
-        """Refresh the sources a set of paths names (``sources/`` alone names every source)."""
+        """Only a specific source path opts into namespace refresh."""
         named: list[str] = []
         for path in paths:
             path = names.canonical(path)
             if not path.startswith(ROOT):
                 continue
             first = path[len(ROOT):].split("/", 1)[0]
-            if not first or any(char in first for char in "*?["):
-                named += self.source_ids(connected=True)
-            else:
+            if first and not any(char in first for char in "*?["):
                 named.append(unescape(first))
         self.refresh(list(dict.fromkeys(named)))
 
     def catalog(self, source_id: str) -> list[CatalogTable]:
         if source_id not in self._catalogs:
-            from data_formulator.datalake.catalog_cache import load_catalog
-            try:
-                nodes = load_catalog(Path(self.user_home), source_id) or []
-            except Exception:
-                nodes = []
+            snapshot = self._snapshot(source_id)
             tables = []
-            for node in nodes:
+            for node in (snapshot.tables if snapshot else []):
                 segments = [str(segment) for segment in node.get("path") or []] or [str(node.get("name") or "")]
                 if segments[-1]:
                     tables.append(CatalogTable(source_id, segments, node))
@@ -231,6 +271,7 @@ class Sources:
                 for name, count in sorted(folders.items(), key=lambda item: item[0].lower())] + items
 
     def _source_item(self, source_id: str) -> dict[str, Any]:
+        snapshot = self._snapshot(source_id)
         tables = self.catalog(source_id) if source_id in self.source_ids() else []
         name = self.display_name(source_id)
         examples: list[str] = []
@@ -242,8 +283,11 @@ class Sources:
             examples = names[:SOURCE_EXAMPLES] + ([f"… {len(names) - SOURCE_EXAMPLES} more"]
                                                   if len(names) > SOURCE_EXAMPLES else [])
         else:
-            detail = "connected; catalog not cached yet (listing it fetches the catalog)"
+            detail = "0 tables" if snapshot else "not indexed; list this source or use refresh_catalog"
         return {"path": ROOT + escape(source_id) + "/", **({"name": name} if name else {}), "kind": "source",
+                "catalog_status": self._status(snapshot),
+                "refreshing": catalog_refreshing(self.user_home, source_id),
+                **({"indexed_at": snapshot.listing_refreshed_at} if snapshot else {}),
                 "detail": detail, **({"top_level": examples} if examples else {})}
 
     def _table_item(self, table: CatalogTable) -> dict[str, Any]:
@@ -273,8 +317,10 @@ class Sources:
 
     def view(self, path: str) -> str:
         """A table's metadata view; raises ``FileNotFoundError``, or ``ValueError`` for a folder."""
-        self.refresh_named([path])
         table = self.table(path)
+        if table is None:
+            self.refresh_named([path])
+            table = self.table(path)
         if table is None:
             source_id, segments = self._parse(path)
             if source_id in self.source_ids() and any(
@@ -286,17 +332,20 @@ class Sources:
     def _render(self, table: CatalogTable) -> str:
         from data_formulator.data_connector import get_query_capabilities
         metadata = dict(table.metadata)
-        status = metadata.get("source_metadata_status", "not_synced")
-        if not metadata.get("columns"):
-            # Columns never synced (a cluster-wide browse skips per-table schemas): fetch them live, uncached.
+        ttl = self._policy(table.source_id).metadata_ttl_seconds
+        status = f"cached (inspected {table.node.get('inspected_at')})"
+        if metadata.get("artifact_kind") == "file":
+            status = "file listing"
+        elif not inspection_fresh(table.node, ttl):
+            from data_formulator.data_loader.connector_errors import classify_connector_error
             try:
-                from data_formulator.agents.context import _fetch_live_metadata
-                live = _fetch_live_metadata(table.source_id, table.segments)
-            except Exception:
-                live = None
-            if live and live.get("columns"):
-                metadata.update(live)
-                status = "live (fetched from the source; not cached)"
+                with stream_step("indexing", table.name):
+                    table.node = inspect_catalog_table(self.user_home, table.source_id, table.node, ttl)
+                metadata = table.metadata
+                status = f"inspected {table.node['inspected_at']}"
+            except Exception as exc:
+                reason = classify_connector_error(exc, operation="catalog").message
+                status = f"unverified (inspection failed: {reason}); cached details may be stale"
         source_name = self.display_name(table.source_id)
         lines = [f"# {table.name}",
                  f"Table in {source_name + ' (' + table.source_id + ')' if source_name else table.source_id}"
@@ -304,6 +353,8 @@ class Sources:
                  f"source_id: {table.source_id}",
                  f"table_key: {table.table_key}",
                  f"metadata: {status}"]
+        if note := self.coverage_note([table.path]):
+            lines.append(note)
         for field in ("schema", "database", "row_count"):
             if metadata.get(field) is not None:
                 lines.append(f"{field}: {metadata[field]}")
@@ -361,6 +412,25 @@ class Sources:
 
     # -- search ----------------------------------------------------------------
 
+    def coverage_note(self, paths: list[str]) -> str:
+        """A miss only covers the catalog versions actually searched."""
+        scopes = [names.canonical(path)[len(ROOT):].split("/", 1)[0] for path in paths
+                  if isinstance(path, str) and names.root_of(path) == "sources"]
+        gaps = []
+        for source_id in self.source_ids(connected=True):
+            if scopes and not any(not scope or fnmatch.fnmatch(escape(source_id), scope) for scope in scopes):
+                continue
+            snapshot = self._snapshot(source_id)
+            status = self._errors.get(source_id) or self._status(snapshot)
+            if catalog_refreshing(self.user_home, source_id):
+                status += ", refreshing"
+            if status != "fresh":
+                gaps.append(f"{source_id} ({status})")
+        if not gaps:
+            return ""
+        more = f", +{len(gaps) - 12} more" if len(gaps) > 12 else ""
+        return "Catalog coverage may be incomplete: " + ", ".join(gaps[:12]) + more + "."
+
     def search_sections(self, matcher: Any, scopes: list[str], max_results: int) -> tuple[list[Any], int]:
         """Catalog tables whose name, description or columns match: (sections, tables not shown)."""
         from data_formulator.analyst.session_fs import Section, _selected
@@ -369,6 +439,9 @@ class Sources:
             self.refresh_named(named)
         found = []
         for source_id in self.source_ids():
+            if named and not any(fnmatch.fnmatch(escape(source_id), scope[len(ROOT):].split("/", 1)[0] or "*")
+                                 for scope in named):
+                continue
             for table in self.catalog(source_id):
                 if named and not _selected(table.path, named):
                     continue
@@ -382,7 +455,8 @@ class Sources:
     def _section(self, table: CatalogTable, matcher: Any, section_class: Any) -> Any:
         metadata = table.metadata
         matched_in: list[str] = []
-        name_hit = matcher.matches(table.name) or matcher.matches(" ".join(table.segments))
+        name_hit = (matcher.matches(table.name) or matcher.matches(" ".join(table.segments))
+                    or (metadata.get("display_name") and matcher.matches(str(metadata["display_name"]))))
         if name_hit:
             matched_in.append("name")
         lines: list[tuple[str, str]] = []
@@ -398,7 +472,8 @@ class Sources:
             return None
         source_name = self.display_name(table.source_id)
         detail = self._table_item(table).get("detail")
-        header = (f"## {table.path}" + (f' "{table.name}"' if table.name != table.segments[-1] else "")
+        title = " ".join(str(metadata.get("display_name") or table.name).split())
+        header = (f"## {table.path}" + (f' "{title}"' if title != table.segments[-1] else "")
                   + f" — table in {source_name or table.source_id}" + (f", {detail}" if detail else ""))
         # Matched in already counts every hit; a few lines are shown, the rest is one read_file away.
         shown = lines[:SEARCH_LINES_PER_TABLE]

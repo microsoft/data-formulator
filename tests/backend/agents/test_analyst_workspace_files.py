@@ -1083,5 +1083,5 @@ def test_index_lists_connected_sources_for_discovery(monkeypatch):
     import data_formulator.data_connector as data_connector
     from data_formulator.analyst.session_layer import SessionLayer
 
-    monkeypatch.setattr(data_connector, "list_available_connector_ids", lambda: ["powerbi:sales", "kusto:logs"])
+    monkeypatch.setattr(data_connector, "list_available_connector_ids", lambda *, connect: ["powerbi:sales", "kusto:logs"])
     assert "Catalogs under sources:// (search covers them; list_files sources:// to browse): powerbi:sales, kusto:logs" in SessionLayer({}).index()

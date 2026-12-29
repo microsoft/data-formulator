@@ -234,6 +234,15 @@ class SampleDatasetsLoader(ExternalDataLoader):
                 })
         return results
 
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        resolved = self._resolve(table["name"])
+        if not resolved:
+            return {}
+        dataset, item, _ = resolved
+        columns, rows, count = self._preview(item, (item.get("format") or "json").lower())
+        return {"columns": columns, "sample_rows": rows, "row_count": count,
+                "description": dataset.get("description", "")}
+
     def get_column_types(self, source_table: str) -> dict[str, Any]:
         resolved = self._resolve(source_table)
         if not resolved:

@@ -453,13 +453,20 @@
     "type": "function",
     "function": {
       "name": "refresh_catalog",
-      "description": "Re-read one connected source's catalog and update sources://<source_id>/; reports tables added or removed. Call it without asking the user when a requested table or field is missing from the cached catalog or a listed table fails to load as missing or unreadable, then check again. Slow on large sources: at most once per source per turn.",
+      "description": "Verify a reported change or specific discrepancy even before cache expiry. With source_id alone, refresh table names, not schemas. Supply table_keys to refresh and return only those tables' schemas. Ordinary browsing and inspection already handle expiry.",
       "parameters": {
         "type": "object",
         "properties": {
           "source_id": {
             "type": "string",
             "description": "The source id, as in sources://<source_id>/."
+          },
+          "table_keys": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Exact table_key values from discovery. Omit for namespace only."
           }
         },
         "required": [
@@ -653,7 +660,7 @@
     "type": "function",
     "function": {
       "name": "show_source",
-      "description": "Put a connected source in the conversation as a card the user clicks to browse its catalog, preview tables and load them, as in the data dialog. Use it when the user asks what a source holds or to see its tables, and when pointing them to the table you recommend; not for lookups during analysis. The run continues: answer in text as usual.",
+      "description": "Add a card to the conversation so the user can browse a connected source, preview tables and load them. For a catalog overview, use list_files of sources:// instead. The run continues.",
       "parameters": {
         "type": "object",
         "properties": {

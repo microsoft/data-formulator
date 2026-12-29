@@ -81,6 +81,14 @@ def _last_dax(loader):
     return loader.requests[-1][3]["queries"][0]["query"]
 
 
+def test_namespace_does_not_query_models_until_inspected(pbi):
+    model, = pbi.list_namespace()
+    assert model["table_key"] == _DS and model["metadata"]["description"] == "Governed sales"
+    assert all(request[0] == "GET" for request in pbi.requests)
+    assert pbi.inspect_table(model)["columns"]
+    assert "INFO.VIEW" in _last_dax(pbi)
+
+
 def test_catalog_maps_model_to_semantic_fields(pbi):
     tables = pbi.list_tables()
     assert [(table["name"], table["table_key"]) for table in tables] == [("AdventureWorks Sales", _DS)]

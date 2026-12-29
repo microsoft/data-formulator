@@ -105,7 +105,7 @@ _BUILTIN_CATALOG_POLICIES: dict[str, CatalogCachePolicy] = {
     ),
     "local_folder": CatalogCachePolicy(
         listing_ttl_seconds=0,
-        metadata_ttl_seconds=0,
+        metadata_ttl_seconds=3_600,
         refresh_cost="local",
         automatic_refresh="while_connected",
         minimum_retry_seconds=5,
@@ -116,7 +116,7 @@ _BUILTIN_CATALOG_POLICIES: dict[str, CatalogCachePolicy] = {
             metadata_ttl_seconds=21_600,
             refresh_cost="cheap",
             automatic_refresh="while_connected",
-            automatic_refresh_kind="full",
+            automatic_refresh_kind="listing",
         )
         for key in ("mysql", "postgresql", "mssql", "clickhouse", "cube", "search_console", "google_analytics", "socrata")
     },

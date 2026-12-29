@@ -225,7 +225,9 @@ class SessionFiles:
         if (pattern or prefix).startswith(SOURCES):
             # Catalogs are listed one level at a time; a glob lists matching tables at any depth.
             found = self.sources.list(pattern or prefix) if self.sources.available else []
+            coverage = self.sources.coverage_note([pattern or prefix]) if (pattern or prefix) != SOURCES else ""
             return {"path": pattern or prefix, "count": len(found), "files": found[:MAX_LISTED],
+                    **({"note": coverage} if coverage else {}),
                     **({"truncated": True} if len(found) > MAX_LISTED else {})}
         named = (pattern or prefix).startswith(WORKFLOWS)
         listed = [entry for entry in self.entries(roots_of([pattern or prefix]))

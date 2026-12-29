@@ -224,14 +224,13 @@ STREAM_STEP_SHOW_AFTER = 1.0
 
 @contextmanager
 def stream_step(step: str, name: str = ""):
-    """Mark slow work the run is waiting on (``connecting`` / ``indexing`` a source ``name``) so the
+    """Mark slow work the run is waiting on (an action or a more specific source operation) so the
     stream can tell the user what it is waiting for (see :func:`flush_stream_step`). Code that cannot
     ``yield`` uses it; outside a request it does nothing."""
-    entry = {"step": step, "name": name, "since": time.monotonic(), "sent": False}
+    entry = {"step": step, "name": name, "since": time.monotonic()}
     try:
         with _stream_warnings_lock:
-            previous = getattr(g, "_stream_step", None)
-            g._stream_step = entry
+            g.setdefault("_stream_steps", []).append(entry)
     except RuntimeError:
         yield
         return
@@ -239,18 +238,22 @@ def stream_step(step: str, name: str = ""):
         yield
     finally:
         with _stream_warnings_lock:
-            if getattr(g, "_stream_step", None) is entry:
-                g._stream_step = previous
+            # Parallel inspections may finish in a different order than they started.
+            g._stream_steps.remove(entry)
 
 
 def flush_stream_step() -> list[str]:
-    """The current step as a ``status`` event, once, after it has run :data:`STREAM_STEP_SHOW_AFTER` seconds."""
+    """Report changes to the innermost slow step, returning to its parent or clearing it when done."""
     try:
         with _stream_warnings_lock:
-            entry = getattr(g, "_stream_step", None)
-            if not entry or entry["sent"] or time.monotonic() - entry["since"] < STREAM_STEP_SHOW_AFTER:
+            cutoff = time.monotonic() - STREAM_STEP_SHOW_AFTER
+            entry = next((step for step in reversed(getattr(g, "_stream_steps", ()))
+                          if step["since"] <= cutoff), None)
+            if entry is getattr(g, "_shown_stream_step", None):
                 return []
-            entry["sent"] = True
+            g._shown_stream_step = entry
+        if entry is None:
+            return [json.dumps({"type": "status", "phase": "step_finished"}) + "\n"]
         return [json.dumps({"type": "status", "phase": "preparing", "step": entry["step"], "name": entry["name"]},
                            ensure_ascii=False) + "\n"]
     except RuntimeError:

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -13,12 +14,14 @@ DEFAULT_PROBE_BUDGET = 20
 @dataclass
 class ProbeBudget:
     remaining: int = DEFAULT_PROBE_BUDGET
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
     def consume(self) -> bool:
-        if self.remaining <= 0:
-            return False
-        self.remaining -= 1
-        return True
+        with self._lock:
+            if self.remaining <= 0:
+                return False
+            self.remaining -= 1
+            return True
 
 
 @dataclass(frozen=True)
@@ -48,7 +51,7 @@ def _source_is_discoverable(source_id: str) -> bool:
     """Hide sources known to be disconnected; keep unknown status compatible."""
     try:
         from data_formulator.data_connector import connector_is_available
-        return connector_is_available(source_id) is not False
+        return connector_is_available(source_id, connect=False) is not False
     except Exception:
         logger.debug("Connector availability unavailable for %s", source_id, exc_info=True)
         return True
@@ -148,7 +151,8 @@ class DataDiscoveryService:
         except Exception as exc:
             return {"error": f"source '{source_id}' is not connected: {exc}"}
 
-        budget.consume()
+        if not budget.consume():
+            return {"error": guidance.exhausted}
         try:
             from data_formulator.data_loader.query_runtime import execute_source_query
             if query.get("native") is not None:
@@ -163,12 +167,16 @@ class DataDiscoveryService:
             message = info.reason if info.reason and not info.table_state else info.message
             user_home = getattr(self.workspace, "user_home", None)
             if info.table_state and user_home and note_table_outcome(
-                    Path(user_home), source_id, table_key, table_state=info.table_state, reason=info.reason) \
-                    and info.table_state == "missing":
-                message += " It was removed from the catalog."
+                    Path(user_home), source_id, table_key, table_state=info.table_state, reason=info.reason):
+                if info.table_state == "missing":
+                    message += " It was removed from the catalog."
+                elif info.table_state == "schema":
+                    message += " Cached columns were invalidated; read the table schema again."
             return {"error": f"probe failed: {message}"}
 
         if isinstance(result, dict) and "error" not in result:
+            from data_formulator.datalake.catalog_refresh import revalidate_after_read
+            revalidate_after_read(self.workspace, source_id)
             result.setdefault(
                 "note",
                 f"probe returns at most {PROBE_MAX_ROWS} rows for inspection; "

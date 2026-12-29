@@ -195,6 +195,10 @@ class CubeDataLoader(ExternalDataLoader):
             })
         return tables
 
+    def inspect_tables(self, table: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        # /meta returns all cube definitions in a single response.
+        return {item["table_key"]: item["metadata"] for item in self.list_tables()}
+
     def get_metadata(self, path: list[str]) -> dict[str, Any]:
         if not path:
             return {}

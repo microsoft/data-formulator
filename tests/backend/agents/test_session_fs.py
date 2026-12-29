@@ -395,6 +395,52 @@ def catalogs(workspace):
     return workspace
 
 
+def test_inventory_and_search_use_local_catalogs_and_flag_gaps(catalogs, monkeypatch):
+    from datetime import datetime, timezone
+    from data_formulator import data_connector
+    from data_formulator.datalake import catalog_cache, catalog_refresh
+
+    def inventory(*, connect):
+        assert not connect
+        return ["kusto:samples", "cold", "powerbi:sales"]
+
+    monkeypatch.setattr(data_connector, "list_available_connector_ids", inventory)
+    monkeypatch.setattr(data_connector, "resolve_live_loader", lambda *_: pytest.fail("unexpected connection"))
+    monkeypatch.setattr(catalog_refresh, "ensure_catalog_freshness", lambda *_: pytest.fail("unexpected indexing"))
+    monkeypatch.setattr(catalog_cache, "_utc_now", lambda: datetime(2020, 1, 1, tzinfo=timezone.utc))
+    catalog_cache.save_catalog(catalogs.user_home, "kusto:samples", [{"name": "old_table"}])
+    catalog_cache.record_catalog_refresh_failure(catalogs.user_home, "powerbi:sales", "failed")
+    monkeypatch.setattr(catalog_cache, "_utc_now", lambda: datetime(2020, 1, 3, tzinfo=timezone.utc))
+    index = SessionLayer({}, catalogs).index()
+    assert "indexed 2020-01-01" in index and "cold (not indexed)" in index
+    files = _files(catalogs)
+    root = {item["path"]: item for item in files.list("sources://")["files"]}
+    assert root["sources://kusto:samples/"]["catalog_status"] == "listing stale"
+    assert "old_table" in files.search("old_table")
+    miss = files.search("absent", path="sources://")
+    assert "kusto:samples (listing stale)" in miss and "cold (not indexed)" in miss
+    assert "powerbi:sales (last refresh failed)" in miss
+
+
+def test_only_a_named_uncached_source_connects_for_indexing(workspace, monkeypatch):
+    from data_formulator import data_connector
+    from data_formulator.datalake import catalog_cache, catalog_refresh
+
+    connected = []
+    monkeypatch.setattr(data_connector, "list_available_connector_ids", lambda *, connect: ["cold", "other"])
+    monkeypatch.setattr(data_connector, "resolve_live_loader", connected.append)
+
+    def index(home, source_id, *, reconnect_if_stale, wait):
+        assert wait and not reconnect_if_stale
+        catalog_cache.save_catalog(home, source_id, [{"name": "orders"}])
+        return catalog_cache.load_catalog_snapshot(home, source_id, listing_ttl_seconds=60, metadata_ttl_seconds=60)
+
+    monkeypatch.setattr(catalog_refresh, "ensure_catalog_freshness", index)
+    listed = _files(workspace).list("sources://cold/")
+    assert listed["files"][0]["path"] == "sources://cold/orders"
+    assert connected == ["cold"] and "note" not in listed
+
+
 def test_sources_list_one_level_with_escaped_segments_and_globs(catalogs) -> None:
     files = _files(catalogs)
     root = {item["path"]: item for item in files.list("sources://")["files"]}
@@ -426,6 +472,16 @@ def test_a_source_table_reads_as_lines_with_its_identity(catalogs) -> None:
         files.read_item({"path": "sources://kusto:samples/logs"})
     with pytest.raises(ValueError, match="does not exist"):
         files.read_item({"path": "sources://kusto:samples/Missing"})
+
+
+def test_search_names_a_dataset_matched_by_display_title_and_keeps_its_id(workspace):
+    from data_formulator.datalake.catalog_cache import save_catalog
+
+    save_catalog(workspace.user_home, "nyc", [{"name": "abcd-1234", "table_key": "abcd-1234",
+                                             "metadata": {"display_name": "Service requests"}}])
+    result = _files(workspace).search("requests", path="sources://")
+    assert '## sources://nyc/abcd-1234 "Service requests"' in result
+    assert "source_id nyc · table_key abcd-1234" in result
 
 
 def test_a_default_search_covers_catalogs_after_the_session(catalogs) -> None:

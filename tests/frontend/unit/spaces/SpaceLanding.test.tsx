@@ -91,10 +91,10 @@ describe('automatic landing tips', () => {
             advanceTip();
         }
         const copy = [...seen].join(' ');
-        expect(copy).toContain('connect to sources like PostgreSQL, Snowflake, or Power BI');
-        expect(copy).toContain('set up new MCP connections');
+        expect(copy).toContain('PostgreSQL');
+        expect(copy).toContain('MCP');
         expect(copy).toContain('Enable browser access');
-        expect(copy).not.toMatch(/workflow|terminal|collect and analyze data from interactive websites/i);
+        expect(copy).not.toMatch(/fresh data|schedule|terminal|interactive websites/i);
     });
 
     it('fills the composer without sending or replacing a draft', () => {
@@ -125,8 +125,8 @@ describe('automatic landing tips', () => {
         const first = tip().textContent;
         advanceTip();
         const pair = [first, tip().textContent].join(' ');
-        expect(pair).toContain('combine and analyze data across multiple sources');
-        expect(pair).not.toContain('connect to sources');
+        expect(pair).toContain('two sources');
+        expect(pair).not.toContain('PostgreSQL');
     });
 
     it.each([true, false])('offers one workflow tip alongside one creation tip (scheduling: %s)', canSchedule => {
@@ -141,8 +141,8 @@ describe('automatic landing tips', () => {
         const first = tip().textContent;
         advanceTip();
         const pair = [first, tip().textContent].join(' ');
-        expect(pair).toContain('dashboards, maps, reports');
-        expect(pair).toContain(canSchedule ? 'runs automatically on a schedule' : 'run on fresh data');
+        expect(pair).toContain('dashboard');
+        expect(pair).toContain(canSchedule ? 'Schedule a workflow' : 'on fresh data');
         advanceTip();
         expect(tip().textContent).toBe(first);
     });
@@ -162,6 +162,10 @@ describe('the landing chat in a space', () => {
         const next = () => fireEvent.click(screen.getByRole('button', { name: 'Next tip' }));
         // The chat keeps the screen's middle: the source rows are not under it.
         expect(screen.queryByRole('button', { name: 'Dataverse' })).toBeNull();
+        const overview = screen.getByRole('button', { name: 'What’s in this space?' });
+        fireEvent.click(overview);
+        expect(onStartChat).toHaveBeenCalledWith('Give me a brief overview of this space and what I can explore here.', [], []);
+        onStartChat.mockClear();
         expect(tip()).toBe('Try asking: Who pays for heritage?');
         next();
         expect(tip()).toBe('Tips: Your agent can draw maps.');
@@ -173,6 +177,7 @@ describe('the landing chat in a space', () => {
         rerender(landing('culture', ['Who pays for heritage?']));
         fireEvent.click(screen.getByRole('button', { name: 'Try' }));
         expect(screen.getByPlaceholderText('Ask about the data')).toHaveValue('Who pays for heritage?');
+        expect(overview).toBeDisabled();
         expect(onStartChat).not.toHaveBeenCalled();
     });
 
@@ -267,7 +272,7 @@ it('names the user’s latest session in the prompts about their own work', () =
         <LandingDataEntry onStartChat={vi.fn()} ensureActiveWorkspace={vi.fn()} onSelectConnector={vi.fn()} connectors={[]}
             tipContext={{ recentSession: 'Gas prices', hasUserSources: false, canWorkflow: false, canSchedule: false }} />
     </Provider>);
-    if (!screen.getByRole('status').textContent!.includes('earlier sessions')) fireEvent.click(screen.getByRole('button', { name: 'Next tip' }));
+    if (!screen.getByRole('status').textContent!.includes('past session')) fireEvent.click(screen.getByRole('button', { name: 'Next tip' }));
     fireEvent.click(screen.getByRole('button', { name: 'Try' }));
     expect(screen.getByPlaceholderText('What would you like to explore?')).toHaveValue('What did I find in “Gas prices”, and what should I look at next?');
 });

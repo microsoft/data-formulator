@@ -136,13 +136,50 @@ const PathLink: FC<{ path: string; onOpenPath?: OpenSessionPath }> = ({ path, on
         onClick={open}>{path}</Link>;
 };
 
+/** Search records are plain text, including snippets from external sources. Never render them as markup. */
+const SearchOutput: FC<{ output: string; onOpenPath?: OpenSessionPath }> = ({ output, onOpenPath }) => {
+    const [summary, ...sections] = output.split(/\n\n(?=## [^\n]+\nMatched in: |… \d+ more connected-source|Catalog coverage|Column matches|Could not search:)|\n(?=… \([\d,]+ characters omitted\) …)/);
+    if (!sections.length) return <Box component="pre" sx={preSx}>{output}</Box>;
+    const count = summary.match(/^Search "[\s\S]*" \((?:regex|every word, any order)\): (\d+ items? match\.)$/)?.[1];
+    return <Box sx={{ px: 1, pb: 0.5, fontSize: '0.75rem', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+        <Box sx={{ color: 'text.secondary' }}>{count ?? summary}</Box>
+        {sections.map((section, index) => {
+            const [header, matched, ...lines] = section.split('\n');
+            const result = header.match(/^## (.+?)(?: "(.+)")? — (.+)$/);
+            if (!result || !matched?.startsWith('Matched in: ')) {
+                return <Box key={index} sx={{ py: 0.5, whiteSpace: 'pre-wrap', color: 'text.secondary' }}>{section}</Box>;
+            }
+            const [, path, title, kind] = result;
+            const identity = lines[0]?.startsWith('source_id ') ? lines.shift() : undefined;
+            const duplicate = identity === `source_id ${path.split('/')[2]} · table_key ${path.split('/').at(-1)}`;
+            const description = lines[0]?.startsWith('- description: ')
+                ? lines.shift()?.slice('- description: '.length).replace(/<\/?(?:a|b|i|em|strong|br|p)\b[^>]*(?:>|$)/gi, ' ').trim()
+                : undefined;
+            const name = path.split('/').at(-1) || path;
+            return <Box key={index} sx={{ my: 1, px: 1, py: 0.75, bgcolor: 'background.paper', borderRadius: 1 }}>
+                <Box sx={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 1 }}>
+                    <Box component="strong" sx={{ fontWeight: weight(600) }}>{title || name}</Box>
+                    <Box sx={{ fontSize: '0.6875rem', color: 'text.secondary' }}>{matched}</Box>
+                </Box>
+                {description && <Box sx={{ my: 0.25 }}>{description}</Box>}
+                {lines.length > 0 && <Box component="pre" sx={{ ...preSx, p: 0 }}>{lines.join('\n')}</Box>}
+                <Box sx={{ fontSize: '0.6875rem', color: 'text.secondary' }}>
+                    <PathLink path={path} onOpenPath={onOpenPath} /> · {kind}
+                    {identity && !duplicate && <Box>{identity}</Box>}
+                </Box>
+            </Box>;
+        })}
+    </Box>;
+};
+
 /** The text that came back, capped by the server; the note says how much was left out. */
-const Output: FC<{ call: ToolCall }> = ({ call }) => {
+const Output: FC<{ call: ToolCall; onOpenPath?: OpenSessionPath }> = ({ call, onOpenPath }) => {
     const { t } = useTranslation();
     const total = call.truncated?.output;
     return <>
         {call.output && <Section label={t('tool.output', { defaultValue: 'Output' })}>
-            <Box component="pre" sx={preSx}>{call.output}</Box>
+            {call.tool === 'search' ? <SearchOutput output={call.output} onOpenPath={onOpenPath} />
+                : <Box component="pre" sx={preSx}>{call.output}</Box>}
             {total && <Typography sx={{ px: 1, pb: 0.5, fontSize: '0.6875rem', color: 'text.disabled' }}>
                 {t('tool.outputTruncated', { defaultValue: 'Showing the start and end of {{size}} characters', size: total.toLocaleString() })}
             </Typography>}
@@ -168,15 +205,19 @@ export const CallDetails: FC<{ call: ToolCall; onOpenPath?: OpenSessionPath }> =
             return <>{pathList}<Output call={call} /></>;
         case 'search':
             return <>
-                <Section label={t('tool.query', { defaultValue: 'Query' })}>
-                    <Typography sx={{ px: 1, pb: 0.5, fontSize: '0.6875rem', fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
-                        {String(args.query ?? '')}
-                        {args.regex ? <Box component="span" sx={{ fontFamily: 'inherit', color: 'text.secondary' }}>
-                            {` (${t('tool.regex', { defaultValue: 'regular expression' })})`}</Box> : null}
-                    </Typography>
-                </Section>
-                {pathList && <Section label={t('tool.searchedIn', { defaultValue: 'Searched in' })}>{pathList}</Section>}
-                <Output call={call} />
+                <Box component="dl" sx={{ m: 0, px: 1, pt: 0.25, pb: 1, display: 'grid',
+                    gridTemplateColumns: 'fit-content(28%) minmax(0, 1fr)', gap: '4px 12px',
+                    fontSize: '0.75rem', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+                    {Object.entries(args).map(([key, value]) => <React.Fragment key={key}>
+                        <Box component="dt" sx={{ color: 'text.secondary' }}>{key}</Box>
+                        <Box component="dd" sx={{ m: 0, fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
+                            {key === 'path' && paths.length ? paths.map((path, i) =>
+                                <Box key={i}><PathLink path={path} onOpenPath={onOpenPath} /></Box>)
+                                : typeof value === 'string' ? value : JSON.stringify(value)}
+                        </Box>
+                    </React.Fragment>)}
+                </Box>
+                <Output call={call} onOpenPath={onOpenPath} />
             </>;
         case 'edit_file': {
             const replacements = Array.isArray(args.replacements) ? args.replacements as { old_text?: string; new_text?: string }[] : [];
@@ -245,7 +286,7 @@ const CallRow: FC<{ call: Call; onOpenPath?: OpenSessionPath }> = ({ call, onOpe
             <Typography component="span" sx={{ flex: 1, minWidth: 0, fontSize: '0.75rem', lineHeight: 1.5, fontStyle: open ? 'normal' : 'italic',
                 color: open ? 'text.primary' : 'inherit',
                 ...(open ? { overflowWrap: 'anywhere' } : { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }) }}>
-                {title}
+                {open && !isTerminal(call) && call.tool === 'search' ? call.tool : title}
             </Typography>
             <StatusIcon role="img" aria-label={statusLabel} sx={{ ...iconSx, color: failed ? 'error.main' : 'text.disabled' }} />
             <ChevronRightIcon sx={{ ...iconSx, transform: open ? 'rotate(90deg)' : undefined, transition: 'transform 0.15s' }} />

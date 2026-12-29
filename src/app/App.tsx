@@ -1379,6 +1379,10 @@ export const AppFC: FC<AppFCProps> = function AppFC(appProps) {
                     element: <DataFormulatorFC />,
                 },
                 {
+                    path: "dev/alt-main",
+                    element: <DataFormulatorFC previewDemoLanding />,
+                },
+                {
                     // The About page was removed; keep old links working.
                     path: "about",
                     element: <Navigate to={APP_PATH} replace />,

@@ -398,6 +398,12 @@ class MongoDBDataLoader(ExternalDataLoader):
             return conds[0]
         return {"$and": conds}
 
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        pinned = self.params.get("collection")
+        names = [pinned] if pinned else self.db.list_collection_names()
+        return [{"name": name, "path": [name], "metadata": {}} for name in names
+                if not table_filter or table_filter.lower() in name.lower()]
+
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         """
         List all collections

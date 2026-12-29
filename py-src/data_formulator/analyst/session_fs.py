@@ -681,12 +681,16 @@ def search(files: "SessionFiles", query: str, path: Any = None, regex: bool = Fa
             logger.debug("search skipped %s", entry.path, exc_info=True)
             errors.append(f"{entry.path}: {str(exc)[:160]}")
     more_tables = 0
+    coverage = ""
     sources = files.sources
     if sources.available and (not scopes or any(
             isinstance(scope, str) and names.root_of(scope) == "sources" for scope in scopes)):
         try:
             found, more_tables = sources.search_sections(matcher, scopes, max_results)
             sections += found
+            coverage = sources.coverage_note(scopes)
+            if sources.source_ids(connected=True):
+                coverage = (coverage + " Column matches cover cached schemas only.").strip()
         except Exception as exc:
             logger.debug("catalog search failed", exc_info=True)
             errors.append(f"sources://: {str(exc)[:160]}")
@@ -694,8 +698,12 @@ def search(files: "SessionFiles", query: str, path: Any = None, regex: bool = Fa
         where = ", ".join(scopes) if scopes else "the session and connected-source catalogs"
         how = ("the pattern must match a line or a table cell" if matcher.regex else
                "every word must appear in one row, line, name or description; try fewer or different words")
-        return f'No matches for "{matcher.query}" in {where} ({how}).' + (
-            "\nCould not search: " + "; ".join(errors) if errors else "")
+        out = [f'No matches for "{matcher.query}" in {where} ({how}).']
+        if coverage:
+            out.append(coverage)
+        if errors:
+            out.append("Could not search: " + "; ".join(errors))
+        return "\n".join(out)
 
     sections.sort(key=lambda section: section.order)
     # Share the row and line budget: small result sets get all of theirs first. Catalog tables
@@ -745,6 +753,8 @@ def search(files: "SessionFiles", query: str, path: Any = None, regex: bool = Fa
                 out.append(f"… {section.shown} of {section.count} shown")
     if more_tables:
         out += ["", f"… {more_tables} more connected-source tables match; search with path [\"sources://\"] to see them."]
+    if coverage:
+        out += ["", coverage]
     if errors:
         out += ["", "Could not search: " + "; ".join(errors[:5])]
     return "\n".join(out)

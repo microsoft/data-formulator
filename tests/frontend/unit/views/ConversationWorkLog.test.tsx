@@ -2,9 +2,29 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { ConversationWorkLog } from '../../../../src/views/ConversationWorkLog';
+import { CallDetails, ConversationWorkLog } from '../../../../src/views/ConversationWorkLog';
 
 describe('ConversationWorkLog', () => {
+    it('separates search hits, including older records with no display title and a truncated tail', () => {
+        render(<CallDetails call={{ id: 's', tool: 'search', status: 'completed', args: { query: '311|trees', regex: true },
+            output: [
+                'Search "311|trees" (regex): 35 items match.',
+                '## sources://nyc/abcd-1234 "Service requests" — table in NYC\nMatched in: name\nsource_id nyc · table_key abcd-1234',
+                '## sources://nyc/old — table in NYC\nMatched in: description\n- description: <b>Street trees</b>\n… (2,000 characters omitted) …\ntail',
+                'Column matches cover cached schemas only.',
+            ].join('\n\n') }} />);
+        expect(screen.getAllByText(/311\|trees/)).toHaveLength(1);
+        expect(screen.getByText('35 items match.')).toBeVisible();
+        expect(screen.getByText('Service requests')).toBeVisible();
+        expect(screen.getByText('regex').nextElementSibling).toHaveTextContent('true');
+        expect(screen.getByText('Output')).toBeVisible();
+        expect(screen.getByText('sources://nyc/abcd-1234')).toBeVisible();
+        expect(screen.getByText('old')).toBeVisible();
+        expect(screen.getByText('Street trees')).toBeVisible();
+        expect(screen.getByText(/characters omitted/)).toHaveTextContent('tail');
+        expect(screen.getByText(/cached schemas only/)).toBeVisible();
+    });
+
     it('shows thoughts as text and each call as its own box that opens its code and output', () => {
         render(<ConversationWorkLog turn={{ kind: 'text', id: 'step', displayId: 'step', textKind: 'explain', content: 'Done.',
             parentNodeId: 'root', createdAt: 1,
@@ -92,7 +112,7 @@ describe('ConversationWorkLog', () => {
                     args: { path: 'session/reports/r.md', replacements: [{ old_text: 'Old line', new_text: 'New line' }] } }],
         } as any} />);
         fireEvent.click(screen.getByRole('button', { name: /Searching the session/ }));
-        expect(screen.getByText('Query')).toBeInTheDocument();
+        expect(screen.getByText('query').nextElementSibling).toHaveTextContent('completion rural');
         expect(screen.getByText('completion rural')).toBeInTheDocument();
         expect(screen.getByText('1 item match')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: /session\/reports\/r.md/ }));

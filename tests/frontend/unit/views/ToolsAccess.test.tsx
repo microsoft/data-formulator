@@ -45,7 +45,7 @@ const open = (config: Record<string, unknown> = {}) => {
 beforeEach(() => vi.mocked(apiRequest).mockReset());
 
 it.each([
-    ['MCP connections', /^Tools$/],
+    ['MCP server', /^Tools$/],
     ['terminal access', /Tools.*Terminal/],
     ['browser access', /Tools.*Browser/],
 ] as const)('opens settings from the %s tip without changing permissions', async (name, title) => {

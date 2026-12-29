@@ -3,7 +3,7 @@ import re
 from typing import Any
 import pyarrow as pa
 
-from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name
+from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, PartialListing, sanitize_table_name
 from data_formulator.data_loader import probe_utils
 
 from google.cloud import bigquery
@@ -77,6 +77,25 @@ class BigQueryDataLoader(ExternalDataLoader):
             )
         
         log.info(f"Successfully connected to BigQuery project: {self.project_id}")
+
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        results = []
+        datasets = list(self.client.list_datasets(max_results=50))
+        if len(datasets) == 50 or (not self.dataset_ids and len(datasets) > 10):
+            results = PartialListing()
+        for dataset in datasets if self.dataset_ids else datasets[:10]:
+            if self.dataset_ids and dataset.dataset_id not in self.dataset_ids:
+                continue
+            tables = list(self.client.list_tables(dataset.reference, max_results=20))
+            if len(tables) == 20:
+                results = PartialListing(results)
+            for table in tables:
+                if not table_filter or table_filter.lower() in table.table_id.lower():
+                    results.append({"name": f"{self.project_id}.{dataset.dataset_id}.{table.table_id}",
+                                    "path": [dataset.dataset_id, table.table_id], "metadata": {}})
+                    if len(results) == 100:
+                        return PartialListing(results)
+        return results
 
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         """List tables from BigQuery datasets"""

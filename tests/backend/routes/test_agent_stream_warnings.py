@@ -9,7 +9,7 @@ from threading import Event
 import flask
 
 from data_formulator.error_handler import collect_stream_warning
-from data_formulator.routes.agents import _cancellable_agent_stream
+from data_formulator.routes.agents import _cancellable_agent_stream, _with_warnings
 
 
 def test_a_warning_collected_during_a_long_wait_is_sent_at_the_next_heartbeat():
@@ -57,16 +57,54 @@ def test_a_cancelled_stream_calls_on_cancel_at_once_and_a_finished_one_does_not(
         assert list(finished) == ["done\n"] and cancelled == [False]
 
 
+def test_nested_source_work_returns_to_the_slow_action_then_clears(monkeypatch):
+    from data_formulator import error_handler
+
+    monkeypatch.setattr(error_handler, "STREAM_STEP_SHOW_AFTER", 0)
+
+    def events():
+        with error_handler.stream_step("action", "load_data"):
+            yield "first"
+            with error_handler.stream_step("connecting", "Lattice"):
+                yield "second"
+            yield "third"
+        yield "last"
+
+    with flask.Flask(__name__).test_request_context():
+        stream = list(_with_warnings(events()))
+    assert [json.loads(line).get("name", "cleared") for line in stream[::2]] == [
+        "load_data", "Lattice", "load_data", "cleared"]
+    assert json.loads(stream[-2])["phase"] == "step_finished"
+
+
+def test_completed_parallel_step_does_not_reappear(monkeypatch):
+    from data_formulator import error_handler
+
+    monkeypatch.setattr(error_handler, "STREAM_STEP_SHOW_AFTER", 0)
+    with flask.Flask(__name__).test_request_context():
+        first = error_handler.stream_step("connecting", "A")
+        first.__enter__()
+        with error_handler.stream_step("connecting", "B"):
+            first.__exit__(None, None, None)
+            assert json.loads(error_handler.flush_stream_step()[0])["name"] == "B"
+        assert json.loads(error_handler.flush_stream_step()[0])["phase"] == "step_finished"
+
+
 def test_a_slow_step_is_announced_once_and_a_quick_one_not_at_all():
-    from data_formulator.error_handler import stream_step
+    from data_formulator.data_loader.query_runtime import execute_source_query
 
     release = Event()
 
+    class Source:
+        DISPLAY_NAME = "Lattice"
+
+        def probe(self, slow):
+            if slow:
+                release.wait(5)
+
     def events():
-        with stream_step("connecting", "Quick source"):
-            pass
-        with stream_step("connecting", "Lattice"):
-            release.wait(5)
+        execute_source_query(Source(), "probe", False)
+        execute_source_query(Source(), "probe", True)
         yield json.dumps({"type": "completion"}) + "\n"
 
     with flask.Flask(__name__).test_request_context():
@@ -79,5 +117,5 @@ def test_a_slow_step_is_announced_once_and_a_quick_one_not_at_all():
             release.set()
             rest = [json.loads(line) for line in stream]
     statuses = [event for event in seen + rest if event["type"] == "status"]
-    assert statuses == [{"type": "status", "phase": "preparing", "step": "connecting", "name": "Lattice"}]
+    assert statuses == [{"type": "status", "phase": "preparing", "step": "querying", "name": "Lattice"}]
     assert rest[-1]["type"] == "completion"

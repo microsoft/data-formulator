@@ -4,7 +4,8 @@ import logging
 import json
 import os
 import threading
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,9 +16,11 @@ from flask import copy_current_request_context, has_request_context
 
 from data_formulator.datalake.catalog_cache import (
     CatalogSnapshot,
+    inspection_fresh,
     load_catalog_snapshot,
     record_catalog_refresh_failure,
     save_catalog,
+    update_table_metadata,
 )
 from data_formulator.data_loader.external_data_loader import CatalogCachePolicy
 from data_formulator.datalake.naming import safe_source_id
@@ -27,7 +30,62 @@ logger = logging.getLogger(__name__)
 
 _REFRESH_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="catalog-refresh")
 _REFRESH_LOCK = threading.Lock()
-_REFRESHING: set[tuple[str, str]] = set()
+_REFRESHING: dict[tuple[str, str], threading.Event] = {}
+_INSPECTIONS: dict[tuple[str, str, str], Future] = {}
+
+
+def list_namespace(loader, table_filter: str | None = None):
+    """Legacy loaders expose only list_tables."""
+    listing = loader.list_namespace if hasattr(type(loader), "list_namespace") else loader.list_tables
+    tables = listing(table_filter=table_filter) if table_filter else listing()
+    if hasattr(loader, "ensure_table_keys"):
+        loader.ensure_table_keys(tables)
+    return tables
+
+
+def inspect_catalog_table(root: Path, source_id: str, table: dict[str, Any], ttl: int | None,
+                          *, force: bool = False, loader=None) -> dict[str, Any]:
+    """Share concurrent inspections of the same table, never a different scope or identity."""
+    if not force and inspection_fresh(table, ttl):
+        return table
+    table_key = table.get("table_key") or table["name"]
+    key = (str(Path(root).resolve()), source_id, table_key)
+    with _REFRESH_LOCK:
+        pending = _INSPECTIONS.get(key)
+        if pending is None:
+            future = _INSPECTIONS[key] = Future()
+    if pending is not None:
+        return pending.result(timeout=_RESYNC_WAIT_SECONDS)
+    try:
+        if loader is None:
+            from data_formulator.data_connector import resolve_live_loader
+            loader = resolve_live_loader(source_id)
+        if hasattr(type(loader), "inspect_tables"):
+            updates = loader.inspect_tables({**table, "table_key": table_key})
+        else:
+            updates = {table_key: loader.get_metadata(table.get("path") or [table["name"]])}
+        changed = update_table_metadata(root, source_id, updates)
+        if table_key not in changed:
+            raise ValueError("No complete schema could be verified for this table in the current catalog.")
+        future.set_result(changed[table_key])
+        return changed[table_key]
+    except BaseException as exc:
+        future.set_exception(exc)
+        raise
+    finally:
+        with _REFRESH_LOCK:
+            del _INSPECTIONS[key]
+
+
+def catalog_refreshing(root: Path | str, source_id: str) -> bool:
+    key = (str(Path(root).resolve()), source_id)
+    with _REFRESH_LOCK:
+        return key in _REFRESHING
+
+
+def _finish_refresh(key: tuple[str, str]) -> None:
+    with _REFRESH_LOCK:
+        _REFRESHING.pop(key).set()
 
 
 def _discovery_paths(root: Path | str, source_id: str) -> tuple[Path, Path]:
@@ -92,11 +150,10 @@ def start_catalog_discovery(root: Path | str, source_id: str, loader: Any) -> di
             try:
                 check_cancelled()
                 loader.progress_callback = progress
-                tables = loader.list_tables()
-                loader.ensure_table_keys(tables)
+                tables = list_namespace(loader)
                 with FileLock(path.with_suffix(".state.lock"), timeout=10):
                     check_cancelled()
-                    save_catalog(root, source_id, tables, refresh_kind="listing")
+                    save_catalog(root, source_id, tables, refresh_kind="listing", strict=True)
                     from data_formulator.datalake.catalog_cache import _load_catalog_raw
                     if _load_catalog_raw(root, source_id) is None:
                         raise OSError("Catalog could not be saved")
@@ -144,18 +201,11 @@ def _refresh_catalog(
     policy: CatalogCachePolicy,
 ) -> None:
     try:
-        if policy.automatic_refresh_kind == "full":
-            tables = loader.sync_catalog_metadata()
-        else:
-            tables = loader.list_tables()
-        if hasattr(loader, "ensure_table_keys"):
-            loader.ensure_table_keys(tables)
-        save_catalog(
-            workspace_root,
-            source_id,
-            tables,
-            refresh_kind=policy.automatic_refresh_kind,
-        )
+        if loader is None:
+            from data_formulator.data_connector import resolve_live_loader
+            loader = resolve_live_loader(source_id)
+        tables = list_namespace(loader)
+        save_catalog(workspace_root, source_id, tables, refresh_kind="listing", strict=True)
     except Exception as exc:
         record_catalog_refresh_failure(workspace_root, source_id, str(exc))
         logger.debug("Automatic catalog refresh failed for %s", source_id, exc_info=True)
@@ -171,15 +221,18 @@ def _complete_refresh(
     try:
         _refresh_catalog(workspace_root, source_id, loader, policy)
     finally:
-        with _REFRESH_LOCK:
-            _REFRESHING.discard(key)
+        _finish_refresh(key)
 
 
 def ensure_catalog_freshness(
     workspace_root: Path | str,
     source_id: str,
+    *,
+    reconnect_if_stale: bool = False,
+    cached_only: bool = False,
+    wait: bool = False,
 ) -> CatalogSnapshot | None:
-    """Return the current snapshot and safely refresh it when policy permits."""
+    """Targeted discovery waits for a listing. Opportunistic revalidation never blocks a query."""
     from data_formulator.data_connector import resolve_catalog_refresh_target
 
     root = Path(workspace_root)
@@ -197,7 +250,7 @@ def ensure_catalog_freshness(
         policy = loader_class.catalog_cache_policy()
         # A free listing is built in memory (the built-in samples), so it is
         # re-listed on every read: a cached copy would outlive config changes.
-        if policy.refresh_cost == "free" and loader is not None:
+        if policy.refresh_cost == "free" and loader is not None and not cached_only:
             _refresh_catalog(root, source_id, loader, policy)
             return load_catalog_snapshot(
                 root,
@@ -217,40 +270,27 @@ def ensure_catalog_freshness(
         listing_ttl_seconds=policy.listing_ttl_seconds,
         metadata_ttl_seconds=policy.metadata_ttl_seconds,
     )
-    may_refresh = (
-        loader is not None
-        and policy.automatic_refresh != "never"
-        and (
-            policy.automatic_refresh == "always"
-            or policy.automatic_refresh == "while_connected"
-        )
-    )
-    if not may_refresh:
+    if (policy.automatic_refresh == "never" and (snapshot is not None or not wait)) or (cached_only and snapshot is None):
         return snapshot
-
-    target_freshness = (
-        snapshot.metadata_freshness
-        if snapshot is not None and policy.automatic_refresh_kind == "full"
-        else snapshot.listing_freshness if snapshot is not None else "unknown"
-    )
-    should_refresh = (
-        snapshot is None
-        or (
-            target_freshness != "fresh"
-            and _retry_allowed(snapshot, policy)
-        )
-    )
-    if not should_refresh:
+    if loader is None and not (reconnect_if_stale and snapshot is not None):
         return snapshot
+    if snapshot is not None:
+        if snapshot.listing_freshness == "fresh" or not _retry_allowed(snapshot, policy):
+            return snapshot
 
     key = (str(root.resolve()), source_id)
     with _REFRESH_LOCK:
-        if key in _REFRESHING:
-            return snapshot
-        _REFRESHING.add(key)
+        running = _REFRESHING.get(key)
+        if running is None:
+            _REFRESHING[key] = threading.Event()
 
-    if snapshot is None:
-        _complete_refresh(key, root, source_id, loader, policy)
+    if running is not None and not wait:
+        return snapshot
+    if wait or snapshot is None:
+        if running is None:
+            _complete_refresh(key, root, source_id, loader, policy)
+        elif not running.wait(_RESYNC_WAIT_SECONDS):
+            raise TimeoutError("Catalog listing is still refreshing.")
         return load_catalog_snapshot(
             root,
             source_id,
@@ -258,56 +298,64 @@ def ensure_catalog_freshness(
             metadata_ttl_seconds=policy.metadata_ttl_seconds,
         )
 
-    _REFRESH_EXECUTOR.submit(
-        _complete_refresh,
-        key,
-        root,
-        source_id,
-        loader,
-        policy,
-    )
+    # Reconnection needs the requesting identity and space, including scheduled runs.
+    task = copy_context().run
+    try:
+        _REFRESH_EXECUTOR.submit(task, _complete_refresh, key, root, source_id, loader, policy)
+    except RuntimeError:
+        _finish_refresh(key)
+        raise
     return snapshot
 
-_RESYNC_MIN_SECONDS = 60
+
+def revalidate_after_read(workspace: Any, source_id: str) -> None:
+    """A direct query can bypass catalog browsing. Never block its result on initial indexing."""
+    home = getattr(workspace, "user_home", None)
+    if home:
+        try:
+            ensure_catalog_freshness(home, source_id, cached_only=True)
+        except (OSError, RuntimeError) as exc:
+            logger.warning("Could not schedule catalog refresh for %s: %s", source_id, exc)
+
+
 _RESYNC_LIST_LIMIT = 20
+_RESYNC_WAIT_SECONDS = 10
 
 
-def resync_catalog(workspace_root: Path | str, source_id: str, loader: Any) -> dict[str, Any]:
-    """Re-read a source's full catalog now, whatever its automatic refresh policy, and report what changed.
-
-    Explicit refreshes (the agent's ``refresh_catalog``) use this. A catalog fully refreshed in the
-    last minute is reported as current rather than fetched again.
-    """
+def resync_catalog(workspace_root: Path | str, source_id: str, loader: Any = None) -> dict[str, Any]:
+    """Explicitly verify one namespace, bypassing TTL without inspecting every table."""
     from data_formulator.datalake.catalog_cache import _load_catalog_raw
 
     root = Path(workspace_root)
     previous = _load_catalog_raw(root, source_id) or {}
-    refreshed_at = previous.get("metadata_refreshed_at") if previous.get("refresh_kind") == "full" else None
-    try:
-        age = (datetime.now(timezone.utc) - datetime.fromisoformat(str(refreshed_at))).total_seconds()
-    except (TypeError, ValueError):
-        age = None
-    if age is not None and 0 <= age < _RESYNC_MIN_SECONDS and previous.get("refresh_status") != "failed":
-        return {"source_id": source_id, "tables": len(previous.get("tables") or []), "refreshed": False,
-                "note": f"The catalog was refreshed {int(age)} seconds ago and is current."}
-
     key = (str(root.resolve()), source_id)
     with _REFRESH_LOCK:
-        if key in _REFRESHING:
-            return {"source_id": source_id, "refreshed": False,
-                    "note": "A refresh of this catalog is already running; read it again shortly."}
-        _REFRESHING.add(key)
+        running = _REFRESHING.get(key)
+        if running is None:
+            _REFRESHING[key] = threading.Event()
+    if running is not None:
+        if not running.wait(_RESYNC_WAIT_SECONDS):
+            return {"source_id": source_id, "refreshed": False, "refreshing": True,
+                    "note": "Refresh still running. Check sources:// later for the updated index."}
+        latest = _load_catalog_raw(root, source_id)
+        if not latest or latest.get("refresh_status") == "failed":
+            return {"source_id": source_id, "refreshed": False, "error": "Catalog refresh failed."}
+        partial = latest.get("refresh_status") == "partial"
+        return {"source_id": source_id, "tables": len(latest["tables"]), "partial": partial,
+                "refreshed": not partial and latest.get("listing_refreshed_at") != previous.get("listing_refreshed_at"),
+                "indexed_at": latest.get("listing_refreshed_at"), "refresh_kind": latest.get("refresh_kind")}
     try:
+        if loader is None:
+            from data_formulator.data_connector import resolve_live_loader
+            loader = resolve_live_loader(source_id)
         try:
-            tables = loader.sync_catalog_metadata()
-            loader.ensure_table_keys(tables)
+            tables = list_namespace(loader)
+            save_catalog(root, source_id, tables, refresh_kind="listing", strict=True)
         except Exception as exc:
             record_catalog_refresh_failure(root, source_id, str(exc))
             raise
-        save_catalog(root, source_id, tables)
     finally:
-        with _REFRESH_LOCK:
-            _REFRESHING.discard(key)
+        _finish_refresh(key)
 
     def names(items: list[dict[str, Any]]) -> dict[str, str]:
         return {str(item.get("table_key") or item.get("name")): "/".join(map(str, item.get("path") or []))
@@ -316,7 +364,12 @@ def resync_catalog(workspace_root: Path | str, source_id: str, loader: Any) -> d
     before, after = names(previous.get("tables") or []), names(tables)
     added = [after[key] for key in after if key not in before]
     removed = [before[key] for key in before if key not in after]
-    result: dict[str, Any] = {"source_id": source_id, "tables": len(tables), "refreshed": True}
+    latest = _load_catalog_raw(root, source_id) or {}
+    result: dict[str, Any] = {"source_id": source_id, "tables": len(tables), "refreshed": True,
+                              "indexed_at": latest.get("listing_refreshed_at")}
+    if latest.get("refresh_status") == "partial":
+        result.update(refreshed=False, partial=True, note="Incomplete listing; unlisted tables were retained.")
+        removed = []
     for label, items in (("added", added), ("removed", removed)):
         result[label] = items[:_RESYNC_LIST_LIMIT]
         if len(items) > _RESYNC_LIST_LIMIT:

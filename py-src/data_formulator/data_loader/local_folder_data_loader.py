@@ -203,8 +203,17 @@ class LocalFolderDataLoader(ExternalDataLoader):
 
         return meta
 
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        return self.get_metadata(table["path"])
+
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        return self._list_files(table_filter, inspect_parquet=False)
+
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         """Return catalog entries with file artifacts identified in metadata."""
+        return self._list_files(table_filter, inspect_parquet=True)
+
+    def _list_files(self, table_filter: str | None, *, inspect_parquet: bool) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
         pattern = self.file_pattern or "*"
 
@@ -228,7 +237,7 @@ class LocalFolderDataLoader(ExternalDataLoader):
             if table_filter and table_filter.lower() not in name.lower():
                 continue
 
-            metadata = self._file_metadata(filepath)
+            metadata = self._file_metadata(filepath, inspect_parquet=inspect_parquet)
             results.append({
                 "name": name,
                 "metadata": metadata,
@@ -296,7 +305,7 @@ class LocalFolderDataLoader(ExternalDataLoader):
 
     # -- Helpers -----------------------------------------------------------
 
-    def _file_metadata(self, filepath: Path) -> dict[str, Any]:
+    def _file_metadata(self, filepath: Path, *, inspect_parquet: bool = True) -> dict[str, Any]:
         """Extract lightweight metadata without reading the full file."""
         ext = filepath.suffix.lower()
         try:
@@ -312,7 +321,7 @@ class LocalFolderDataLoader(ExternalDataLoader):
         }
 
         try:
-            if ext == ".parquet":
+            if ext == ".parquet" and inspect_parquet:
                 pf = pq.ParquetFile(str(filepath))
                 meta["row_count"] = pf.metadata.num_rows
                 schema = pf.schema_arrow

@@ -35,23 +35,46 @@ class WorkspaceDataLoading:
         if name == "probe_data":
             result = service.probe_data(args, self._probe_budget(ctx))
         elif name == "refresh_catalog":
-            result = self._refresh_catalog(str(args.get("source_id") or "").strip(), ctx)
+            keys = args.get("table_keys")
+            if "table_keys" in args and (not isinstance(keys, list) or not keys
+                                         or not all(isinstance(key, str) and key.strip() for key in keys)
+                                         or len(set(keys)) != len(keys)):
+                result = {"error": "table_keys must be a non-empty list of distinct table keys"}
+            else:
+                result = self._refresh_catalog(str(args.get("source_id") or "").strip(), ctx, keys)
         else:
             result = {"error": f"workspace has no data-loading tool '{name}'."}
         return ToolResult(text=json.dumps(result, ensure_ascii=False, default=str))
 
     @staticmethod
-    def _refresh_catalog(source_id: str, ctx: SkillContext) -> dict[str, Any]:
+    def _refresh_catalog(source_id: str, ctx: SkillContext, keys: list[str] | None = None) -> dict[str, Any]:
         if not source_id:
             return {"error": "source_id is required"}
         try:
-            from data_formulator.data_connector import resolve_live_loader
-            loader = resolve_live_loader(source_id)
-        except Exception as exc:
-            return {"error": f"source '{source_id}' is not connected: {exc}"}
-        try:
-            from data_formulator.datalake.catalog_refresh import resync_catalog
-            return resync_catalog(ctx.workspace.user_home, source_id, loader)
+            from data_formulator.data_connector import connector_is_available
+            from data_formulator.datalake.catalog_refresh import inspect_catalog_table, resync_catalog
+            # Check visibility before sharing cached results, without waiting on the reconnect lock.
+            if not connector_is_available(source_id, connect=False):
+                return {"error": f"source '{source_id}' is not connected"}
+            root = ctx.workspace.user_home
+            if keys is None:
+                return resync_catalog(root, source_id)
+            from data_formulator.datalake.catalog_cache import load_catalog
+            from data_formulator.data_loader.connector_errors import classify_connector_error
+            entries = {row.get("table_key") or row["name"]: row for row in load_catalog(root, source_id) or []}
+            results = []
+            for key in keys:
+                if key not in entries:
+                    results.append({"table_key": key, "error": "Not in the indexed namespace."})
+                    continue
+                try:
+                    row = inspect_catalog_table(root, source_id, entries[key], None, force=True)
+                    metadata = row["metadata"]
+                    results.append({"table_key": key, "inspected_at": row["inspected_at"],
+                                    "columns": metadata["columns"], "relationships": metadata.get("relationships", [])})
+                except Exception as exc:
+                    results.append({"table_key": key, "error": classify_connector_error(exc, operation="catalog").message})
+            return {"source_id": source_id, "tables": results, "refreshed": all("error" not in r for r in results)}
         except Exception as exc:
             from data_formulator.data_loader.connector_errors import classify_connector_error
             return {"error": f"refresh failed: {classify_connector_error(exc, operation='catalog').message}"}
@@ -241,11 +264,7 @@ class WorkspaceDataLoading:
         if not isinstance(state, dict):
             state = {}
             ctx.payload["skill_state"] = state
-        budget = state.get(_PROBE_BUDGET_KEY)
-        if not isinstance(budget, ProbeBudget):
-            budget = ProbeBudget()
-            state[_PROBE_BUDGET_KEY] = budget
-        return budget
+        return state.setdefault(_PROBE_BUDGET_KEY, ProbeBudget())
 
 
 def record_data_operation_result(

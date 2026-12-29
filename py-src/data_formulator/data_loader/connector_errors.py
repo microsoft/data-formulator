@@ -15,6 +15,18 @@ _UNREADABLE_TABLE = re.compile(
     r"|\b(?:relation|table|view|object)\b[^\n]{0,120}?(?:does not exist|doesn't exist|not found)",
     re.IGNORECASE,
 )
+_UNKNOWN_COLUMN = re.compile(
+    r"""\b(?:unknown column|invalid column name|no such column:)\s+['"`]?([\w.]+)['"`]?"""
+    r"""|\bcolumn\s+['"`]?([\w.]+)['"`]?\s+does not exist\b""",
+    re.IGNORECASE,
+)
+
+
+def rejected_column(reason: str) -> str | None:
+    match = _UNKNOWN_COLUMN.search(reason)
+    return (match[1] or match[2]) if match else None
+
+
 # Codes whose fixed message is too general to act on; the source's own reason is appended.
 _REASON_CODES = {
     ErrorCode.ACCESS_DENIED,
@@ -33,7 +45,7 @@ class ConnectorErrorInfo:
     detail: str = ""
     # The source's own explanation, sanitized; safe to show users and agents.
     reason: str = ""
-    # "missing": the source confirmed the table is gone. "unreadable": it is listed but cannot be read.
+    # "missing": gone; "unreadable": listed but cannot be read; "schema": check the rejected column.
     table_state: str = ""
 
     def to_app_error(self) -> AppError:
@@ -180,6 +192,11 @@ def _classify(error: Exception, operation: str) -> ConnectorErrorInfo:
             "Data source connection failed",
             retry=True,
             detail=safe_detail,
+        )
+
+    if rejected_column(source_reason(error)):
+        return ConnectorErrorInfo(
+            ErrorCode.DB_QUERY_ERROR, "Data source query failed", detail=safe_detail, table_state="schema",
         )
 
     if _UNREADABLE_TABLE.search(raw_detail):

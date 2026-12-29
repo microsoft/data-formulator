@@ -23,8 +23,14 @@
       "moonBusy": "正在看月亮…",
       "moonHint": "未来两个月的月相"
     },
+    "quickActions": {
+      "space": "这个空间里有什么？",
+      "spacePrompt": "请简要介绍这个空间和我可以探索的内容。",
+      "summary": "列出数据",
+      "householdIncome": "示例：家庭收入"
+    },
     "sessionStart": {
-      "list": "看看我已连接的数据源里有什么",
+      "summary": "帮我总结一下我接入了哪些数据",
       "scheduledWorkflow": "我想创建一个定期生成报告的工作流",
       "workflow": "我想创建一个可重复使用、用来生成报告的工作流",
       "connect": "一步步带我连接新的数据源",
@@ -97,7 +103,7 @@
       "connectPrompt": "我可以连接哪些数据源？分别需要准备什么？",
       "mcpPrompt": "我可以通过 MCP 添加哪些工具？它们分别能做什么？",
       "workflowPrompt": "把“{{session}}”转成可以再次运行的工作流。",
-      "createPrompt": "用示例数据集创建一个美国各州家庭收入的仪表板。",
+      "createPrompt": "用 US Income 示例数据集在画布上展示两个视图：按各州家庭数加权，用柱状图展示全美各收入区间的家庭占比；用地图展示各州收入低于 5 万美元的家庭占比。",
       "sourcesPrompt": "我已连接的数据源里有哪些数据？合并后能了解到什么？",
       "historyPrompt": "我在“{{session}}”中发现了什么？接下来该看什么？",
       "browserPrompt": "查找今年的全球气温，并用图表与往年比较。",

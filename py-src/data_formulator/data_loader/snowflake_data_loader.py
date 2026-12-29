@@ -7,6 +7,7 @@ import snowflake.connector
 
 from data_formulator.data_loader import probe_utils
 from data_formulator.data_loader.external_data_loader import (
+    PartialListing,
     CatalogNode,
     ExternalDataLoader,
     MAX_IMPORT_ROWS,
@@ -214,7 +215,7 @@ class SnowflakeDataLoader(ExternalDataLoader):
             rows = self._query_rows("SHOW DATABASES")
         except Exception as exc:
             logger.warning("SHOW DATABASES failed: %s", exc)
-            return []
+            raise
         names = [str(_row_value(row, "name") or "") for row in rows]
         return [name for name in names if name][:limit]
 
@@ -332,15 +333,18 @@ class SnowflakeDataLoader(ExternalDataLoader):
 
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         results: list[dict[str, Any]] = []
-        for database in self._databases():
+        databases = self._databases()
+        partial = len(databases) >= _MAX_DATABASES
+        for database in databases:
             self._report_progress(f"Listing Snowflake tables in {database}…")
             try:
                 results.extend(self._list_tables_in_database(database, table_filter))
             except Exception as exc:
                 logger.warning("Skipped Snowflake database '%s': %s", database, exc)
+                partial = True
             if len(results) >= _MAX_TABLES:
                 break
-        return results[:_MAX_TABLES]
+        return PartialListing(results[:_MAX_TABLES]) if partial or len(results) >= _MAX_TABLES else results
 
     def _resolve_source_table(self, source_table: str) -> tuple[str, str, str]:
         return self._resolve_parts(source_table.split("."))

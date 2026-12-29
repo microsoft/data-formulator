@@ -6,6 +6,7 @@ import {
   Typography,
   Button,
   Box,
+  Divider,
   TextField,
   CircularProgress,
   Checkbox,
@@ -899,8 +900,8 @@ export const DataLoaderForm: React.FC<{
     // inspect local config, run checks and fill in the connection there.
     const askAgentButton = onAskAgent ? (
         <Button
-            size="small"
-            variant="outlined"
+            variant="contained"
+            color="primary"
             startIcon={<AgentToyIcon sx={{ fontSize: `${iconVar.md} !important` }} />}
             onClick={() => {
                 onAskAgent(t('db.askAgentPrompt', {
@@ -908,9 +909,9 @@ export const DataLoaderForm: React.FC<{
                     defaultValue: 'I need help setting up a {{connector}} connection. Walk me through the available options, explain what each parameter expects, and help me troubleshoot if it fails.',
                 }));
             }}
-            sx={{ ...actionButtonSx, flexShrink: 0, whiteSpace: 'nowrap' }}
+            sx={{ ...actionButtonSx, maxWidth: '100%', px: 2, fontWeight: weight(600) }}
         >
-            {t('db.askAgent', { defaultValue: 'Ask agent to set this up' })}
+            {t('db.startSetupChat', { defaultValue: 'Start chat' })}
         </Button>
     ) : null;
 
@@ -960,7 +961,7 @@ export const DataLoaderForm: React.FC<{
                     ? { xs: 'minmax(0, 1fr)', md: 'minmax(440px, 1.55fr) minmax(280px, 1fr)' }
                     : 'minmax(0, 1fr)',
                 columnGap: { xs: 0, md: 4 },
-                rowGap: compact ? (comfortableSpacing ? 2.5 : 2) : 3,
+                rowGap: askAgentButton ? 2 : compact ? (comfortableSpacing ? 2.5 : 2) : 3,
                 alignItems: 'start',
                 width: '100%',
                 maxWidth: compact ? '100%' : (showSideGuide ? 940 : 520),
@@ -968,17 +969,37 @@ export const DataLoaderForm: React.FC<{
                 px: compact ? 0 : { xs: 0, sm: 1 },
                 boxSizing: 'border-box',
             }}>
-                <Box sx={{ minWidth: 0 }}>
-                {formFieldsBefore && <Box sx={{ mb: fieldGap }}>{formFieldsBefore}</Box>}
-                {(formTitle || askAgentButton) && (
-                    // Filling the form and asking the agent are two ways to the same connection.
-                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.75, mb: 1.5 }}>
-                        {formTitle && <Typography variant="subtitle1" sx={{ fontSize: titleFontSize, fontWeight: weight(600), lineHeight: 1.5 }}>
-                            {formTitle}
-                        </Typography>}
-                        {askAgentButton}
+                {askAgentButton && formTitle && (
+                    <Typography component="h2" sx={{ gridColumn: '1 / -1', fontSize: textVar.lg, fontWeight: weight(600) }}>
+                        {formTitle}
+                    </Typography>
+                )}
+                {askAgentButton && (
+                    <Box sx={{ gridColumn: '1 / -1' }}>
+                        <Typography component="h3" variant="subtitle1" sx={{ fontSize: titleFontSize, fontWeight: weight(600), lineHeight: 1.5, mb: 1.5 }}>
+                            {t('db.askAgent', { defaultValue: 'Option 1: Set up with agent' })}
+                        </Typography>
+                        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1.5 }}>
+                            <Typography color="text.secondary" sx={{ fontSize: bodyFontSize }}>
+                                {t('db.agentSetupHint', { defaultValue: 'The agent can guide you through the settings and help troubleshoot connection issues.' })}
+                            </Typography>
+                            {askAgentButton}
+                        </Box>
+                        <Divider sx={{ my: 1.5, color: 'text.secondary', fontSize: bodyFontSize }}>
+                            {t('upload.or')}
+                        </Divider>
+                        <Typography component="h3" variant="subtitle1" sx={{ fontSize: titleFontSize, fontWeight: weight(600), lineHeight: 1.5 }}>
+                            {t('db.setupDirectly', { defaultValue: 'Option 2: Set up directly' })}
+                        </Typography>
                     </Box>
                 )}
+                <Box sx={{ minWidth: 0 }}>
+                    {formFieldsBefore && <Box sx={{ mb: fieldGap }}>{formFieldsBefore}</Box>}
+                    {!askAgentButton && formTitle && (
+                        <Typography variant="subtitle1" sx={{ fontSize: titleFontSize, fontWeight: weight(600), lineHeight: 1.5, mb: 1.5 }}>
+                            {formTitle}
+                        </Typography>
+                    )}
                     {(() => {
                         const hasTiers = paramDefs.some(p => p.tier);
                         const fieldStackSx = {
@@ -1583,26 +1604,17 @@ export const DataLoaderForm: React.FC<{
                     )}
                 </Box>
                 {showSideGuide && (
-                    // A reference column beside the form: set apart by a rule, not a filled panel, so the
-                    // form's inputs stay the only shaded surfaces.
-                    <Box sx={{
+                    <Box component="aside" aria-label={t('db.setupDetails', { defaultValue: 'Setup details' })} sx={{
                         minWidth: 0,
                         maxWidth: '100%',
                         overflow: 'hidden',
-                        borderLeft: '1px solid',
-                        borderColor: 'divider',
+                        borderInlineStart: theme => ({ md: `1px solid ${alpha(theme.palette.text.primary, 0.08)}` }),
+                        paddingInlineStart: { md: 3 },
                     }}>
-                        <Box sx={{
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1,
-                            pl: 3, pb: 0.5,
-                        }}>
-                            <Typography variant="subtitle1" sx={{ fontSize: titleFontSize, fontWeight: weight(600), lineHeight: 1.5 }}>
-                                {t('db.setupDetails', { defaultValue: 'Setup details' })}
-                            </Typography>
-                        </Box>
-                        <Box sx={{ minWidth: 0, pl: 3, pt: 1 }}>
-                            {setupGuideBody}
-                        </Box>
+                        {!askAgentButton && <Typography variant="subtitle1" sx={{ fontSize: titleFontSize, fontWeight: weight(600), lineHeight: 1.5, mb: 1.5 }}>
+                            {t('db.setupDetails', { defaultValue: 'Setup details' })}
+                        </Typography>}
+                        {setupGuideBody}
                     </Box>
                 )}
                 </Box>

@@ -23,8 +23,14 @@
       "moonBusy": "Je regarde la lune…",
       "moonHint": "Les phases de la lune sur les deux prochains mois"
     },
+    "quickActions": {
+      "space": "Que contient cet espace ?",
+      "spacePrompt": "Présente-moi brièvement cet espace et ce que je peux y explorer.",
+      "summary": "Lister les données",
+      "householdIncome": "Démo : revenus des ménages"
+    },
     "sessionStart": {
-      "list": "Montre-moi ce que contiennent mes sources connectées",
+      "summary": "Aide-moi à résumer les données que j’ai connectées",
       "scheduledWorkflow": "Je veux créer un workflow récurrent qui produit des rapports",
       "workflow": "Je veux créer un workflow réutilisable qui produit des rapports",
       "connect": "Guide-moi pour connecter une nouvelle source de données",
@@ -97,7 +103,7 @@
       "connectPrompt": "À quelles sources de données puis-je me connecter, et que me faut-il pour chacune ?",
       "mcpPrompt": "Quels outils pourrais-je ajouter via MCP, et que permettrait chacun ?",
       "workflowPrompt": "Transforme « {{session}} » en un workflow que je peux relancer.",
-      "createPrompt": "Crée un tableau de bord des revenus des ménages américains par État à partir des jeux de données d'exemple.",
+      "createPrompt": "Avec les données US Income, affiche sur le canevas un diagramme en barres de la part nationale des ménages par tranche de revenus, pondérée par le nombre de ménages de chaque État, et une carte de la part des ménages gagnant moins de 50 000 $ par État.",
       "sourcesPrompt": "Quelles données contiennent mes sources connectées, et que pourrais-je apprendre en les combinant ?",
       "historyPrompt": "Qu'ai-je découvert dans « {{session}} », et que devrais-je regarder ensuite ?",
       "browserPrompt": "Trouve les températures mondiales de cette année et compare-les aux années précédentes dans un graphique.",

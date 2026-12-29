@@ -875,7 +875,38 @@ def test_probe_budget_is_shared_within_run_and_isolated_between_runs(tmp_path: P
         isolated_budget = next(iter(isolated_state.values()))
         assert isolated_budget.remaining == 19
 
-def test_reading_a_table_without_cached_columns_fetches_them_live_without_caching(tmp_path: Path, monkeypatch) -> None:
+def test_probe_invalidates_only_a_contradicted_schema_and_read_repairs_it(tmp_path, monkeypatch):
+    from data_formulator.datalake.catalog_cache import load_catalog
+
+    save_catalog(tmp_path, "warehouse", [
+        {"name": name, "table_key": name, "metadata": {"columns": [{"name": "region"}]}}
+        for name in ("orders", "customers")
+    ])
+
+    class Loader:
+        def probe(self, path, query):
+            raise ValueError(f"Unknown column '{query['columns'][0]}'")
+
+        def get_metadata(self, path):
+            return {"columns": [{"name": "district"}]}
+
+    monkeypatch.setattr("data_formulator.data_connector.resolve_live_loader", lambda source_id: Loader())
+    skill = build_registry().get_skill("workspace")
+    ctx = _context(_Workspace(tmp_path))
+    for column in ("typo", "region"):
+        result = skill.handle_tool("probe_data", {"source_id": "warehouse", "table_key": "orders",
+                                                 "query": {"columns": [column]}}, ctx)
+        orders, customers = load_catalog(tmp_path, "warehouse")
+        assert "columns" in customers["metadata"]
+        assert ("columns" in orders["metadata"]) == (column == "typo")
+    assert "invalidated" in result.text
+    view = skill.handle_tool("read_file", {"files": [{"path": "sources://warehouse/orders"}]}, ctx)
+    assert "district" in view.text
+    repaired = load_catalog(tmp_path, "warehouse")[0]["metadata"]
+    assert repaired["columns"] == [{"name": "district"}] and "schema_invalidated" not in repaired
+
+
+def test_inspection_is_persisted_and_targeted_verification_bypasses_ttl(tmp_path: Path, monkeypatch) -> None:
     from data_formulator.datalake.catalog_cache import load_catalog
 
     save_catalog(tmp_path, "warehouse", [{"name": "sales_2025", "table_key": "sales_2025", "path": ["sales_2025"],
@@ -894,6 +925,19 @@ def test_reading_a_table_without_cached_columns_fetches_them_live_without_cachin
     view = json.loads(skill.handle_tool("read_file", {"files": [{"path": "sources://warehouse/sales_2025"}]},
                                         _context(_Workspace(tmp_path))).text)["files"][0]["content"]
 
-    assert "metadata: live (fetched from the source; not cached)" in view and "- region (string)" in view
+    assert "metadata: inspected" in view and "- region (string)" in view
+    ctx = _context(_Workspace(tmp_path))
+    again = skill.handle_tool("read_file", {"files": [{"path": "sources://warehouse/sales_2025"}]}, ctx)
+    assert "cached (inspected" in again.text
     assert loader.calls == [["sales_2025"]]
-    assert "columns" not in load_catalog(tmp_path, "warehouse")[0]["metadata"]
+    assert load_catalog(tmp_path, "warehouse")[0]["inspected_at"]
+    monkeypatch.setattr("data_formulator.data_connector.connector_is_available", lambda *a, **kw: True)
+    result = json.loads(skill.handle_tool("refresh_catalog", {
+        "source_id": "warehouse", "table_keys": ["sales_2025", "unknown"],
+    }, ctx).text)
+    assert not result["refreshed"] and result["tables"][0]["columns"][0]["name"] == "region"
+    assert "error" in result["tables"][1]
+    assert loader.calls == [["sales_2025"], ["sales_2025"]]
+    assert "error" in json.loads(skill.handle_tool("refresh_catalog", {
+        "source_id": "warehouse", "table_keys": [],
+    }, ctx).text)

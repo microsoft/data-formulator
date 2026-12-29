@@ -17,6 +17,29 @@ beforeAll(() => {
 
 vi.mock('../../../../src/app/apiClient', () => ({ apiRequest: vi.fn() }));
 
+it('offers guided setup before the direct form and its reference guide', () => {
+    const onAskAgent = vi.fn();
+    const form = (guided: boolean) => <Provider store={store}>
+        <DataLoaderForm dataLoaderType="mysql" loaderType="mysql" formTitle="Create a connection to MySQL"
+            paramDefs={[]} authInstructions="Use your database host." onImport={() => {}} onFinish={() => {}}
+            onAskAgent={guided ? onAskAgent : undefined} />
+    </Provider>;
+    const store = configureStore({ reducer: dataFormulatorReducer });
+    const { rerender } = render(form(true));
+    expect(screen.getByRole('heading', { level: 3, name: 'Option 1: Set up with agent' })).toBeInTheDocument();
+    const guided = screen.getByRole('button', { name: 'Start chat' });
+    const direct = screen.getByRole('heading', { level: 3, name: 'Option 2: Set up directly' });
+    expect(guided.compareDocumentPosition(direct) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText('or')).toBeInTheDocument();
+    expect(screen.queryByText('Setup details')).toBeNull();
+    expect(direct.compareDocumentPosition(screen.getByRole('complementary', { name: 'Setup details' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(guided);
+    expect(onAskAgent).toHaveBeenCalledWith(expect.stringMatching(/mysql/i));
+    rerender(form(false));
+    expect(screen.queryByText(/Set up directly/)).toBeNull();
+    expect(screen.getByText('Create a connection to MySQL')).toBeInTheDocument();
+});
+
 it('polls discovery after a gateway timeout without restarting the scan', async () => {
     vi.useFakeTimers();
     try {

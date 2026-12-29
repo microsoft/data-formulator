@@ -150,6 +150,13 @@ class TestSaveLoadCatalog:
         assert snapshot.listing_freshness == "fresh"
         assert snapshot.metadata_freshness == "stale"
 
+    def test_listing_only_refreshes_do_not_claim_schema_was_synced(self, tmp_path: Path) -> None:
+        for name in ("first", "second"):
+            save_catalog(tmp_path, "src1", [{"name": name}], refresh_kind="listing")
+            snapshot = load_catalog_snapshot(tmp_path, "src1", listing_ttl_seconds=60, metadata_ttl_seconds=60)
+            assert snapshot.listing_freshness == "fresh"
+            assert snapshot.metadata_freshness == "unknown"
+
     def test_listing_refresh_preserves_enriched_metadata(self, tmp_path: Path) -> None:
         rich = [{
             "name": "public.orders",

@@ -11,6 +11,7 @@ import pyarrow as pa
 import psycopg2
 
 from data_formulator.data_loader.external_data_loader import (
+    PartialListing,
     CatalogNode,
     ExternalDataLoader,
     MAX_IMPORT_ROWS,
@@ -386,7 +387,7 @@ class PostgreSQLDataLoader(ExternalDataLoader):
 
         except Exception as e:
             logger.error(f"Error listing tables: {e}")
-            return []
+            return PartialListing()
 
     # -- Cross-database sync -----------------------------------------------
 
@@ -430,6 +431,7 @@ class PostgreSQLDataLoader(ExternalDataLoader):
                 )
                 all_tables.extend(tables)
             except Exception:
+                all_tables = PartialListing(all_tables)
                 logger.warning(
                     "Skipped database '%s' (connection or query failed)",
                     db, exc_info=True,

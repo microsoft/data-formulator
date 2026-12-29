@@ -103,6 +103,12 @@ def test_request_refuses_a_redirect_to_a_metadata_host(loader, monkeypatch):
     assert len(calls) == 1
 
 
+def test_namespace_refresh_reads_entities_without_counts_or_individual_attributes(loader):
+    assert len(loader.list_namespace()) == 2
+    assert len(loader.list_namespace()) == 2
+    assert len(loader.calls) == 2 and all(url.endswith("/EntityDefinitions") for url, _, _ in loader.calls)
+
+
 def test_catalog_titles_tables_by_display_name(loader):
     loader.pages.append({"EntityRecordCountCollection": {"Keys": ["account"], "Values": [12]}})
     tables = {table["name"]: table["metadata"] for table in loader.list_tables()}

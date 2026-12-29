@@ -27,7 +27,7 @@ import pyarrow as pa
 import requests
 
 from data_formulator.data_loader import probe_utils
-from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, ExternalDataLoader
+from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, ExternalDataLoader, PartialListing
 from data_formulator.data_loader.safe_http import get_following_safe_redirects
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.security.sanitize import sanitize_error_message
@@ -245,6 +245,11 @@ class SocrataDataLoader(ExternalDataLoader):
             raise ValueError(f"{self.domain} did not return a Socrata catalog; check the portal domain.")
         return payload
 
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        if self.dataset_id:
+            self._datasets.pop(self.dataset_id, None)
+        return self.list_tables(table_filter)
+
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         needle = (table_filter or "").strip()
         if self.dataset_id:
@@ -289,6 +294,8 @@ class SocrataDataLoader(ExternalDataLoader):
                                "path": [dataset_id], "metadata": metadata})
             offset += len(results)
             total = payload.get("resultSetSize")
+            if offset >= _CATALOG_MAX_DATASETS and (not isinstance(total, int) or offset < total):
+                return PartialListing(tables)
             if (not results or offset >= _CATALOG_MAX_DATASETS
                     or (isinstance(total, int) and offset >= total)):
                 return tables
@@ -335,6 +342,10 @@ class SocrataDataLoader(ExternalDataLoader):
             info["updated_at"] = datetime.fromtimestamp(float(updated), tz=timezone.utc).isoformat()
         self._datasets[dataset_id] = (columns, info)
         return columns, info
+
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        self._datasets.pop(table["table_key"], None)
+        return super().inspect_table(table)
 
     def get_metadata(self, path: list[str]) -> dict[str, Any]:
         if not path:

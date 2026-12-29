@@ -75,6 +75,7 @@ describe('Analyst landing attachment handoff', () => {
         const written = new Promise<void>(resolve => { finish = resolve; });
         vi.mocked(streamRequest).mockImplementationOnce(async function* () {
             // A first "answer" turned out to be a note before a tool call.
+            yield { type: 'status', phase: 'thinking' };
             yield { type: 'text_delta', channel: 'answer', content: 'Let me check ' };
             yield { type: 'answer_retracted' };
             yield { type: 'thinking_text', content: 'Let me check' };
@@ -86,6 +87,9 @@ describe('Analyst landing attachment handoff', () => {
         const { store } = mountTask({ text: 'Where do most out-of-school children live?', images: [], attachments: [] });
         await waitFor(() => expect(screen.getByTestId('explanation-panel')).toHaveTextContent('**India** has the most.'));
         expect(screen.getByTestId('explanation-panel')).not.toHaveTextContent('Let me check');
+        expect(store.getState().draftNodes[0].derive.progressSteps?.at(-1)).toMatchObject({
+            label: 'writing the answer...', status: 'running',
+        });
         // While it is written, the answer is only shown; the thread gets it when the run ends.
         expect(turnWith(store, turn => turn.content?.includes('India'))).toBeUndefined();
         // Clicking while it is written would stop later results taking focus; the answer on screen stays anyway.
@@ -202,6 +206,44 @@ describe('Analyst landing attachment handoff', () => {
         expect(turnWith(store, turn => turn.prompt === 'use the Edge browser')).toMatchObject({ parentNodeId: stopped.id, afterStop: true });
         expect(store.getState().draftNodes.every(draft => draft.derive.status !== 'interrupted')).toBe(true);
         expect(buildThreads(dfSelectors.getThreadGraph(store.getState())).some(thread => thread.branchFromId)).toBe(false);
+    });
+
+    it('labels a slow action without a tool start and keeps later narration when it finishes', async () => {
+        const plans: (string | undefined)[] = [];
+        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
+            yield { type: 'status', phase: 'preparing', step: 'action', name: 'write_report' };
+            plans.push(store.getState().draftNodes[0]?.derive.runningPlan);
+            yield { type: 'status', phase: 'narrating', text: 'Checking results' };
+            yield { type: 'status', phase: 'step_finished' };
+            plans.push(store.getState().draftNodes[0]?.derive.runningPlan);
+            yield { type: 'completion', content: { summary: 'Done.' } };
+        });
+        const { store } = mountTask({ text: 'Write a report', images: [], attachments: [] });
+        await waitFor(() => expect(plans).toHaveLength(2));
+        expect(plans[0]).toContain('writing the report');
+        expect(plans[1]).toContain('Checking results');
+    });
+
+    it('restores the running tool when a slow source step finishes before the tool returns', async () => {
+        const plans: (string | undefined)[] = [];
+        vi.mocked(streamRequest).mockImplementationOnce(async function* () {
+            yield { type: 'tool_start', tool: 'search', tool_call_id: 'one', args: { query: 'projects' } };
+            for (const step of ['connecting', 'indexing', 'querying']) {
+                yield { type: 'status', phase: 'preparing', step, name: 'Lattice' };
+                plans.push(store.getState().draftNodes[0]?.derive.runningPlan);
+            }
+            yield { type: 'status', phase: 'step_finished' };
+            plans.push(store.getState().draftNodes[0]?.derive.runningPlan);
+            yield { type: 'tool_result', tool: 'search', tool_call_id: 'one', status: 'success', stdout: '12 records' };
+            yield { type: 'completion', content: { summary: 'Found 12 projects.' } };
+        });
+        const { store } = mountTask({ text: 'Find projects', images: [], attachments: [] });
+        await waitFor(() => expect(plans).toHaveLength(4));
+        expect(plans[0]).toContain('Connecting to Lattice');
+        expect(plans[1]).toContain("Reading Lattice's catalog");
+        expect(plans[2]).toContain('Querying Lattice');
+        expect(plans[3]).toContain('projects');
+        expect(plans[3]).not.toContain('Querying Lattice');
     });
 
     it('keeps completed and cut-off calls on the same thread when continuing a stopped draft', async () => {

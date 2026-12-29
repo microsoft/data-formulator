@@ -3,9 +3,8 @@
 
 """Inspection tools for the analyst agent.
 
-Tools are parallel-safe, internal, side-effect-free capabilities the agent may
-call freely within a turn to gather information before committing to a single
-user-visible action. See ``design-docs/35`` §4.1.
+Tools can be called together before committing to a single user-visible action.
+Only explicitly independent reads run concurrently; other calls are barriers.
 
   - ``execute_python_script`` — run a general-purpose Python script in the
     sandbox to inspect/compute (stdout returned).

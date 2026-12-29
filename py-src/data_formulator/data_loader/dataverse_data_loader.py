@@ -553,13 +553,13 @@ class DataverseDataLoader(ExternalDataLoader):
                 logger.debug("Dataverse row counts unavailable: %s", exc)
         return counts
 
-    def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        self._entities = None
         needle = (table_filter or "").casefold()
         entities = [
             item for name, item in sorted(self._entity_map().items())
             if not needle or needle in name.casefold() or needle in _label(item.get("DisplayName")).casefold()
         ]
-        counts = self._row_counts([item["LogicalName"] for item in entities])
         tables = []
         for item in entities:
             name = item["LogicalName"]
@@ -570,10 +570,20 @@ class DataverseDataLoader(ExternalDataLoader):
             description = ": ".join(filter(None, [_label(item.get("DisplayName")), _label(item.get("Description"))]))
             if description:
                 metadata["description"] = description
-            if name in counts:
-                metadata["row_count"] = counts[name]
             tables.append({"name": name, "table_key": name, "path": [name], "metadata": metadata})
         return tables
+
+    def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        tables = self.list_namespace(table_filter)
+        counts = self._row_counts([item["name"] for item in tables])
+        for table in tables:
+            if table["name"] in counts:
+                table["metadata"]["row_count"] = counts[table["name"]]
+        return tables
+
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        self._tables.pop(table["name"], None)
+        return super().inspect_table(table)
 
     def get_metadata(self, path: list[str]) -> dict[str, Any]:
         return dict(self._table(path[-1]).metadata) if path else {}

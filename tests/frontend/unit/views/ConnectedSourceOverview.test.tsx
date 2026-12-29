@@ -71,6 +71,20 @@ it.each(['notes.md', 'workbook.xlsx'])('loads %s as a file and opens the workspa
     expect(store.getState().inputTables).toEqual([]);
 });
 
+it('uses the inspected semantic schema when the listing only contained a model name', async () => {
+    const fields = [{ name: 'Revenue', role: 'measure', type: 'number' }];
+    vi.mocked(apiRequest).mockReset();
+    vi.mocked(apiRequest).mockResolvedValueOnce({ data: { tree: [
+        { name: 'Sales', node_type: 'table', path: ['Sales'], metadata: { table_key: 'sales', query_model: 'semantic' } },
+    ] } }).mockResolvedValueOnce({ data: { query_model: 'semantic', semantic_fields: fields, rows: [], columns: [] } });
+    const store = configureStore({ reducer: dataFormulatorReducer });
+    render(<Provider store={store}><ConnectedSourceOverview connectorId="powerbi" /></Provider>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sales' }));
+    await screen.findByText(/Preview: 0/);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add to workspace' })); });
+    expect(store.getState().externalTableReferences[0].summary?.columns).toEqual(fields);
+});
+
 it('adds a large table as a session reference without uploading files or importing rows', async () => {
     const onReferenceAdded = vi.fn();
     vi.mocked(apiRequest).mockReset();
@@ -202,13 +216,13 @@ it('keeps the landing chat, quick actions, and source links separate from the lo
     expect(screen.queryByRole('button', { name: 'Browse data sources' })).toBeNull();
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: 'Compare weekly sales' } });
+    expect(screen.getByRole('button', { name: 'List data' })).toBeDisabled();
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
     expect(onStartChat).not.toHaveBeenCalled();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(onStartChat).toHaveBeenLastCalledWith('Compare weekly sales', [], []);
     expect(input).toHaveValue('');
-    fireEvent.click(screen.getByRole('button', { name: 'Help me connect a database or data source' }));
-    expect(onStartChat).toHaveBeenLastCalledWith('Help me connect a database or data source', [], []);
+    expect(screen.queryByRole('button', { name: 'Connect a source' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Example Datasets' }));
     expect(onSelectConnector).toHaveBeenCalledWith(connector);
     fireEvent.click(screen.getByRole('button', { name: 'Upload Data' }));
@@ -231,11 +245,24 @@ it('uploads landing attachments into a session and submits the server filename',
     expect(onStartChat).toHaveBeenCalledWith('', [], ['sales-123.csv']);
 });
 
+it('offers a text summary and a household income demo with a chart and map', () => {
+    const onStartChat = vi.fn();
+    render(<Provider store={configureStore({ reducer: dataFormulatorReducer })}>
+        <LandingDataEntry onStartChat={onStartChat} ensureActiveWorkspace={vi.fn()} onSelectConnector={vi.fn()}
+            connectors={[]} onConnect={vi.fn()} hideSources />
+    </Provider>);
+    fireEvent.click(screen.getByRole('button', { name: 'List data' }));
+    expect(onStartChat).toHaveBeenLastCalledWith('Help me summarize what data I had connected', [], []);
+    fireEvent.click(screen.getByRole('button', { name: 'Demo: Household income' }));
+    expect(onStartChat).toHaveBeenLastCalledWith(expect.stringMatching(/US Income.*bar chart.*map.*state/i), [], []);
+    expect(screen.queryByRole('button', { name: 'Connect databases' })).toBeNull();
+});
+
 it('disables the landing composer and quick actions in read-only sessions', () => {
     render(<Provider store={configureStore({ reducer: dataFormulatorReducer })}><LandingDataEntry onStartChat={vi.fn()} ensureActiveWorkspace={vi.fn()} onUpload={vi.fn()}
         onConnect={vi.fn()} onSelectConnector={vi.fn()} connectors={[]} readOnly /></Provider>);
     expect(screen.getByRole('textbox')).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Help me connect a database or data source' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'List data' })).toBeDisabled();
 });
 
 it('browses a connector using the artifact preview inside the load dialog', async () => {

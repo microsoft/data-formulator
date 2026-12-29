@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
+from threading import Barrier, Event
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +11,9 @@ import pytest
 import data_formulator.analyst.agent as agent_module
 from data_formulator.agent_config import AnalystExecutionConfig
 from data_formulator.analyst.agent import AnalystAgent
-from data_formulator.analyst.skills import build_registry
+from data_formulator.analyst.skills import ToolResult, build_registry
+from data_formulator.analyst.skills.workspace.skill import WorkspaceSkill
+from data_formulator.data_loader import query_runtime
 
 
 def _chunk(content=None, finish_reason=None):
@@ -72,6 +76,80 @@ def test_repeated_tool_progress_events_preserve_call_identity(monkeypatch):
     record = next(event for event in events if event["type"] == "tool_result")["record"]
     assert record["id"] == "python-first" and record["tool"] == "execute_python_script"
     assert record["args"] == {"code": "print(1)"} and record["output"] == "done" and record["status"] == "completed"
+
+
+def test_concurrent_inspections_stream_results_but_keep_model_order(monkeypatch):
+    together = Barrier(3, timeout=3)
+    release = Event()
+    request = ContextVar("request")
+    request.set("local")
+
+    def inspect(self, name, args, ctx):
+        assert request.get() == "local"
+        together.wait()
+        if name == "search":
+            raise ValueError("search failed")
+        assert release.wait(3)
+        return ToolResult(text=args["path"])
+
+    monkeypatch.setattr(WorkspaceSkill, "handle_tool", inspect)
+    chunk = _chunk()
+    chunk.choices[0].delta.tool_calls = [
+        SimpleNamespace(index=i, id=str(i), type="function", function=SimpleNamespace(
+            name=name, arguments=json.dumps(args)))
+        for i, (name, args) in enumerate([
+            ("list_files", {"path": "files/"}), ("search", {"query": "orders"}),
+            ("list_files", {"path": "data/"}),
+        ])
+    ]
+    client = _Client([[chunk, _chunk(finish_reason="tool_calls")], [_chunk("Done."), _chunk(finish_reason="stop")]])
+    agent = AnalystAgent(client=client, workspace=SimpleNamespace(user_home=None),
+                         skill_registry=build_registry(), identity_id=None)
+    agent._loaded_skills = {"meta"}
+    agent._run_payload = {}
+    messages = []
+    stream = agent._tool_loop(messages, llm_calls_in_cycle=0, rlog=_Log(), input_tables=[], outer_iteration=0)
+    first = next(event for event in stream if event["type"] == "tool_result")
+    release.set()
+    assert first["tool_call_id"] == "1" and first["status"] == "error"
+    assert "search failed" in first["stdout"]
+    assert list(stream)[-1]["reason"] == "done"
+    results = [msg for msg in messages if msg["role"] == "tool"]
+    assert [msg["tool_call_id"] for msg in results] == ["0", "1", "2"]
+    assert [results[i]["content"] for i in (0, 2)] == ["files/", "data/"]
+    assert client.calls == 2
+
+
+def test_parallel_probes_keep_cancellation_and_serialize_reused_connector(monkeypatch):
+    signal = Event()
+    together = Barrier(2, timeout=3)
+    finished = set()
+
+    def execute(self, loader, method, args, kwargs):
+        assert query_runtime.cancellation.get() is signal
+        if loader.table == "second":
+            assert "first" in finished
+        else:
+            together.wait()
+        finished.add(loader.table)
+        return loader.table
+
+    def probe(self, name, args, ctx):
+        loader = SimpleNamespace(QUERY_EXECUTION="remote_file_scan", table=args["table_key"])
+        return ToolResult(text=query_runtime.execute_source_query(loader, "probe"))
+
+    monkeypatch.setattr(query_runtime.QueryWorker, "_execute", execute)
+    monkeypatch.setattr(WorkspaceSkill, "handle_tool", probe)
+    chunk = _chunk()
+    chunk.choices[0].delta.tool_calls = [
+        SimpleNamespace(index=i, id=table, type="function", function=SimpleNamespace(
+            name="probe_data", arguments=json.dumps({"source_id": source, "table_key": table, "query": {}})))
+        for i, (source, table) in enumerate([("a", "first"), ("b", "other"), ("a", "second")])
+    ]
+    with query_runtime.query_worker_scope(signal):
+        _, _, messages = _run([[chunk, _chunk(finish_reason="tool_calls")],
+                               [_chunk("Done."), _chunk(finish_reason="stop")]])
+    assert [msg["content"] for msg in messages if msg["role"] == "tool"] == ["first", "other", "second"]
 
 
 def test_empty_stream_is_retried_before_final_text():

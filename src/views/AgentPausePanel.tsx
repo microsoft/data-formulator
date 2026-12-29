@@ -916,19 +916,18 @@ interface ExplanationPanelProps {
 export const StepToolCall: FC<{ execution: ActivityCall }> = ({ execution }) => {
     const { t } = useTranslation();
     const isCode = 'code' in execution;
+    if ('args' in execution) return <CallDetails call={execution} />;
     const purpose = activityLabel(execution, t);
     // Expanded code and output read at the panel's body size, like an explanation.
     return <Box sx={{ minWidth: 0, pb: 1, '& pre': { fontSize: textVar.sm } }}>
-        <Typography sx={{ fontSize: textVar.sm, lineHeight: 1.6, overflowWrap: 'anywhere' }}>{purpose}</Typography>
-        <Typography sx={{ fontSize: textVar.xs, lineHeight: 1.5, color: execution.status === 'failed' ? 'error.main' : 'text.secondary' }}>
-            {t(`terminal.status.${execution.status}`, { defaultValue: execution.status })}
+        <Typography sx={{ fontSize: textVar.sm, lineHeight: 1.6, overflowWrap: 'anywhere' }}>
+            {purpose}
         </Typography>
         {isCode ? <ExecutionCodeBlock code={execution.code} language="python"
             label={t('tool.pythonCode', { defaultValue: 'Python code' })}
             copyLabel={t('tool.copyCode', { defaultValue: 'Copy code' })}
             result={{ output: execution.output, error: execution.error }} />
-            : 'argv' in execution ? <TerminalExecutionView execution={execution} detailsOnly />
-            : <CallDetails call={execution} />}
+            : <TerminalExecutionView execution={execution} detailsOnly />}
     </Box>;
 };
 
@@ -962,12 +961,17 @@ export const ToolActivityPanel: FC<{
     return <AgentPauseShell
         icon={<Icon sx={{ fontSize: textVar.xl, color: theme.palette.primary.main }} />}
         accentColor={theme.palette.primary.main}
-        title={'args' in execution ? t('dataThread.toolActivity', { defaultValue: 'Tool activity' })
+        title={'args' in execution ? execution.tool
             : 'code' in execution ? t('tool.pythonCode', { defaultValue: 'Python code' })
             : t('terminal.command', { defaultValue: 'Command' })}
         closeTooltip={t('chartRec.pauseClose')}
         onClose={onClose}
-        headerActions={headerActions}
+        headerActions={<>
+            <Typography component="span" sx={{ fontSize: textVar.xs, color: execution.status === 'failed' ? 'error.main' : 'text.secondary' }}>
+                {t(`terminal.status.${execution.status}`, { defaultValue: execution.status })}
+            </Typography>
+            {headerActions}
+        </>}
     >
         <PauseScrollRegion defaultMaxHeight="clamp(120px, 32vh, 360px)" sx={{ pb: '8px', pl: '20px', pr: '8px', fontSize: textVar.sm }}>
             <StepToolCall key={execution.id} execution={execution} />

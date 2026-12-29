@@ -25,6 +25,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass
+from functools import wraps
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -82,7 +83,7 @@ def _age_and_freshness(
     age = max(0, int((now - timestamp).total_seconds()))
     if ttl_seconds is None:
         return age, "fresh"
-    return age, "fresh" if age <= max(0, ttl_seconds) else "stale"
+    return age, "fresh" if age < ttl_seconds else "stale"
 
 
 class CatalogSearchError(ValueError):
@@ -138,12 +139,8 @@ def _merge_catalog_listing(
     previous_tables: list[dict[str, Any]],
     listing_tables: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    def identity(table: dict[str, Any]) -> tuple[Any, ...]:
-        return (
-            table.get("table_key") or "",
-            tuple(table.get("path") or []),
-            table.get("name") or "",
-        )
+    def identity(table: dict[str, Any]) -> str:
+        return table.get("table_key") or table["name"]
 
     previous_by_identity = {identity(table): table for table in previous_tables}
     merged: list[dict[str, Any]] = []
@@ -152,19 +149,48 @@ def _merge_catalog_listing(
         if not prior:
             merged.append(table)
             continue
-        combined = {**prior, **table}
+        combined = dict(table)
         prior_metadata = prior.get("metadata") or {}
         listing_metadata = table.get("metadata") or {}
         metadata = dict(prior_metadata)
+        if prior.get("name") != table.get("name"):
+            metadata.pop("display_name", None)
+            metadata.pop("_source_name", None)
+        if prior.get("inspected_at"):
+            combined["inspected_at"] = prior["inspected_at"]
+        if (listing_metadata.get("schema_version") is not None
+                and listing_metadata["schema_version"] != prior_metadata.get("schema_version")):
+            combined.pop("inspected_at", None)
+            for key in ("columns", "relationships", "sample_rows", "inspection", "row_count"):
+                metadata.pop(key, None)
+            metadata["schema_invalidated"] = True
         for key, value in listing_metadata.items():
+            if combined.get("inspected_at") and key in {
+                    "columns", "sample_rows", "inspection", "relationships", "row_count", "source_metadata_status"}:
+                continue
             if value not in (None, "", [], {}):
                 metadata[key] = value
+        if listing_metadata.get("columns"):
+            metadata.pop("schema_invalidated", None)
         if metadata:
             combined["metadata"] = metadata
         merged.append(combined)
     return merged
 
 
+_TABLE_UPDATE_LOCK = threading.Lock()
+
+
+def _serialized_write(func):
+    """Serialize read-modify-write operations, never the connector calls themselves."""
+    @wraps(func)
+    def write(*args, **kwargs):
+        with _TABLE_UPDATE_LOCK:
+            return func(*args, **kwargs)
+    return write
+
+
+@_serialized_write
 def save_catalog(
     workspace_root: Path | str,
     source_id: str,
@@ -173,13 +199,19 @@ def save_catalog(
     mode: str = "replace",
     refresh_kind: str = "full",
     refresh_status: str = "complete",
+    strict: bool = False,
 ) -> None:
-    """Persist catalog data to disk. Best-effort — errors are logged, not raised.
+    """Persist catalog data to disk. Best-effort unless a refresh requires confirmed persistence.
 
     ``mode="replace"`` stores a fresh source snapshot. ``mode="seed_if_missing"``
     only writes when no cache exists, so lightweight list calls cannot downgrade
     a richer sync-catalog-metadata snapshot.
     """
+    from data_formulator.data_loader.external_data_loader import PartialListing
+
+    if isinstance(tables, PartialListing) or refresh_status == "partial":
+        refresh_status = "partial"
+        refresh_kind = "listing"
     try:
         path = _cache_file(workspace_root, source_id, mkdir=True)
         if mode == "seed_if_missing" and path.exists():
@@ -194,10 +226,14 @@ def save_catalog(
             refresh_kind = "full"
         if refresh_kind == "listing":
             tables = _merge_catalog_listing(previous.get("tables") or [], tables)
+            if refresh_status == "partial":
+                seen = {row.get("table_key") or row["name"] for row in tables}
+                tables.extend(row for row in previous.get("tables", [])
+                              if (row.get("table_key") or row["name"]) not in seen)
         metadata_refreshed_at = (
             now
             if refresh_kind == "full"
-            else previous.get("metadata_refreshed_at") or previous.get("synced_at")
+            else previous.get("metadata_refreshed_at", previous.get("synced_at"))
         )
         payload = {
             "schema_version": CATALOG_CACHE_SCHEMA_VERSION,
@@ -214,37 +250,45 @@ def save_catalog(
         _atomic_write_payload(workspace_root, source_id, payload)
         logger.debug("Catalog cache written: %s (%d tables)", path, len(tables))
     except Exception:
+        if strict:
+            raise
         logger.debug("Failed to write catalog cache for %s", source_id, exc_info=True)
 
 
-_TABLE_UPDATE_LOCK = threading.Lock()
+def inspection_fresh(table: dict[str, Any], ttl: int | None) -> bool:
+    return (not (table.get("metadata") or {}).get("schema_invalidated")
+            and _age_and_freshness(table.get("inspected_at"), ttl, _utc_now())[1] == "fresh")
 
 
+@_serialized_write
 def update_table_metadata(
     workspace_root: Path | str,
     source_id: str,
     updates: dict[str, dict[str, Any]],
-) -> None:
-    """Merge metadata fetched for individual tables (``table_key -> metadata``) into the cached
-    catalog, keeping its listing. Non-empty values win. Best-effort, like every cache write."""
-    if not updates:
-        return
-    try:
-        with _TABLE_UPDATE_LOCK:
-            payload = _load_catalog_raw(workspace_root, source_id)
-            if not payload:
-                return
-            tables = []
-            for table in payload.get("tables") or []:
-                fetched = updates.get(table.get("table_key"))
-                if fetched:
-                    metadata = dict(table.get("metadata") or {})
-                    metadata.update({key: value for key, value in fetched.items() if value not in (None, "", [], {})})
-                    table = {**table, "metadata": metadata}
-                tables.append(table)
-            _atomic_write_payload(workspace_root, source_id, {**payload, "tables": tables})
-    except Exception:
-        logger.debug("Failed to update table metadata for %s", source_id, exc_info=True)
+) -> dict[str, dict[str, Any]]:
+    """Install complete inspections by stable key without advancing the namespace clock."""
+    payload = _load_catalog_raw(workspace_root, source_id)
+    if not payload:
+        return {}
+    changed = {}
+    now = _utc_now().isoformat()
+    for table in payload["tables"]:
+        key = table.get("table_key") or table["name"]
+        fetched = updates.get(key)
+        if not fetched or not fetched.get("columns") or fetched.get("source_metadata_status") in (
+                "partial", "unavailable"):
+            continue
+        metadata = dict(table.get("metadata") or {})
+        for field in ("schema_invalidated", "sample_rows", "row_count", "relationships", "inspection",
+                      "source_metadata_status"):
+            metadata.pop(field, None)
+        metadata.update(fetched)
+        table["metadata"] = metadata
+        table["inspected_at"] = now
+        changed[key] = table
+    if changed:
+        _atomic_write_payload(workspace_root, source_id, payload)
+    return changed
 
 
 def catalog_table_identifiers(table: dict[str, Any]) -> set[str]:
@@ -267,7 +311,8 @@ def note_table_outcome(
 
     ``table_state="missing"`` drops every entry naming the table (the source
     confirmed it is gone); ``"unreadable"`` flags them with ``read_error`` (the
-    source lists the table but cannot read it); ``""`` clears that flag after a
+    source lists the table but cannot read it); ``"schema"`` invalidates columns
+    contradicted by the source; ``""`` clears the read error after a
     successful read. Returns how many entries changed. Best-effort.
     """
     if not identifier:
@@ -287,7 +332,21 @@ def note_table_outcome(
                 if table_state == "missing":
                     changed += 1
                     continue
-                if table_state == "unreadable":
+                if table_state == "schema":
+                    from data_formulator.data_loader.connector_errors import rejected_column
+                    column = rejected_column(reason)
+                    # A typo in the query is not evidence that the cached schema changed.
+                    if not column or not any(isinstance(item, dict) and item.get("name") == column
+                                             for item in metadata.get("columns") or []):
+                        tables.append(table)
+                        continue
+                    metadata.pop("columns")
+                    metadata.pop("sample_rows", None)
+                    metadata.pop("relationships", None)
+                    metadata.pop("source_metadata_status", None)
+                    metadata["schema_invalidated"] = True
+                    table.pop("inspected_at", None)
+                elif table_state == "unreadable":
                     metadata["read_error"] = {"message": reason[:300], "at": _utc_now().isoformat()}
                 elif "read_error" in metadata:
                     del metadata["read_error"]
@@ -304,6 +363,7 @@ def note_table_outcome(
         return 0
 
 
+@_serialized_write
 def record_catalog_refresh_failure(
     workspace_root: Path | str,
     source_id: str,
@@ -374,13 +434,15 @@ def load_catalog_snapshot(
     current = (now or _utc_now()).astimezone(timezone.utc)
     legacy_synced_at = raw.get("synced_at")
     listing_refreshed_at = raw.get("listing_refreshed_at") or legacy_synced_at
-    metadata_refreshed_at = raw.get("metadata_refreshed_at") or legacy_synced_at
+    metadata_refreshed_at = raw.get("metadata_refreshed_at", legacy_synced_at)
     listing_age, listing_freshness = _age_and_freshness(
         listing_refreshed_at, listing_ttl_seconds, current,
     )
     metadata_age, metadata_freshness = _age_and_freshness(
         metadata_refreshed_at, metadata_ttl_seconds, current,
     )
+    if any((table.get("metadata") or {}).get("schema_invalidated") for table in raw.get("tables") or []):
+        metadata_freshness = "stale"
     return CatalogSnapshot(
         source_id=str(raw.get("source_id") or source_id),
         tables=raw.get("tables") or [],

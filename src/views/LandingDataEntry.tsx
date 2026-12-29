@@ -5,6 +5,7 @@ import type { DataFormulatorState } from '../app/dfSlice';
 import type { LiveQuestion, livePickCopy } from '../app/liveDataPick';
 import type { Theme } from '@mui/material/styles';
 import UploadFileIcon from '@mui/icons-material/UploadFile';
+import BoltOutlinedIcon from '@mui/icons-material/BoltOutlined';
 import AddIcon from '@mui/icons-material/Add';
 import CreateNewFolderIcon from '@mui/icons-material/CreateNewFolder';
 import { useTranslation } from 'react-i18next';
@@ -96,6 +97,7 @@ interface LandingDataEntryProps {
     onLinkFolder?: () => void;
     onSelectConnector: (connector: ConnectorInstance) => void;
     connectors: ConnectorInstance[];
+    hideSources?: boolean;
     readOnly?: boolean;
     tipContext?: LandingTipContext;
     space?: LandingSpace;
@@ -116,32 +118,32 @@ const useAppTips = (context?: LandingTipContext): LandingTipItem[] => {
     const config = useSelector((state: DataFormulatorState) => state.serverConfig);
     const tips: LandingTipItem[] = [
         {
-            text: t('upload.tip.create', { defaultValue: 'Ask your agent to create interactive dashboards, maps, reports, or custom data apps.' }),
-            prompt: t('upload.tip.createPrompt', { defaultValue: 'Build a dashboard of US household income by state from the example datasets.' }),
+            text: t('upload.tip.create', { defaultValue: 'Ask the agent to turn your data into a dashboard or map.' }),
+            prompt: t('upload.tip.createPrompt'),
         },
     ];
     if (!config.DISABLE_DATA_CONNECTORS) {
         tips.push({
-            text: t('upload.tip.connectSources', { defaultValue: 'Your agent can help you connect to sources like PostgreSQL, Snowflake, or Power BI.' }),
+            text: t('upload.tip.connectSources', { defaultValue: 'Ask the agent how to connect a database like PostgreSQL.' }),
             prompt: t('upload.tip.connectPrompt', { defaultValue: 'Which data sources can I connect to, and what do I need for each?' }),
         });
     } else if (context?.hasUserSources) {
         tips.push({
-            text: t('upload.tip.sources', { defaultValue: 'You can ask your agent to combine and analyze data across multiple sources.' }),
+            text: t('upload.tip.sources', { defaultValue: 'Ask the agent to compare data from two sources.' }),
             prompt: t('upload.tip.sourcesPrompt', { defaultValue: 'What data is in my connected sources, and what could I learn by combining it?' }),
         });
     }
     if (context?.recentSession) {
         tips.push({
-            text: t('upload.tip.history', { defaultValue: 'You can ask your agent to reuse charts and data from earlier sessions.' }),
+            text: t('upload.tip.history', { defaultValue: 'Ask the agent to reuse a chart from a past session.' }),
             prompt: t('upload.tip.historyPrompt', { session: context.recentSession, defaultValue: 'What did I find in “{{session}}”, and what should I look at next?' }),
         });
     }
     if (context?.canWorkflow) {
         tips.push({
             text: context.canSchedule
-                ? t('upload.tip.scheduledWorkflow', { defaultValue: 'Your agent can turn an analysis into a workflow that runs automatically on a schedule.' })
-                : t('upload.tip.workflow', { defaultValue: 'Your agent can turn an analysis into a workflow you can run on fresh data.' }),
+                ? t('upload.tip.scheduledWorkflow', { defaultValue: 'Schedule a workflow to refresh your report every week.' })
+                : t('upload.tip.workflow', { defaultValue: 'Turn your analysis into a workflow you can rerun on fresh data.' }),
             prompt: context.recentSession
                 ? t('upload.tip.workflowPrompt', { session: context.recentSession, defaultValue: 'Turn “{{session}}” into a workflow I can run again.' })
                 : t('upload.tip.workflowIdeasPrompt', { defaultValue: 'What kinds of workflows can you build for me?' }),
@@ -149,7 +151,7 @@ const useAppTips = (context?: LandingTipContext): LandingTipItem[] => {
     }
     if (config.MCP_AVAILABLE) {
         tips.push({
-            text: t('upload.tip.mcp', { defaultValue: 'Your agent can help you set up new MCP connections to expand its capabilities.' }),
+            text: t('upload.tip.mcp', { defaultValue: 'Connect an MCP server to give the agent more tools.' }),
             ...(config.TOOLS_MODE && !config.MCP_SERVERS_ON
                 ? { setup: () => requestToolsDialog() }
                 : { prompt: t('upload.tip.mcpPrompt', { defaultValue: 'Which tools could I add through MCP, and what would each let me do?' }) }),
@@ -157,19 +159,19 @@ const useAppTips = (context?: LandingTipContext): LandingTipItem[] => {
     }
     if (config.BROWSER_AVAILABLE) {
         tips.push(config.BROWSER_ENABLED ? {
-            text: t('upload.tip.browser', { defaultValue: 'You can ask your agent to discover data on interactive websites.' }),
+            text: t('upload.tip.browser', { defaultValue: 'Ask the agent to find and chart data from a website.' }),
             prompt: t('upload.tip.browserPrompt', { defaultValue: 'Find this year\'s global temperatures and chart how they compare with past years.' }),
         } : {
-            text: t('upload.tip.enableBrowser', { defaultValue: 'Enable browser access so your agent can find data on interactive websites.' }),
+            text: t('upload.tip.enableBrowser', { defaultValue: 'Enable browser access so the agent can find data online.' }),
             setup: () => requestToolsDialog('browser'),
         });
     }
     if (config.IS_LOCAL_MODE && config.TERMINAL_AVAILABLE && (config.TERMINAL_ENABLED || !config.TERMINAL_CONFIG_LOCKED)) {
         tips.push(config.TERMINAL_ENABLED ? {
-            text: t('upload.tip.terminal', { defaultValue: 'You can ask your agent to discover local files and data tools.' }),
+            text: t('upload.tip.terminal', { defaultValue: 'Ask the agent to find data files in your Downloads folder.' }),
             prompt: t('upload.tip.terminalPrompt', { defaultValue: 'Which data files are in my Downloads folder, and what\'s in them?' }),
         } : {
-            text: t('upload.tip.enableTerminal', { defaultValue: 'Enable terminal access so your agent can directly find data and use tools installed on your computer.' }),
+            text: t('upload.tip.enableTerminal', { defaultValue: 'Enable terminal access so the agent can find local files.' }),
             setup: () => requestToolsDialog('terminal'),
         });
     }
@@ -189,7 +191,7 @@ const useSpaceTips = (space: LandingSpace): LandingTipItem[] => {
     const questions = space.questions.map(openingQuestion).filter((text): text is string => !!text)
         .map(text => ({ text, prompt: text, question: true }));
     const tips: LandingTipItem[] = space.tips.length || !space.dataset ? space.tips : [{
-        text: t('upload.tip.create', { defaultValue: 'Ask your agent to create interactive dashboards, maps, reports, or custom data apps.' }),
+        text: t('upload.tip.create', { defaultValue: 'Ask the agent to turn your data into a dashboard or map.' }),
         prompt: t('upload.tip.createFromPrompt', { dataset: space.dataset, defaultValue: 'Build a dashboard from the “{{dataset}}” data.' }),
     }];
     return Array.from({ length: Math.max(questions.length, tips.length) }, (_, i) => [questions[i], tips[i]]).flat().filter(Boolean);
@@ -220,29 +222,24 @@ const LandingTips = ({ tips, start = 0, onTry }: {
         const timer = window.setInterval(() => setIndex(i => (i + 1) % count), 15_000);
         return () => window.clearInterval(timer);
     }, [count, hovered, focused]);
+    if (!count) return null;
+    const { text, question, prompt, setup } = tips[current];
     return <Box onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
         onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
-        sx={{ mt: 0.75, display: 'flex', alignItems: 'center', gap: 0.75, color: 'text.secondary', fontSize: textVar.sm }}>
-        {/* Stack tips in one cell so even wrapped translations reserve the same height. */}
-        <Box sx={{ display: 'grid', flex: 1, minWidth: 0 }}>
-            {tips.map(({ text, question, prompt, setup }, i) => (
-                <Box key={text} aria-hidden={i !== current} sx={{ gridArea: '1 / 1', alignSelf: 'center',
-                    visibility: i === current ? 'visible' : 'hidden' }}>
-                    <span role="status" aria-live="off">{question ? t('upload.tip.tryAsking', { defaultValue: 'Try asking:' }) : t('upload.tip.prefix', { defaultValue: 'Tips:' })} {text}</span>
-                    {(prompt || (setup && config.TOOLS_MODE)) &&
-                        <Button type="button" size="small" variant="text" color="primary" aria-haspopup={setup ? 'dialog' : undefined}
-                            onClick={setup ?? (() => prompt && onTry?.(prompt))}
-                            sx={{ ml: 0.75, minWidth: 0, minHeight: 22, p: 0, gap: 0.375, fontSize: 'inherit',
-                                visibility: setup || onTry ? 'inherit' : 'hidden',
-                                textTransform: 'none', whiteSpace: 'nowrap', verticalAlign: 'baseline',
-                                '&:hover, &.Mui-focusVisible': { bgcolor: 'transparent', textDecoration: 'underline' } }}>
-                            {setup ? t('upload.tip.setUp', { defaultValue: 'Set up' }) : t('upload.tip.tryIt', { defaultValue: 'Try' })}
-                            <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden>
-                                <path d="M2 10 10 2M3 2h7v7" stroke="currentColor" fill="none" />
-                            </svg>
-                        </Button>}
-                </Box>
-            ))}
+        sx={{ display: 'flex', alignItems: 'center', gap: 0.75, color: 'text.secondary', fontSize: textVar.sm }}>
+        <Box sx={{ marginInlineStart: 'auto', minWidth: 0, textAlign: 'start', overflowWrap: 'anywhere' }}>
+            <span role="status" aria-live="off">{question ? t('upload.tip.tryAsking', { defaultValue: 'Try asking:' }) : t('upload.tip.prefix', { defaultValue: 'Tips:' })} {text}</span>
+            {((prompt && onTry) || (setup && config.TOOLS_MODE)) &&
+                <Button size="small" aria-haspopup={setup ? 'dialog' : undefined}
+                    onClick={setup ?? (() => prompt && onTry?.(prompt))}
+                    sx={{ ml: 0.75, minWidth: 0, minHeight: 22, p: 0, gap: 0.375, fontSize: 'inherit',
+                        textTransform: 'none', whiteSpace: 'nowrap', verticalAlign: 'baseline',
+                        '&:hover, &.Mui-focusVisible': { bgcolor: 'transparent', textDecoration: 'underline' } }}>
+                    {setup ? t('upload.tip.setUp', { defaultValue: 'Set up' }) : t('upload.tip.tryIt', { defaultValue: 'Try' })}
+                    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden>
+                        <path d="M2 10 10 2M3 2h7v7" stroke="currentColor" fill="none" />
+                    </svg>
+                </Button>}
         </Box>
         {count > 1 && <Box sx={{ display: 'flex', alignItems: 'center', flexShrink: 0, fontVariantNumeric: 'tabular-nums',
             // The arrow itself, not its button, ends at the input's edge.
@@ -261,7 +258,7 @@ const LandingTips = ({ tips, start = 0, onTry }: {
 };
 
 export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
-    onStartChat, ensureActiveWorkspace, onUpload, onConnect, onLinkFolder, onSelectConnector, connectors, readOnly = false, tipContext, space,
+    onStartChat, ensureActiveWorkspace, onUpload, onConnect, onLinkFolder, onSelectConnector, connectors, hideSources, readOnly = false, tipContext, space,
 }) => {
     const { t } = useTranslation();
     const [input, setInput] = useState('');
@@ -302,6 +299,14 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
         }));
     }, [connectors, t]);
     const onTry = disabled || input || images.length || attachments.length ? undefined : tryPrompt;
+    const quickActions = space ? [
+        { label: t('upload.quickActions.space'), prompt: t('upload.quickActions.spacePrompt') },
+    ] : [
+        { label: t('upload.quickActions.summary'), prompt: t('upload.sessionStart.summary') },
+    ];
+    if (!space && (hideSources || !onConnect)) {
+        quickActions.push({ label: t('upload.quickActions.householdIncome'), prompt: t('upload.tip.createPrompt') });
+    }
     return <Box sx={{ width: '100%', maxWidth: space ? SPACE_COLUMN : 800, mx: 'auto', textAlign: 'left' }}>
         {error && <Alert severity="error" onClose={() => setError('')} sx={{ mb: 1 }}>{error}</Alert>}
         <AgentChatInput inputRef={inputRef} value={input} onChange={setInput} images={images} onImagesChange={setImages}
@@ -332,9 +337,23 @@ export const LandingDataEntry: React.FC<LandingDataEntryProps> = ({
             sx={{ borderColor: (theme: Theme) => heroInputLine(theme),
                 boxShadow: ambientShadow('0 5px 18px rgba(32, 33, 36, 0.11), 0 1px 4px rgba(32, 33, 36, 0.07)'),
                 '&:hover': { boxShadow: ambientShadow('0 6px 20px rgba(32, 33, 36, 0.11), 0 2px 6px rgba(32, 33, 36, 0.06)') } }} />
-        {space ? <SpaceTips key={space.dataset} space={space} onTry={onTry} />
-            : <AppTips context={tipContext} onTry={onTry} />}
-        {!space && <LandingSources connectors={connectors} onSelectConnector={onSelectConnector} onUpload={onUpload}
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 3, rowGap: 1, mt: 1.25 }}>
+                <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap',
+                    '& .MuiButton-root': { textTransform: 'none', fontSize: textVar.sm, py: 0.25, px: 1,
+                        borderColor: 'divider', color: 'text.primary', '&:hover': { borderColor: 'primary.main', color: 'primary.main' } },
+                    '& .MuiButton-startIcon': { ml: 0, mr: 0.5, '& > *:first-of-type': { fontSize: iconVar.md } } }}>
+                    {quickActions.map(({ label, prompt }) => <Button key={prompt} size="small" variant="outlined"
+                        disabled={!onTry} title={prompt} startIcon={<BoltOutlinedIcon />} onClick={() => submit(prompt, [], [])}>
+                        {label}
+                    </Button>)}
+                </Box>
+                <Box sx={{ flex: '1 1 50%', minWidth: 0, lineHeight: 1.5,
+                    '& [role="status"]': { color: 'text.primary' } }}>
+                    {space ? <SpaceTips key={space.dataset} space={space} onTry={onTry} />
+                        : <AppTips context={tipContext} onTry={onTry} />}
+                </Box>
+        </Box>
+        {!space && !hideSources && <LandingSources connectors={connectors} onSelectConnector={onSelectConnector} onUpload={onUpload}
             onLinkFolder={onLinkFolder} onConnect={onConnect} />}
     </Box>;
 };

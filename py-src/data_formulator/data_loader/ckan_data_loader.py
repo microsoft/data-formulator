@@ -33,7 +33,7 @@ import pyarrow as pa
 import requests
 
 from data_formulator.data_loader import probe_utils
-from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, CatalogNode, ExternalDataLoader
+from data_formulator.data_loader.external_data_loader import MAX_IMPORT_ROWS, CatalogNode, ExternalDataLoader, PartialListing
 from data_formulator.data_loader.query_runtime import check_cancelled
 from data_formulator.data_loader.safe_http import get_following_safe_redirects
 from data_formulator.security.sanitize import sanitize_error_message
@@ -354,14 +354,19 @@ class CkanDataLoader(ExternalDataLoader):
                            "metadata": metadata})
         return tables
 
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        if self.dataset:
+            self._packages_by_key.pop(self.dataset, None)
+        return self.list_tables(table_filter)
+
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         needle = _text(table_filter)
-        tables = [leaf for package in self._packages(None if self.dataset else needle or None)
-                  for leaf in self._leaves(package)]
+        packages = self._packages(None if self.dataset else needle or None)
+        tables = [leaf for package in packages for leaf in self._leaves(package)]
         if self.dataset and needle:
             tables = [table for table in tables
                       if needle.lower() in f"{table['name']} {table['metadata']['display_name']}".lower()]
-        return tables
+        return PartialListing(tables) if len(packages) >= _CATALOG_MAX_DATASETS else tables
 
     def ls(self, path: list[str] | None = None, filter: str | None = None) -> list[CatalogNode]:
         path = path or []
@@ -416,6 +421,11 @@ class CkanDataLoader(ExternalDataLoader):
             self._datastores[resource_id] = (columns, total if isinstance(total, int) else None,
                                              any(item["id"] == "_id" for item in fields))
         return self._datastores[resource_id]
+
+    def inspect_table(self, table: dict[str, Any]) -> dict[str, Any]:
+        self._datastores.pop(table["table_key"], None)
+        self._resources.pop(table["table_key"], None)
+        return super().inspect_table(table)
 
     def get_metadata(self, path: list[str]) -> dict[str, Any]:
         if not path:

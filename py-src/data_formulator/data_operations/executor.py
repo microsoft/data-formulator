@@ -128,6 +128,7 @@ class DataOperationExecutor:
                 origin = metadata.imported_from or {} if metadata else {}
                 known_sources.add((origin.get("source_id"), origin.get("table_key")))
         failed_steps: list[FailedOperationStep] = []
+        read_sources: set[str] = set()
         for step_index, step in enumerate(plan.steps):
             check_cancelled()
             table_name = self._allocate_table_name(self._requested_table_name(step), used_names)
@@ -156,6 +157,7 @@ class DataOperationExecutor:
                     step_index=step_index,
                 ))
                 self._note_table_outcome(step)
+                read_sources.add(step.source_id)
             except Exception as exc:
                 logger.exception(
                     "Data operation %s failed to load step %d (%s)",
@@ -163,20 +165,20 @@ class DataOperationExecutor:
                     step_index,
                     step.display_name,
                 )
-                if isinstance(exc, (ValueError, NotImplementedError)):
-                    message = str(exc)
-                else:
-                    from data_formulator.data_loader.connector_errors import classify_connector_error
-                    info = classify_connector_error(exc, operation="import")
-                    message = _load_failure_message(step.display_name, exc, info)
-                    if info.table_state:
-                        removed = self._note_table_outcome(step, info.table_state, info.reason)
-                        if info.table_state == "missing":
-                            if removed:
-                                message += " It was removed from the catalog."
-                            # A reference to a table that no longer exists cannot open.
-                            result_references = [item for item in result_references
-                                                 if (item.get("connectorId"), item.get("tableKey")) != source_key]
+                from data_formulator.data_loader.connector_errors import classify_connector_error
+                info = classify_connector_error(exc, operation="import")
+                validation = isinstance(exc, (ValueError, NotImplementedError))
+                message = str(exc) if validation else _load_failure_message(step.display_name, exc, info)
+                if info.table_state and (not validation or info.table_state == "schema"):
+                    changed = self._note_table_outcome(step, info.table_state, info.reason)
+                    if info.table_state == "missing":
+                        if changed:
+                            message += " It was removed from the catalog."
+                        # A reference to a table that no longer exists cannot open.
+                        result_references = [item for item in result_references
+                                             if (item.get("connectorId"), item.get("tableKey")) != source_key]
+                    elif changed and info.table_state == "schema":
+                        message += " Cached columns were invalidated; read the table schema again."
                 failed_steps.append(FailedOperationStep(
                     step_index=step_index,
                     display_name=step.display_name,
@@ -185,6 +187,10 @@ class DataOperationExecutor:
                         message=message,
                     ),
                 ))
+        # Start background work only after the plan has finished using its loaders.
+        from data_formulator.datalake.catalog_refresh import revalidate_after_read
+        for source_id in read_sources:
+            revalidate_after_read(self._workspace, source_id)
         for reference in result_references:
             for table_id in result_table_ids:
                 metadata = self._workspace.get_table_metadata(table_id)

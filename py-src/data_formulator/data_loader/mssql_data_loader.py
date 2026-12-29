@@ -7,7 +7,7 @@ from typing import Any
 import mssql_python
 import pyarrow as pa
 
-from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name, _esc_str
+from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, PartialListing, sanitize_table_name, _esc_str
 from data_formulator.data_loader import probe_utils
 from data_formulator.datalake.parquet_utils import df_to_safe_records
 
@@ -479,7 +479,7 @@ class MSSQLDataLoader(ExternalDataLoader):
 
         except Exception as e:
             log.error(f"Failed to list tables from SQL Server: {e}")
-            results = []
+            results = PartialListing()
 
         return results
 
@@ -592,6 +592,10 @@ class MSSQLDataLoader(ExternalDataLoader):
 
         return results
 
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        # The cross-database implementation uses bulk information_schema queries.
+        return self.sync_catalog_metadata(table_filter)
+
     def sync_catalog_metadata(
         self, table_filter: str | None = None,
     ) -> list[dict[str, Any]]:
@@ -619,6 +623,7 @@ class MSSQLDataLoader(ExternalDataLoader):
             try:
                 all_tables.extend(self._list_tables_for_db(db, table_filter))
             except Exception:
+                all_tables = PartialListing(all_tables)
                 log.debug(
                     "sync_catalog_metadata skipped database %s", db,
                     exc_info=True,
