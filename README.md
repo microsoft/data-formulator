@@ -5,7 +5,7 @@
 
 
 <p align="center">
-  🪄 Explore data with visualizations, powered by AI agents.
+  🪄 Explore any data with visualizations, powered by AI agents.
 </p>
 
 <p align="center">

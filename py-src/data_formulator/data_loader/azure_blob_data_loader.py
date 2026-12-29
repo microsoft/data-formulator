@@ -129,6 +129,7 @@ class AzureBlobDataLoader(ExternalDataLoader):
     
     AUTH_GUIDE = "azure_blob.md"
     QUERY_EXECUTION = "remote_file_scan"
+    INDEPENDENT_FILE_READS = True
 
     def __init__(self, params: dict[str, Any]):
         self.params = params

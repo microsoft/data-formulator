@@ -26,6 +26,8 @@ export interface LandingTipContext {
     hasUserSources: boolean;
     /** The name of the user's latest session, for prompts about their own work. */
     recentSession?: string;
+    /** How many saved sessions the user has. */
+    sessionCount?: number;
     /** Whether the deployment offers workflows at all. */
     canWorkflow: boolean;
     canSchedule: boolean;
@@ -112,6 +114,9 @@ interface LandingTipItem {
     setup?: () => void;
 }
 
+/** Enough saved sessions that searching across them helps more than scrolling the list. */
+const PAST_SESSIONS_TIP_MIN = 5;
+
 /** What the app can do, as far as the user and the deployment allow. */
 const useAppTips = (context?: LandingTipContext): LandingTipItem[] => {
     const { t } = useTranslation();
@@ -133,10 +138,10 @@ const useAppTips = (context?: LandingTipContext): LandingTipItem[] => {
             prompt: t('upload.tip.sourcesPrompt', { defaultValue: 'What data is in my connected sources, and what could I learn by combining it?' }),
         });
     }
-    if (context?.recentSession) {
+    if ((context?.sessionCount ?? 0) >= PAST_SESSIONS_TIP_MIN) {
         tips.push({
-            text: t('upload.tip.history', { defaultValue: 'Ask the agent to reuse a chart from a past session.' }),
-            prompt: t('upload.tip.historyPrompt', { session: context.recentSession, defaultValue: 'What did I find in “{{session}}”, and what should I look at next?' }),
+            text: t('upload.tip.pastSessions', { defaultValue: 'The agent can help you summarize past sessions and find stuff from them.' }),
+            prompt: t('upload.tip.pastSessionsPrompt', { defaultValue: 'Summarize what I have explored across my past sessions, and point out anything worth following up on.' }),
         });
     }
     if (context?.canWorkflow) {

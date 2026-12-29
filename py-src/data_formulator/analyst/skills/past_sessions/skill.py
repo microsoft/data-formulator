@@ -18,6 +18,7 @@ from typing import Any
 
 from data_formulator.analyst import names
 from data_formulator.analyst.skills.base import SkillContext, ToolResult
+from data_formulator.parallel_reads import ordered_reads
 
 MAX_ITEMS = 10
 MAX_SCANNED = 60
@@ -345,13 +346,15 @@ def past_sessions(args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
     items = items if isinstance(items, list) else [items]
     if len(items) > MAX_ITEMS:
         raise ValueError(f"At most {MAX_ITEMS} items per call")
-    results = []
-    for item in items:
+    def process(item):
         try:
-            results.append({"item": item, **copy(past, item, args["copy"], ctx)} if args.get("copy")
-                           else read(past, item, args))
+            if args.get("copy"):
+                return {"item": item, **copy(past, item, args["copy"], ctx)}
+            return read(past, item, args)
         except ValueError as error:
-            results.append({"item": item, "error": str(error)})
+            return {"item": item, "error": str(error)}
+
+    results = [process(item) for item in items] if args.get("copy") else list(ordered_reads(process, items))
     copied = [entry for result in results for entry in result.pop("copied", [])]
     return {**past.label, "items": results, **({"copied": copied} if copied else {})}
 

@@ -31,6 +31,7 @@ from pathlib import PurePosixPath
 from typing import Any, Iterator
 
 from data_formulator.analyst import names, session_fs
+from data_formulator.parallel_reads import ordered_reads
 
 logger = logging.getLogger(__name__)
 
@@ -515,22 +516,31 @@ class SessionFiles:
             else:
                 wanted.append(item)
         seen: set[str] = set()
-        results: list[dict[str, Any]] = []
-        used = 0
-        images = 0
+        selected = []
+        skipped = []
         for index, item in enumerate(wanted):
             key = json.dumps(item, sort_keys=True, default=str)
             if key in seen:
                 continue
             seen.add(key)
             if index >= MAX_BATCH_FILES:
-                results.append({"path": item["path"], "not_read": f"more than {MAX_BATCH_FILES} items; read it separately"})
+                skipped.append({"path": item["path"], "not_read": f"more than {MAX_BATCH_FILES} items; read it separately"})
                 continue
+            selected.append(item)
+
+        def read_one(item):
             try:
-                result = self.read_item(item)
+                # Each reader owns its lazy source and workflow caches.
+                reader = SessionFiles(self.ctx) if len(selected) > 1 else self
+                return reader.read_item(item)
             except ValueError as error:
-                results.append({"path": item["path"], "error": str(error)})
-                continue
+                return {"path": item["path"], "error": str(error)}
+
+        results: list[dict[str, Any]] = []
+        used = 0
+        images = 0
+        for index, result in enumerate(ordered_reads(read_one, selected)):
+            item = selected[index]
             size = len(str(result.get("content", "")))
             if used + size > MAX_BATCH_CHARS and results:
                 results.append({"path": item["path"], "not_read": "over this call's size budget; read it separately"})
@@ -542,7 +552,7 @@ class SessionFiles:
                 images += 1
             used += size
             results.append(result)
-        response: dict[str, Any] = {"files": results}
+        response: dict[str, Any] = {"files": results + skipped}
         if unmatched:
             response["no_match"] = unmatched
         return response

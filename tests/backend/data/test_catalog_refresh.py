@@ -106,6 +106,37 @@ def test_concurrent_inspections_share_one_fetch_and_do_not_resurrect_removed_tab
     assert load_catalog(tmp_path, "src") == rows[1:]
 
 
+def test_listing_and_table_inspection_share_a_mutable_loader_exclusively(tmp_path):
+    from threading import Event
+    from data_formulator.datalake.catalog_refresh import list_namespace
+
+    started, inspecting, release = Event(), Event(), Event()
+    row = {"name": "orders", "table_key": "orders"}
+    save_catalog(tmp_path, "src", [row])
+
+    class Loader:
+        def list_tables(self):
+            started.set()
+            assert release.wait(3)
+            return [row]
+
+        def get_metadata(self, path):
+            inspecting.set()
+            return {"columns": [{"name": "id"}]}
+
+    loader = Loader()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        listing = pool.submit(list_namespace, loader)
+        assert started.wait(3)
+        inspection = pool.submit(inspect_catalog_table, tmp_path, "src", row, 60, loader=loader)
+        try:
+            assert not inspecting.wait(0.1)
+        finally:
+            release.set()
+        assert listing.result() == [row]
+        assert inspection.result()["metadata"]["columns"] == [{"name": "id"}]
+
+
 def test_discovery_runs_outside_request_and_deduplicates(tmp_path):
     loader = MagicMock()
     loader.list_tables.return_value = []

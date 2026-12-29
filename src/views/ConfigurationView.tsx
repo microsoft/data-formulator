@@ -314,7 +314,7 @@ export const ConfigurationView = () => {
                                 <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'center', gap: 0.5, mt: 0.75 }}>
                                     <Box component="img" src={dfLogo} alt="" sx={{ width: 14, height: 14, flexShrink: 0 }} />
                                     <Typography variant="caption" sx={{ color: '#606060', minWidth: 0, lineHeight: 1.4, overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>
-                                        {draft.app_tagline?.trim() || t('landing.tagline', { defaultValue: 'Explore data with visualizations, powered by AI agents.' })}
+                                        {draft.app_tagline?.trim() || t('landing.tagline', { defaultValue: 'Explore any data with visualizations, powered by AI agents.' })}
                                     </Typography>
                                 </Box>
                             </Box>

@@ -7,6 +7,7 @@ from typing import Any, Generator
 from data_formulator.analyst.skills.base import Event, SkillContext, ToolResult
 from data_formulator.analyst.workspace_inputs import WorkspaceInputEngine, normalize_external_references
 from data_formulator.datalake.workspace import Workspace
+from data_formulator.parallel_reads import ordered_reads
 from data_formulator.data_operations import (
     ConnectorQueryStep,
     DataDiscoveryService,
@@ -62,18 +63,18 @@ class WorkspaceDataLoading:
             from data_formulator.datalake.catalog_cache import load_catalog
             from data_formulator.data_loader.connector_errors import classify_connector_error
             entries = {row.get("table_key") or row["name"]: row for row in load_catalog(root, source_id) or []}
-            results = []
-            for key in keys:
+            def inspect(key: str) -> dict[str, Any]:
                 if key not in entries:
-                    results.append({"table_key": key, "error": "Not in the indexed namespace."})
-                    continue
+                    return {"table_key": key, "error": "Not in the indexed namespace."}
                 try:
                     row = inspect_catalog_table(root, source_id, entries[key], None, force=True)
                     metadata = row["metadata"]
-                    results.append({"table_key": key, "inspected_at": row["inspected_at"],
-                                    "columns": metadata["columns"], "relationships": metadata.get("relationships", [])})
+                    return {"table_key": key, "inspected_at": row["inspected_at"],
+                            "columns": metadata["columns"], "relationships": metadata.get("relationships", [])}
                 except Exception as exc:
-                    results.append({"table_key": key, "error": classify_connector_error(exc, operation="catalog").message})
+                    return {"table_key": key, "error": classify_connector_error(exc, operation="catalog").message}
+
+            results = list(ordered_reads(inspect, keys))
             return {"source_id": source_id, "tables": results, "refreshed": all("error" not in r for r in results)}
         except Exception as exc:
             from data_formulator.data_loader.connector_errors import classify_connector_error

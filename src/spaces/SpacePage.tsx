@@ -152,11 +152,8 @@ const DataFormulatorIntro: React.FC = () => {
                 </Box>}
             </Link>
         </Box>
-        <Box component="span" sx={{ display: 'block', mt: 0.5 }}>
-            You can{' '}
-            <Link href={`https://github.com/${DATA_FORMULATOR_REPO}/releases/latest`} target="_blank" rel="noopener noreferrer"
-                underline="hover">download the desktop app</Link>{' '}
-            (macOS and Windows) to enjoy the full, flexible Data Formulator with your own data, models and connectors.
+        <Box component="span" sx={{ display: 'block', mt: 0.5, color: 'text.disabled' }}>
+            Desktop downloads for macOS and Windows are coming soon.
         </Box>
     </>;
 };

@@ -836,6 +836,30 @@ def test_native_probe_is_validated_by_loader_and_bounded(tmp_path: Path) -> None
     assert "rejected by loader" in probe(_NativeLoader(["kql"]), rejected)["error"]
 
 
+def test_refresh_overlaps_independent_table_reads_and_keeps_failures_local(tmp_path, monkeypatch):
+    from threading import Barrier
+    from data_formulator.analyst.skills.workspace.data_loading import WorkspaceDataLoading
+    from data_formulator.datalake.catalog_cache import load_catalog
+
+    together = Barrier(2, timeout=3)
+
+    class Loader:
+        INDEPENDENT_FILE_READS = True
+
+        def get_metadata(self, path):
+            together.wait()
+            return {"columns": [{"name": path[0]}]}
+
+    loader = Loader()
+    monkeypatch.setattr("data_formulator.data_connector.connector_is_available", lambda *a, **kw: True)
+    monkeypatch.setattr("data_formulator.data_connector.resolve_live_loader", lambda source_id: loader)
+    save_catalog(tmp_path, "files", [{"name": key, "table_key": key} for key in ("a", "b")])
+    result = WorkspaceDataLoading._refresh_catalog("files", _context(_Workspace(tmp_path)), ["b", "missing", "a"])
+    assert [row["table_key"] for row in result["tables"]] == ["b", "missing", "a"]
+    assert "error" in result["tables"][1]
+    assert [row["metadata"]["columns"][0]["name"] for row in load_catalog(tmp_path, "files")] == ["a", "b"]
+
+
 def test_probe_budget_is_shared_within_run_and_isolated_between_runs(tmp_path: Path) -> None:
     save_catalog(tmp_path, "warehouse", [{
         "name": "orders",

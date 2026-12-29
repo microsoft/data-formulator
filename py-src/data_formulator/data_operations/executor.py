@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import json
 import hashlib
+from contextlib import nullcontext
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit, quote
 from datetime import datetime, timezone
@@ -10,7 +11,8 @@ from dataclasses import dataclass
 from typing import Callable
 
 import pyarrow as pa
-from data_formulator.data_loader.query_runtime import check_cancelled, execute_source_query
+from data_formulator.data_loader.query_runtime import check_cancelled, execute_source_query, independent_query_workers
+from data_formulator.parallel_reads import loader_read, ordered_reads
 
 from data_formulator.datalake.parquet_utils import sanitize_table_name
 from data_formulator.data_loader.external_data_loader import (
@@ -87,6 +89,17 @@ def _load_failure_message(display_name: str, exc: Exception, info=None) -> str:
 
 
 @dataclass(frozen=True)
+class _FetchedTable:
+    table: pa.Table
+    semantic: bool
+    aggregate: bool
+    import_options: dict
+    loader_type: str
+    loader_params: dict
+    source_meta: dict | None
+
+
+@dataclass(frozen=True)
 class DataOperationExecutionResult:
     result_table_ids: tuple[str, ...]
     failed_steps: tuple[FailedOperationStep, ...] = ()
@@ -129,29 +142,53 @@ class DataOperationExecutor:
                 known_sources.add((origin.get("source_id"), origin.get("table_key")))
         failed_steps: list[FailedOperationStep] = []
         read_sources: set[str] = set()
-        for step_index, step in enumerate(plan.steps):
+        existing_sources = known_sources.copy()
+
+        def fetch(index: int) -> tuple[dict | None, _FetchedTable | None, Exception | None]:
+            step = plan.steps[index]
+            reference = None
+            try:
+                concrete = bool(step.materialize or step.query.to_dict())
+                if not concrete or (step.source_id, step.table_key) not in existing_sources:
+                    reference = self._virtual_reference(step)
+                if index in published or (reference is not None and not concrete):
+                    return reference, None, None
+                with loader_read(self._loader_resolver(step.source_id)) as loader:
+                    return reference, self._fetch_connector_query(loader, step), None
+            except Exception as exc:
+                # Keep the source reference even when materializing its query failed.
+                return reference, None, exc
+
+        def reads():
+            with independent_query_workers() if len(plan.steps) > 1 else nullcontext():
+                yield from ordered_reads(fetch, range(len(plan.steps)))
+
+        for step_index, (reference, fetched, error) in enumerate(reads()):
             check_cancelled()
+            step = plan.steps[step_index]
             table_name = self._allocate_table_name(self._requested_table_name(step), used_names)
             used_names.add(table_name)
             source_key = (step.source_id, step.table_key)
             try:
-                concrete_query = bool(step.materialize or step.query.to_dict())
-                reference = None if concrete_query and source_key in known_sources else self._virtual_reference(step)
                 if reference is not None:
                     if source_key not in known_sources:
                         result_references.append(reference)
                         known_sources.add(source_key)
-                    if not concrete_query:
+                    if not (step.materialize or step.query.to_dict()):
                         if not any(item["id"] == reference["id"] for item in result_references):
                             existing = next((item for item in self._external_references if item.get("id") == reference["id"]), reference)
                             result_references.append(existing)
                         continue
+                if error is not None:
+                    raise error
                 if step_index in published:
                     result_table_ids.append(published[step_index])
                     continue
+                assert fetched is not None
                 result_table_ids.append(self._publish_connector_query(
                     table_name,
                     step,
+                    fetched,
                     operation_id=operation.id,
                     plan_hash=plan.plan_hash,
                     step_index=step_index,
@@ -250,16 +287,11 @@ class DataOperationExecutor:
             },
         }
 
-    def _publish_connector_query(
+    def _fetch_connector_query(
         self,
-        table_name: str,
+        loader: ExternalDataLoader,
         step: ConnectorQueryStep,
-        *,
-        operation_id: str,
-        plan_hash: str,
-        step_index: int,
-    ) -> str:
-        loader = self._loader_resolver(step.source_id)
+    ) -> _FetchedTable:
         semantic = loader.query_model(step.source_table) == "semantic"
         import_options = self._build_import_options(step, semantic=semantic)
         aggregate_query = bool(step.query.group_by or step.query.aggregates or step.query.native or semantic)
@@ -278,12 +310,32 @@ class DataOperationExecutor:
             table = table.slice(0, step.query.limit)
 
         check_cancelled()
+        try:
+            source_meta = {} if aggregate_query and not semantic else loader.get_column_types(step.source_table)
+        except Exception:
+            logger.debug("Metadata enrichment skipped for %s", step.display_name, exc_info=True)
+            source_meta = None
+        return _FetchedTable(table, semantic, aggregate_query, import_options, loader.__class__.__name__,
+                             loader.get_safe_params(), source_meta)
+
+    def _publish_connector_query(
+        self,
+        table_name: str,
+        step: ConnectorQueryStep,
+        fetched: _FetchedTable,
+        *,
+        operation_id: str,
+        plan_hash: str,
+        step_index: int,
+    ) -> str:
+        table, import_options = fetched.table, fetched.import_options
+        semantic, aggregate_query = fetched.semantic, fetched.aggregate
         metadata = self._workspace.write_parquet_from_arrow(
             table,
             table_name,
             source_info={
-                "loader_type": loader.__class__.__name__,
-                "loader_params": loader.get_safe_params(),
+                "loader_type": fetched.loader_type,
+                "loader_params": fetched.loader_params,
                 "source_table": step.source_table,
                 "import_options": {
                 **import_options,
@@ -301,7 +353,7 @@ class DataOperationExecutor:
         # Parity with ExternalDataLoader.ingest_to_workspace: without this the
         # published table carries no source description or column descriptions.
         try:
-            source_meta = {} if aggregate_query and not semantic else loader.get_column_types(step.source_table)
+            source_meta = fetched.source_meta
             if source_meta and semantic:
                 source_meta = {**source_meta, "columns": _semantic_column_descriptions(
                     source_meta.get("columns") or [], [column.name for column in metadata.columns or []])}

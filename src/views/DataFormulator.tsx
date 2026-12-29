@@ -786,9 +786,11 @@ export const DataFormulatorFC = ({ previewDemoLanding = false }: { previewDemoLa
         connectors: pageConnectors,
     };
     const askDatasets = t('landing.demoAskDatasets', { defaultValue: 'What datasets do we have here?' });
+    const listedSessions = savedWorkspaces.filter(listedAsSession);
     const tipContext = {
         hasUserSources: pageConnectors.some(conn => (conn.connected || conn.sso_auto_connect) && conn.id !== 'sample_datasets'),
-        recentSession: sortSessions(savedWorkspaces.filter(listedAsSession), 'updated_desc')[0]?.display_name,
+        recentSession: sortSessions(listedSessions, 'updated_desc')[0]?.display_name,
+        sessionCount: listedSessions.length,
         canWorkflow: workflowsAvailable,
         canSchedule,
     };

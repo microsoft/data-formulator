@@ -34,6 +34,8 @@ class LocalFolderDataLoader(ExternalDataLoader):
 
     DISPLAY_NAME = "Local Folder"
 
+    INDEPENDENT_FILE_READS = True
+
     @staticmethod
     def list_params() -> list[dict[str, Any]]:
         return [

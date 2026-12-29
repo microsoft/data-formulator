@@ -120,6 +120,41 @@ def test_concurrent_inspections_stream_results_but_keep_model_order(monkeypatch)
     assert client.calls == 2
 
 
+@pytest.mark.parametrize("destination", ["scratch", "session"])
+def test_session_searches_and_reads_overlap_but_copy_is_a_barrier(monkeypatch, destination):
+    together = Barrier(3, timeout=3)
+    finished = []
+
+    def inspect(name, args, ctx):
+        if "copy" in args:
+            assert set(finished) == {"taxi", "sales", "previous"}
+            finished.append(args["copy"])
+        elif args.get("session") == "later":
+            assert finished[-1] == destination
+        else:
+            together.wait()
+            finished.append(args.get("query") or args["session"])
+        return ToolResult(text="ok")
+
+    skill = SimpleNamespace(handle_tool=inspect)
+    monkeypatch.setattr(AnalystAgent, "_loaded_skill_tool_map",
+                        lambda self: {"list_sessions": skill, "past_sessions": skill})
+    chunk = _chunk()
+    chunk.choices[0].delta.tool_calls = [
+        SimpleNamespace(index=i, id=str(i), type="function", function=SimpleNamespace(
+            name=name, arguments=json.dumps(args)))
+        for i, (name, args) in enumerate([
+            ("list_sessions", {"query": "taxi"}),
+            ("list_sessions", {"query": "sales"}),
+            ("past_sessions", {"session": "previous", "item": "tables/orders"}),
+            ("past_sessions", {"session": "previous", "item": "tables/orders", "copy": destination}),
+            ("past_sessions", {"session": "later"}),
+        ])
+    ]
+    _, _, messages = _run([[chunk, _chunk(finish_reason="tool_calls")], [_chunk("Done."), _chunk(finish_reason="stop")]])
+    assert [msg["content"] for msg in messages if msg["role"] == "tool"] == ["ok"] * 5
+
+
 def test_parallel_probes_keep_cancellation_and_serialize_reused_connector(monkeypatch):
     signal = Event()
     together = Barrier(2, timeout=3)

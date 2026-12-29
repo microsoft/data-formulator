@@ -23,6 +23,7 @@ from data_formulator.datalake.catalog_cache import (
     update_table_metadata,
 )
 from data_formulator.data_loader.external_data_loader import CatalogCachePolicy
+from data_formulator.parallel_reads import loader_read
 from data_formulator.datalake.naming import safe_source_id
 from data_formulator.security.path_safety import ConfinedDir
 
@@ -36,10 +37,11 @@ _INSPECTIONS: dict[tuple[str, str, str], Future] = {}
 
 def list_namespace(loader, table_filter: str | None = None):
     """Legacy loaders expose only list_tables."""
-    listing = loader.list_namespace if hasattr(type(loader), "list_namespace") else loader.list_tables
-    tables = listing(table_filter=table_filter) if table_filter else listing()
-    if hasattr(loader, "ensure_table_keys"):
-        loader.ensure_table_keys(tables)
+    with loader_read(loader) as reader:
+        listing = reader.list_namespace if hasattr(type(reader), "list_namespace") else reader.list_tables
+        tables = listing(table_filter=table_filter) if table_filter else listing()
+        if hasattr(reader, "ensure_table_keys"):
+            reader.ensure_table_keys(tables)
     return tables
 
 
@@ -60,10 +62,11 @@ def inspect_catalog_table(root: Path, source_id: str, table: dict[str, Any], ttl
         if loader is None:
             from data_formulator.data_connector import resolve_live_loader
             loader = resolve_live_loader(source_id)
-        if hasattr(type(loader), "inspect_tables"):
-            updates = loader.inspect_tables({**table, "table_key": table_key})
-        else:
-            updates = {table_key: loader.get_metadata(table.get("path") or [table["name"]])}
+        with loader_read(loader) as reader:
+            if hasattr(type(reader), "inspect_tables"):
+                updates = reader.inspect_tables({**table, "table_key": table_key})
+            else:
+                updates = {table_key: reader.get_metadata(table.get("path") or [table["name"]])}
         changed = update_table_metadata(root, source_id, updates)
         if table_key not in changed:
             raise ValueError("No complete schema could be verified for this table in the current catalog.")

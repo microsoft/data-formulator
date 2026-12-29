@@ -155,10 +155,12 @@ class DataDiscoveryService:
             return {"error": guidance.exhausted}
         try:
             from data_formulator.data_loader.query_runtime import execute_source_query
-            if query.get("native") is not None:
-                result = self._probe_native(loader, source_id, table_key, query)
-            else:
-                result = execute_source_query(loader, "probe", path, query)
+            from data_formulator.parallel_reads import loader_read
+            with loader_read(loader) as reader:
+                if query.get("native") is not None:
+                    result = self._probe_native(reader, source_id, table_key, query)
+                else:
+                    result = execute_source_query(reader, "probe", path, query)
         except Exception as exc:
             logger.debug("probe_data failed", exc_info=True)
             from data_formulator.data_loader.connector_errors import classify_connector_error

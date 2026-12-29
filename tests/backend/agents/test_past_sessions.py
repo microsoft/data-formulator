@@ -63,6 +63,24 @@ def test_finds_other_sessions_by_titles_but_never_by_or_with_their_requests(sess
     assert {item["session"] for item in _call({"session": "enso"}, sessions)["candidates"]} == {"session_enso", "session_enso_2"}
 
 
+def test_parallel_past_item_reads_preserve_order(sessions, monkeypatch):
+    from threading import Barrier
+    from data_formulator.analyst.skills.past_sessions import skill
+
+    together = Barrier(2, timeout=3)
+    original = skill.read
+
+    def read(past, item, args):
+        together.wait()
+        return original(past, item, args)
+
+    monkeypatch.setattr(skill, "read", read)
+    items = ["files/stations.csv", "reports/report-1"]
+    results = _call({"session": "session_enso", "item": items}, sessions)["items"]
+    assert [result["item"] for result in results] == items
+    assert all("content" in result for result in results)
+
+
 def test_reads_results_in_that_sessions_names_and_keeps_its_conversation_and_notes_out(sessions) -> None:
     listed = _call({"session": "ENSO snowfall"}, sessions)
     assert [table["item"] for table in listed["tables"]] == ["tables/snow_by_phase"]

@@ -145,7 +145,7 @@
   },
   "landing": {
     "exampleSessions": "Example sessions",
-    "tagline": "Explore data with visualizations, powered by AI agents.",
+    "tagline": "Explore any data with visualizations, powered by AI agents.",
     "updateAvailable": "Update to v{{version}}",
     "updateTitle": "Data Formulator {{version}} is available",
     "updateCurrent": "You have {{version}}.",

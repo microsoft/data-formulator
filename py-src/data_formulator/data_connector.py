@@ -552,7 +552,7 @@ class DataConnector:
         self._auto_connect = False
         self._auto_connect_failed: dict[str, float] = {}
         # One reconnect at a time per connector: a use that arrives mid-reconnect waits for it.
-        self._reconnect_lock = threading.Lock()
+        self._reconnect_lock = threading.RLock()
 
     # -- Factory -----------------------------------------------------------
 
@@ -996,6 +996,11 @@ class DataConnector:
         loader = self._get_loader(identity)
         if loader is not None:
             return loader
+        with self._reconnect_lock:
+            loader = self._get_loader(identity)
+            return loader if loader is not None else self._restore_loader(identity)
+
+    def _restore_loader(self, identity: str) -> ExternalDataLoader:
         # Enabled no-auth connectors need no setup, so lazily instantiate and
         # cache the loader on first use. The preference check above keeps a
         # user-disconnected built-in unavailable to both UI and agent paths.

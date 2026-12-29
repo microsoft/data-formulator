@@ -63,6 +63,7 @@ from data_formulator.agents.agent_utils import (
 from data_formulator.agents.client_utils import Client
 from data_formulator.agents.tool_calls import exception_text, prepare_tool_arguments
 from data_formulator.data_loader.query_runtime import check_cancelled, independent_query_workers
+from data_formulator.parallel_reads import MAX_READ_WORKERS, submit_read
 from data_formulator.datalake.parquet_utils import df_to_safe_records
 from data_formulator.datalake.workspace_metadata import MemorySource
 from data_formulator.error_handler import stream_step
@@ -2320,9 +2321,11 @@ class AnalystAgent:
                         name = tc.function.name
                         args, problem = prepare_tool_arguments(tc.function.arguments, tool_parameters.get(name))
                         call = (tc, args, problem)
-                        parallel = (not problem and name in skill_tool_owners
-                                    and name in {"list_files", "read_file", "search", "probe_data"})
-                        source = str(args.get("source_id") or "").strip() if name == "probe_data" else None
+                        parallel = not problem and name in skill_tool_owners and (
+                            name in {"list_files", "read_file", "search", "probe_data", "list_sessions", "refresh_catalog"}
+                            or (name == "past_sessions" and "copy" not in args)
+                        )
+                        source = str(args.get("source_id") or "").strip() if name in {"probe_data", "refresh_catalog"} else None
                         if batch and (not parallel or source in sources):
                             yield batch
                             batch = []
@@ -2485,12 +2488,11 @@ class AnalystAgent:
                         results = [None] * len(batch)
                         probes = sum(tc.function.name == "probe_data" for tc, _, _ in batch)
                         scope = independent_query_workers() if probes > 1 else nullcontext()
-                        with scope, ThreadPoolExecutor(max_workers=4, thread_name_prefix="analyst-read") as pool:
+                        with scope, ThreadPoolExecutor(max_workers=MAX_READ_WORKERS, thread_name_prefix="analyst-read") as pool:
                             pending = {}
                             for index, (tc, args, _) in enumerate(batch):
                                 started = yield from start_tool(tc, args)
-                                future = pool.submit(contextvars.copy_context().run, run_skill_tool,
-                                                     tc.function.name, args)
+                                future = submit_read(pool, run_skill_tool, tc.function.name, args)
                                 pending[future] = (index, started)
                             for future in as_completed(pending):
                                 index, started = pending[future]

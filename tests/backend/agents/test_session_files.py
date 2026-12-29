@@ -85,6 +85,26 @@ def test_list_read_and_search_span_files_session_and_scratch(workspace) -> None:
         SessionFiles(ctx).read("../etc/passwd")
 
 
+def test_parallel_file_reads_apply_budget_in_request_order(workspace, monkeypatch):
+    from threading import Barrier
+    from data_formulator.analyst import session_files
+
+    together = Barrier(3, timeout=3)
+
+    def read(self, item):
+        together.wait()
+        if item["path"] == "missing":
+            raise ValueError("missing")
+        return {"path": item["path"], "content": "abc"}
+
+    monkeypatch.setattr(SessionFiles, "read_item", read)
+    monkeypatch.setattr(session_files, "MAX_BATCH_CHARS", 4)
+    files = SessionFiles(_ctx(workspace)).read_items(["first", "first", "missing", "last"])["files"]
+    assert [item["path"] for item in files] == ["first", "missing", "last"]
+    assert files[0]["content"] == "abc" and files[1]["error"] == "missing"
+    assert "size budget" in files[2]["not_read"]
+
+
 def test_several_files_are_read_in_one_call(workspace, monkeypatch) -> None:
     import data_formulator.analyst.session_files as session_files
     workspace.save_workspace_file(b"# Plan\n", "notes/plan.md", "text/markdown", agent_managed=True)

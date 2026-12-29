@@ -633,6 +633,33 @@ def test_executor_publishes_source_descriptions(tmp_path: Path) -> None:
     assert [column.description for column in metadata.columns] == ["Order id"]
 
 
+def test_parallel_fetch_publishes_in_plan_order_on_caller_thread(tmp_path, monkeypatch):
+    from threading import Barrier, get_ident
+
+    workspace = Workspace("test-user", root_dir=tmp_path)
+    caller = get_ident()
+    together = Barrier(2, timeout=3)
+    published = []
+    original = workspace.write_parquet_from_arrow
+
+    def publish(table, name, **kwargs):
+        assert get_ident() == caller
+        published.append((name, table["id"][0].as_py()))
+        return original(table, name, **kwargs)
+
+    class Loader(_Loader):
+        def fetch_data_as_arrow(self, source_table, import_options):
+            together.wait()
+            return self.table
+
+    monkeypatch.setattr(workspace, "write_parquet_from_arrow", publish)
+    loaders = {name: Loader(pa.table({"id": [i]})) for i, name in enumerate(("a", "b"))}
+    result = DataOperationExecutor(workspace, loaders.__getitem__).execute(
+        _operation(_step("Orders", "a"), _step("Orders", "b")))
+    assert result.result_table_ids == ("orders", "orders_2")
+    assert published == [("orders", 0), ("orders_2", 1)]
+
+
 def test_executor_keeps_successful_tables_when_later_step_fails(tmp_path: Path) -> None:
     workspace = Workspace("test-user", root_dir=tmp_path)
     loaders = {
