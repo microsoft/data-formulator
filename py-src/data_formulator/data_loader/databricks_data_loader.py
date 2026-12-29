@@ -12,6 +12,7 @@ from data_formulator.data_loader.external_data_loader import (
     _esc_id,
     _esc_str,
 )
+from data_formulator.data_loader import probe_utils
 
 from databricks import sql as databricks_sql
 
@@ -339,7 +340,10 @@ class DatabricksDataLoader(ExternalDataLoader):
             col_list = "*"
         query = f"SELECT {col_list} FROM {qualified}"
 
-        where_clause = build_where_clause_inline(conditions, quote_char="`")
+        # Add WHERE clause from source filters, falling back to legacy conditions.
+        where_clause = probe_utils.source_filters_where(
+            opts, probe_utils.DATABRICKS
+        ) or build_where_clause_inline(conditions, quote_char="`")
         if where_clause:
             query = f"{query} {where_clause}"
 

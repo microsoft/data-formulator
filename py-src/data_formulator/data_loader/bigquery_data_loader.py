@@ -199,6 +199,10 @@ class BigQueryDataLoader(ExternalDataLoader):
         table_ref = self.client.get_table(source_table)
         select_parts = self._build_select_parts(table_ref, source_table)
         base_query = f"SELECT {', '.join(select_parts)} FROM `{source_table}`"
+
+        where_clause = probe_utils.source_filters_where(opts, probe_utils.BIGQUERY)
+        if where_clause:
+            base_query = f"{base_query} {where_clause}"
         
         # Add ORDER BY if sort columns specified
         order_by_clause = ""
