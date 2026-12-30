@@ -117,6 +117,24 @@ class MongoDBDataLoader(ExternalDataLoader):
         """Destructor to ensure connection is closed"""
         self.close()
     
+    def _collection_name(self, source_table: str) -> str:
+        """The collection that ``source_table`` names.
+
+        A collection name may itself contain dots (``fs.files``, ``events.2024``),
+        so it is taken whole. A leading ``<database>.`` is dropped, unless a
+        collection has that full name.
+        """
+        prefix = f"{self.database_name}."
+        if not source_table.startswith(prefix):
+            return source_table
+        try:
+            if source_table in self.db.list_collection_names():
+                return source_table
+        except pymongo.errors.PyMongoError:
+            # Not allowed to list collections: read the prefix as the database.
+            pass
+        return source_table[len(prefix):]
+
     @staticmethod
     def _flatten_document(doc: dict[str, Any], parent_key: str = '', sep: str = '_') -> dict[str, Any]:
         """
@@ -210,13 +228,7 @@ class MongoDBDataLoader(ExternalDataLoader):
         if not source_table:
             raise ValueError("source_table (collection name) must be provided")
         
-        # Get collection
-        collection_name = source_table
-        # Handle full table names like "database.collection"
-        if '.' in collection_name:
-            parts = collection_name.split('.')
-            collection_name = parts[-1]
-        
+        collection_name = self._collection_name(source_table)
         collection = self.db[collection_name]
         
         logger.info(f"Fetching from MongoDB collection: {collection_name}")
@@ -517,6 +529,11 @@ class MongoDBDataLoader(ExternalDataLoader):
         except Exception as e:
             logger.warning(f"get_metadata failed for {path}: {e}")
             return {}
+
+    def get_column_types(self, source_table: str) -> dict[str, Any]:
+        # The default splits the name on dots, which names another collection.
+        meta = self.get_metadata([self._collection_name(source_table)])
+        return {"columns": meta["columns"]} if "columns" in meta else {}
 
     def test_connection(self) -> bool:
         try:
