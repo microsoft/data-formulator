@@ -624,14 +624,14 @@ class AzureBlobWorkspace(Workspace):
         safe_name = sanitize_table_name(table_name)
         filename = f"{safe_name}.parquet"
 
+        # Convert first: data that cannot be stored must not cost the table it replaces.
+        arrow_table = pa.Table.from_pandas(sanitize_dataframe_for_arrow(df))
+
         ws_meta = self.get_metadata()
         if safe_name in ws_meta.tables:
             old_fn = ws_meta.tables[safe_name].filename
             if self._blob_exists(self._data_blob_key(old_fn)):
                 self._delete_blob(self._data_blob_key(old_fn))
-
-        sanitized_df = sanitize_dataframe_for_arrow(df)
-        arrow_table = pa.Table.from_pandas(sanitized_df)
 
         buf = io.BytesIO()
         pq.write_table(arrow_table, buf, compression=compression)

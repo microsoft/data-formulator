@@ -8,12 +8,14 @@ from __future__ import annotations
 import io
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pandas as pd
 import pytest
 from flask import Flask
 
+from data_formulator.datalake.azure_blob_workspace import AzureBlobWorkspace
 from data_formulator.datalake.workspace import Workspace
 from data_formulator.routes.tables import tables_bp
 
@@ -119,3 +121,62 @@ def test_fewer_sheets_after_replace_no_orphans(client, tmp_workspace) -> None:
     assert "业绩_xlsx_sheet1" in tables
     assert "业绩_xlsx_sheet2" not in tables
     assert len(tables) == 1
+
+
+def test_sync_table_data_keeps_the_upload_origin(client, tmp_workspace):
+    """Replacing an uploaded table's rows must not turn it into a data-loader table."""
+    _upload(client, _make_csv([{"store": "West", "units": 0}]), "sales.csv", "sales")
+    before = tmp_workspace.get_table_metadata("sales")
+    before.description = "Weekly sales"
+    tmp_workspace.add_table_metadata(before)
+
+    resp = client.post("/api/tables/sync-table-data", json={
+        "table_name": "sales", "rows": [{"store": "West", "units": 100}, {"store": "East", "units": 200}],
+    })
+
+    assert resp.get_json()["status"] == "success"
+    assert tmp_workspace.read_data_as_df("sales")["units"].tolist() == [100, 200]
+    after = tmp_workspace.get_table_metadata("sales")
+    assert (after.source_type, after.source_file, after.original_name) == ("upload", "sales.csv", "sales")
+    assert (after.description, after.created_at) == ("Weekly sales", before.created_at)
+    assert after.row_count == 2
+    assert after.content_hash != before.content_hash
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("2024-02-01T09:30:00.000", pd.Timestamp("2024-02-01 09:30")),
+    ("not a date", "not a date"),
+    (2020, 2020),
+])
+def test_sync_table_data_keeps_a_date_column_only_for_dates(client, tmp_workspace, value, expected):
+    tmp_workspace.write_parquet(pd.DataFrame({"day": pd.to_datetime(["2024-01-01"])}), "sales")
+
+    client.post("/api/tables/sync-table-data", json={"table_name": "sales", "rows": [{"day": value}]})
+
+    assert tmp_workspace.read_data_as_df("sales")["day"].tolist() == [expected]
+
+
+UNSTORABLE_ROWS = [{"units": {"a": 1}}, {"units": [1, 2]}]
+
+
+def test_sync_table_data_keeps_the_old_table_when_the_new_rows_cannot_be_stored(client, tmp_workspace):
+    _upload(client, _make_csv([{"store": "West", "units": 0}]), "sales.csv", "sales")
+
+    resp = client.post("/api/tables/sync-table-data", json={"table_name": "sales", "rows": UNSTORABLE_ROWS})
+
+    assert resp.get_json()["status"] == "error"
+    assert tmp_workspace.read_data_as_df("sales").to_dict("records") == [{"store": "West", "units": 0}]
+
+
+def test_azure_write_parquet_keeps_the_old_blob_when_the_new_rows_cannot_be_stored():
+    workspace = object.__new__(AzureBlobWorkspace)
+    blobs = {"sales.parquet": b"old"}
+    workspace._data_blob_key = lambda filename: filename
+    workspace._blob_exists = blobs.__contains__
+    workspace._delete_blob = blobs.pop
+    workspace.get_metadata = lambda: SimpleNamespace(tables={"sales": SimpleNamespace(filename="sales.parquet")})
+
+    with pytest.raises(ValueError):
+        workspace.write_parquet(pd.DataFrame(UNSTORABLE_ROWS), "sales")
+
+    assert blobs == {"sales.parquet": b"old"}

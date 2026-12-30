@@ -45,7 +45,7 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import RefreshIcon from '@mui/icons-material/Refresh';
 
 import { useTranslation } from 'react-i18next';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 
 import { DataFormulatorState, dfActions, dfSelectors } from '../app/dfSlice';
 import { getUrls } from '../app/utils';
@@ -60,7 +60,7 @@ import {
     externalReferenceTitle,
     type WorkspaceFile,
 } from '../app/workspaceService';
-import { useDataRefresh } from '../app/useDataRefresh';
+import { syncTableToWorkspace, useDataRefresh } from '../app/useDataRefresh';
 import { cardRadius, iconTone, metaText, ViewBorderStyle, borderColor, selectionOutline, ink, weight } from '../app/tokens';
 import { focusColor, frameColor } from '../app/look';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
@@ -553,6 +553,7 @@ export const SourceTableShelf: FC<{
     const theme = useTheme();
     const { t } = useTranslation();
     const dispatch = useDispatch();
+    const store = useStore<DataFormulatorState>();
     const { manualRefresh } = useDataRefresh();
 
     const tables = useSelector(dfSelectors.getAllTables);
@@ -618,7 +619,7 @@ export const SourceTableShelf: FC<{
     // Refresh data dialog state
     const [refreshDialogOpen, setRefreshDialogOpen] = useState(false);
     const [selectedTableForRefresh, setSelectedTableForRefresh] = useState<DictTable | null>(null);
-    const [, setIsRefreshing] = useState(false);
+    const [isRefreshing, setIsRefreshing] = useState(false);
 
     // Streaming settings popup state
     const [streamingSettingsPopupOpen, setStreamingSettingsPopupOpen] = useState(false);
@@ -810,6 +811,11 @@ export const SourceTableShelf: FC<{
 
         setIsRefreshing(true);
         try {
+            if (selectedTableForRefresh.virtual?.tableId) {
+                await syncTableToWorkspace(selectedTableForRefresh.virtual.tableId, newRows, activeWorkspace?.id);
+                // The dialog is already closed: another session may be open by now.
+                if (store.getState().activeWorkspace?.id !== activeWorkspace?.id) return;
+            }
             dispatch(dfActions.updateTableRows({
                 tableId: selectedTableForRefresh.id,
                 rows: newRows
@@ -1232,6 +1238,7 @@ export const SourceTableShelf: FC<{
             {/* Replace data - hidden for database tables */}
             {selectedTableForMenu?.source?.type !== 'database' && (
                 <MenuItem
+                    disabled={activeWorkspace?.readOnly || isRefreshing}
                     onClick={(e) => {
                         e.stopPropagation();
                         if (selectedTableForMenu) {

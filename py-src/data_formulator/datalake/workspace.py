@@ -1477,6 +1477,9 @@ class Workspace:
         safe_name = sanitize_table_name(table_name)
         filename = f"{safe_name}.parquet"
 
+        # Convert first: data that cannot be stored must not cost the table it replaces.
+        arrow_table = pa.Table.from_pandas(sanitize_dataframe_for_arrow(df))
+
         metadata = self.get_metadata()
         if safe_name in metadata.tables:
             old_file = self.get_file_path(metadata.tables[safe_name].filename)
@@ -1484,9 +1487,6 @@ class Workspace:
                 old_file.unlink()
 
         file_path = self.get_file_path(filename)
-        # Sanitize DataFrame to handle mixed types in object columns
-        sanitized_df = sanitize_dataframe_for_arrow(df)
-        arrow_table = pa.Table.from_pandas(sanitized_df)
         pq.write_table(arrow_table, file_path, compression=compression)
 
         now = datetime.now(timezone.utc)

@@ -10,6 +10,7 @@ mimetypes.add_type('application/javascript', '.js')
 mimetypes.add_type('application/javascript', '.mjs')
 import json
 import gzip
+from dataclasses import replace
 from flask import request, Blueprint, Response, stream_with_context
 from data_formulator.error_handler import json_ok
 from data_formulator.errors import AppError, ErrorCode
@@ -1080,8 +1081,22 @@ def sync_table_data():
         if table_name not in workspace.list_tables():
             raise AppError(ErrorCode.TABLE_NOT_FOUND, f"Table '{table_name}' not found in workspace")
 
+        existing = workspace.get_table_metadata(table_name)
         df = pd.DataFrame(rows) if rows else pd.DataFrame()
-        workspace.write_parquet(df, table_name)
+        for column in (existing.columns or []) if existing else []:
+            # JSON sends dates as text; code written for this table expects a date column to stay one.
+            if column.dtype == "datetime" and column.name in df and not pd.api.types.is_numeric_dtype(df[column.name]):
+                try:
+                    df[column.name] = pd.to_datetime(df[column.name], format="ISO8601")
+                except (ValueError, TypeError):
+                    pass  # Not all dates: keep the values as they came.
+        meta = workspace.write_parquet(df, table_name)
+        if existing is not None:
+            # New data, same table: keep everything that does not describe the data.
+            workspace.add_table_metadata(replace(
+                existing, filename=meta.filename, file_type=meta.file_type, content_hash=meta.content_hash,
+                file_size=meta.file_size, row_count=meta.row_count, columns=meta.columns, last_synced=meta.last_synced,
+            ))
 
         return json_ok({
             "table_name": table_name,
