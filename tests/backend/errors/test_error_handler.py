@@ -105,6 +105,10 @@ class TestClassifyAndWrapLlmError:
         "prompt token count of 131835 exceeds the limit of 128000",
         # llama.cpp
         "request (518 tokens) exceeds the available context size (512 tokens), try increasing it",
+        # Bedrock
+        "Input is too long for requested model",
+        # xAI
+        "This model's maximum prompt length is 131072 but the request contains 540312 tokens.",
     ])
     def test_context_too_long_in_each_providers_words(self, text) -> None:
         result = self.classify(Exception(text))
@@ -121,6 +125,16 @@ class TestClassifyAndWrapLlmError:
         result = self.classify(Exception(text))
         assert result.code == ErrorCode.LLM_CONTEXT_TOO_LONG
         assert result.message.startswith("Input too long")
+
+    @pytest.mark.parametrize("text", [
+        "The model stopped after 540312 tokens",
+        "The model stopped after 140012 tokens",
+    ])
+    def test_a_token_count_is_not_read_as_access_denied_or_a_bad_request(self, text) -> None:
+        """540312 contains 403; 140012 contains 400."""
+        result = self.classify(Exception(text))
+        assert result.code == ErrorCode.LLM_UNKNOWN_ERROR
+        assert result.message == "Model request failed"
 
     @pytest.mark.parametrize("text", [
         "<400> InternalError.Algo.InvalidParameter: Range of top_p should be (0.0, 1.0]",

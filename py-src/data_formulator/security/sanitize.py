@@ -117,11 +117,12 @@ _LLM_ERROR_GENERIC = "Model request failed"
 # A request too long for the model, in the words providers use for it. The agent makes a request smaller and
 # asks again only when its error matches here.
 CONTEXT_TOO_LONG_PATTERN = (
-    r"context.{0,10}(length|window|size)|input tokens exceed|prompt (is )?too long|too many tokens|"
+    r"context.{0,10}(length|window|size)|input tokens exceed|(input|prompt) (is )?too long|too many tokens|"
     r"max.{0,10}tokens|token limit|maximum context|"
     r"(input|prompt) token count.{0,40}(exceeds|only supports)|"  # Gemini, GitHub Copilot
     r"range of input length|"  # Qwen
-    r"prompt exceeds max"  # GLM
+    r"prompt exceeds max|"  # GLM
+    r"maximum prompt length"  # xAI
 )
 
 _LLM_ERROR_PATTERNS: list[tuple[str, str]] = [
@@ -154,10 +155,10 @@ _LLM_ERROR_PATTERNS: list[tuple[str, str]] = [
     (r"content.?filter|content.?policy|responsible.?ai|safety|flagged",
      "The model's content filter blocked this request. It sometimes flags harmless requests — try again or rephrase."),
     # — Permission / access
-    (r"403|forbidden|access.?denied|not.?allowed|insufficient.{0,10}permission",
+    (r"\b403\b|forbidden|access.?denied|not.?allowed|insufficient.{0,10}permission",
      "Access denied — you do not have permission to use this model"),
     # — Invalid request shape
-    (r"400|bad request|invalid.{0,10}request|malformed",
+    (r"\b400\b|bad request|invalid.{0,10}request|malformed",
      "Invalid request — please check your input and try again"),
 ]
 

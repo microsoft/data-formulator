@@ -76,7 +76,7 @@ _LLM_CODE_PATTERNS: list[tuple[str, str, bool]] = [
      ErrorCode.LLM_SERVICE_ERROR, True),
     (r"content.?filter|content.?policy|responsible.?ai|safety|flagged",
      ErrorCode.LLM_CONTENT_FILTERED, False),
-    (r"403|forbidden|access.?denied|not.?allowed|insufficient.{0,10}permission",
+    (r"\b403\b|forbidden|access.?denied|not.?allowed|insufficient.{0,10}permission",
      ErrorCode.ACCESS_DENIED, False),
 ]
 
