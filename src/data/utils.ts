@@ -38,6 +38,13 @@ export const loadTextDataWrapper = (title: string, text: string, fileType: strin
     return table;
 };
 
+const uniqueColumnName = (name: string, taken: Set<string>): string => {
+    let candidate = name;
+    for (let suffix = 1; taken.has(candidate); suffix++) candidate = `${name}_${suffix}`;
+    taken.add(candidate);
+    return candidate;
+};
+
 export const createTableFromText = (title: string, text: string, maxRows?: number): DictTable | undefined => {
     // Check for empty strings, bad data, anything else?
     if (!text || text.trim() === '') {
@@ -67,20 +74,8 @@ export const createTableFromText = (title: string, text: string, maxRows?: numbe
             return row;
           });
     
-    // Handle duplicate column names by appending _1, _2, etc.
-    let colNames: string[] = [];
-    for (let i = 0; i < rows[0].length; i++) {
-        let col = rows[0][i];   
-        if (colNames.includes(col)) {
-            let k = 1;
-            while (colNames.includes(`${col}_${k}`)) {
-                k++;
-            }
-            colNames.push(`${col}_${k}`);
-        } else {
-            colNames.push(col);
-        }
-    }
+    const taken = new Set<string>();
+    const colNames = rows[0].map(name => uniqueColumnName(name, taken));
 
     let values = rows.slice(1, maxRows === undefined ? undefined : maxRows + 1);
     let records = values.map(row => {
@@ -119,19 +114,13 @@ export const createTableFromFromObjectArray = (title: string, values: any[], der
         names = rowKeys(values);
         // A cleaned-up name must not match another column's name, or one column would replace the other.
         const taken = new Set(names);
-        const rename = (name: string): string => {
-            let newName = name;
-            for (let k = 1; taken.has(newName); k++) newName = `${name}_${k}`;
-            taken.add(newName);
-            return newName;
-        };
         cleanNames = names.map((name, i) => {
             if (name == "") {
-                return rename(`c${i}`);
+                return uniqueColumnName(`c${i}`, taken);
             }
             // clean up messy column names
             if (name && name.includes(".")) {
-                return rename(name.replace(".", "_"));
+                return uniqueColumnName(name.replace(".", "_"), taken);
             }
             return name;
         })
@@ -292,8 +281,10 @@ export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuf
                 // Get the first row as headers
                 const headerRow = worksheet.getRow(1);
                 const headers: string[] = [];
+                const taken = new Set<string>();
                 headerRow.eachCell((cell, colNumber) => {
-                    headers[colNumber - 1] = excelCellValue(cell)?.toString() || `Column${colNumber}`;
+                    const name = excelCellValue(cell)?.toString() || `Column${colNumber}`;
+                    headers[colNumber - 1] = uniqueColumnName(name, taken);
                 });
 
                 if (headers.length === 0) {
@@ -307,8 +298,9 @@ export const loadBinaryDataWrapper = async (title: string, arrayBuffer: ArrayBuf
 
                     const rowData: any = {};
                     row.eachCell((cell, colNumber) => {
-                        const header = headers[colNumber - 1] || `Column${colNumber}`;
-                        rowData[header] = excelCellValue(cell);
+                        const index = colNumber - 1;
+                        headers[index] ??= uniqueColumnName(`Column${colNumber}`, taken);
+                        rowData[headers[index]] = excelCellValue(cell);
                     });
 
                     // Only add row if it has data
