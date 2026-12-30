@@ -259,7 +259,8 @@ def sanitize_dataframe_for_arrow(df: pd.DataFrame) -> pd.DataFrame:
     An object column whose values are all numbers (ints, floats, Decimals, with
     or without nulls) or all booleans keeps them, so it is stored as that type.
     Other object columns have their non-null values converted to strings to
-    ensure consistent typing.
+    ensure consistent typing. A list or array in a cell is a value like any
+    other: it is stored as the text of the list.
 
     Returns:
         A copy of the DataFrame with sanitized columns.
@@ -273,11 +274,21 @@ def sanitize_dataframe_for_arrow(df: pd.DataFrame) -> pd.DataFrame:
                 continue
             # Convert all non-null values to string
             # This handles mixed int/string columns safely
-            df[col] = df[col].apply(
-                lambda x: str(x) if pd.notna(x) and x is not None else None
-            )
+            df[col] = df[col].apply(_cell_text)
 
     return df
+
+
+def _cell_text(value: Any) -> str | None:
+    """The text a cell is stored as, or None for a missing cell.
+
+    ``pd.isna`` answers item by item for a list or an array, which has no single
+    truth value, so those are told apart first. They are never missing as a
+    whole, whatever they hold, and an array reads the same as a list of its items.
+    """
+    if pd.api.types.is_list_like(value):
+        return str(value.tolist() if hasattr(value, "tolist") else value)
+    return None if pd.isna(value) else str(value)
 
 
 def _stores_as_numbers(column: pd.Series) -> bool:

@@ -57,6 +57,27 @@ def test_write_parquet_keeps_numbers_in_object_columns(tmp_path):
         "price": "number", "students": "integer", "passed": "boolean", "mixed": "string"}
 
 
+def test_write_parquet_stores_list_cells_as_text(tmp_path):
+    import numpy as np
+    import pandas as pd
+    import pyarrow.parquet as pq
+
+    workspace = Workspace("test-user", root_dir=tmp_path)
+    frame = pd.DataFrame({
+        "tags": [["laptop", "pro"], [], None],
+        "sizes": [np.array([1, 2]), np.array([3]), None],
+        "pairs": [(1, None), (2, 3), None],
+        "mixed": [["x"], "plain", float("nan")],
+    })
+    workspace.write_parquet(frame, "products")
+
+    stored = pq.read_table(workspace.local_parquet_file("products"))
+    assert stored.column("tags").to_pylist() == ["['laptop', 'pro']", "[]", None]
+    assert stored.column("sizes").to_pylist() == ["[1, 2]", "[3]", None]
+    assert stored.column("pairs").to_pylist() == ["(1, None)", "(2, 3)", None]
+    assert stored.column("mixed").to_pylist() == ["['x']", "plain", None]
+
+
 class TestNormalizeDtypeToAppType:
     """Verify that pandas/Arrow dtype strings are mapped to standardized App Type labels."""
 
