@@ -1,0 +1,18 @@
+{
+  "navigation": {
+    "startExploration": "تحقیق شروع کریں",
+    "installLocally": "اپنے کمپیوٹر پر انسٹال کریں",
+    "tryOnlineDemo": "آن لائن ڈیمو آزمائیں",
+    "video": "ویڈیو",
+    "github": "GitHub",
+    "contactUs": "ہم سے رابطہ کریں",
+    "termsOfUse": "استعمال کی شرائط",
+    "about": "تعارف",
+    "home": "ہوم",
+    "data": "ڈیٹا",
+    "visualization": "تصویری تجزیہ",
+    "report": "رپورٹ",
+    "chat": "چیٹ",
+    "agentRules": "ایجنٹ کے قواعد"
+  }
+}

@@ -116,7 +116,7 @@ app.config['CLI_ARGS'] = {
     'azure_blob_account_url': os.environ.get('AZURE_BLOB_ACCOUNT_URL', None),
     'azure_blob_container': os.environ.get('AZURE_BLOB_CONTAINER', 'data-formulator'),
     'available_languages': [
-        lang.strip() for lang in os.environ.get('AVAILABLE_LANGUAGES', 'en,zh').split(',') if lang.strip()
+        lang.strip() for lang in os.environ.get('AVAILABLE_LANGUAGES', 'en,zh,ur').split(',') if lang.strip()
     ],
 }
 

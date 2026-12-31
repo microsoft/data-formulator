@@ -36,7 +36,7 @@ class TestLanguageRegistry:
         assert "en" in LANGUAGE_DISPLAY_NAMES
 
     def test_common_languages_present(self):
-        for lang in ["zh", "ja", "ko", "fr", "de", "es", "pt"]:
+        for lang in ["zh", "ja", "ko", "fr", "de", "es", "pt", "ur"]:
             assert lang in LANGUAGE_DISPLAY_NAMES, f"{lang!r} missing from LANGUAGE_DISPLAY_NAMES"
 
     def test_display_names_are_non_empty_strings(self):
@@ -123,6 +123,12 @@ class TestBuildLanguageInstructionFull:
         result = build_language_instruction("ja")
         assert "です" in result or "ます" in result
 
+    def test_ur_extra_rules_injected(self):
+        result = build_language_instruction("ur")
+        assert "Urdu (اردو)" in result
+        assert "Roman Urdu" in result
+        assert "original dataset column names" in result
+
     def test_lang_without_extra_rules_has_no_extra_block(self):
         """Languages without LANGUAGE_EXTRA_RULES should not error."""
         # French has no extra rules
@@ -159,6 +165,11 @@ class TestBuildLanguageInstructionCompact:
     def test_compact_zh_extra_rules_present(self):
         result = build_language_instruction("zh", mode="compact")
         assert "Simplified" in result
+
+    def test_compact_ur_extra_rules_present(self):
+        result = build_language_instruction("ur", mode="compact")
+        assert "Urdu (اردو)" in result
+        assert "Roman Urdu" in result
 
 
 # ---------------------------------------------------------------------------
