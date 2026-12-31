@@ -64,6 +64,12 @@ LANGUAGE_EXTRA_RULES: dict[str, str] = {
         "\n\nAdditional rules for Japanese:\n"
         "- Use polite form (です/ます体) in all user-facing text."
     ),
+    "ur": (
+        "\n\nAdditional rules for Urdu:\n"
+        "- Use natural, fluent Urdu script (اردو رسم الخط) for user-facing text; do not use Roman Urdu.\n"
+        "- Keep technical identifiers, API names, code, and original dataset column names unchanged.\n"
+        "- Keep common technical terms such as API, SQL, Python, and DataFrame in English when clearer."
+    ),
 }
 
 DEFAULT_LANGUAGE = "en"
