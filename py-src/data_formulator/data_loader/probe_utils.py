@@ -147,6 +147,8 @@ class SqlDialect:
     is ``"suffix"`` for ``… LIMIT N`` or ``"top"`` for ``SELECT TOP N …``.
     ``ilike`` is ``"native"`` when the backend has an ``ILIKE`` operator, else
     ``"lower_like"`` to emulate it with ``LOWER(col) LIKE LOWER(val)``.
+    ``true_literal``/``false_literal`` spell a boolean (T-SQL has only ``BIT``,
+    compared with ``1`` and ``0``).
     """
 
     name: str = "ansi"
@@ -154,6 +156,8 @@ class SqlDialect:
     close_quote: str = '"'
     limit_style: str = "suffix"  # "suffix" | "top"
     ilike: str = "native"        # "native" | "lower_like"
+    true_literal: str = "TRUE"
+    false_literal: str = "FALSE"
 
 
 ANSI = SqlDialect(name="ansi")
@@ -164,6 +168,7 @@ CLICKHOUSE = SqlDialect(name="clickhouse", open_quote="`", close_quote="`")
 MSSQL = SqlDialect(
     name="mssql", open_quote="[", close_quote="]",
     limit_style="top", ilike="lower_like",
+    true_literal="1", false_literal="0",
 )
 BIGQUERY = SqlDialect(
     name="bigquery", open_quote="`", close_quote="`", ilike="lower_like",
@@ -219,12 +224,12 @@ def probe_filters_to_source_filters(
     return out
 
 
-def _lit(v: Any) -> str:
+def _lit(v: Any, dialect: SqlDialect) -> str:
     """Escape a value as a SQL literal (single-quoted, injection-safe)."""
     if v is None:
         return "NULL"
     if isinstance(v, bool):
-        return "TRUE" if v else "FALSE"
+        return dialect.true_literal if v else dialect.false_literal
     if isinstance(v, (int, float)):
         return str(v)
     s = str(v).replace("\x00", "").replace("'", "''")
@@ -273,13 +278,13 @@ def _compile_where(filters: list[dict[str, Any]], dialect: SqlDialect,
             if not vals:
                 skip(f"{op} filter on {col!r} requires at least one value")
                 continue
-            parts.append(f"{qcol} {op} ({', '.join(_lit(v) for v in vals)})")
+            parts.append(f"{qcol} {op} ({', '.join(_lit(v, dialect) for v in vals)})")
             if (dialect == DUCKDB and op == "IN" and col in string_columns
                     and len(vals) > 1 and all(isinstance(value, str) for value in vals)):
-                parts.append(f"list_contains([{', '.join(_lit(value) for value in vals)}], {qcol})")
+                parts.append(f"list_contains([{', '.join(_lit(value, dialect) for value in vals)}], {qcol})")
         elif op == "BETWEEN":
             if isinstance(val, (list, tuple)) and len(val) == 2:
-                parts.append(f"{qcol} BETWEEN {_lit(val[0])} AND {_lit(val[1])}")
+                parts.append(f"{qcol} BETWEEN {_lit(val[0], dialect)} AND {_lit(val[1], dialect)}")
             else:
                 skip(f"BETWEEN filter on {col!r} requires a [low, high] value")
         elif op == "ILIKE" and dialect.ilike == "lower_like":
@@ -290,7 +295,7 @@ def _compile_where(filters: list[dict[str, Any]], dialect: SqlDialect,
         elif op == "ILIKE":
             parts.append(f"{qcol} ILIKE {_contains_lit(val)}")
         else:
-            parts.append(f"{qcol} {op} {_lit(val)}")
+            parts.append(f"{qcol} {op} {_lit(val, dialect)}")
 
     if not parts:
         return ""

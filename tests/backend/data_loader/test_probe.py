@@ -433,6 +433,17 @@ class TestSqlDialects:
             "FROM [dbo].[orders] GROUP BY [region]"
         )
 
+    @pytest.mark.parametrize(("op", "value", "where"), [
+        ("EQ", True, "[active] = 1"),
+        ("NEQ", False, "[active] != 0"),
+        ("IN", [True, False], "[active] IN (1, 0)"),
+        ("BETWEEN", [False, True], "[active] BETWEEN 0 AND 1"),
+    ])
+    def test_mssql_has_no_boolean_literals(self, op, value, where):
+        query = {"filters": [{"column": "active", "op": op, "value": value}]}
+        sql = compile_probe_sql(query, out_limit=10, dialect=probe_utils.MSSQL)
+        assert sql == f"SELECT TOP 10 * FROM t WHERE {where}"
+
     def test_mysql_backtick_and_emulated_ilike(self):
         sql = compile_probe_sql(
             {"filters": [{"column": "name", "op": "ILIKE", "value": "foo"}]},
