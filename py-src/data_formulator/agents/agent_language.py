@@ -39,6 +39,7 @@ LANGUAGE_DISPLAY_NAMES: dict[str, str] = {
     "ru": "Russian (Русский)",
     "ar": "Arabic (العربية)",
     "hi": "Hindi (हिन्दी)",
+    "ur": "Urdu (اردو)",
     "th": "Thai (ไทย)",
     "vi": "Vietnamese (Tiếng Việt)",
     "it": "Italian (Italiano)",
