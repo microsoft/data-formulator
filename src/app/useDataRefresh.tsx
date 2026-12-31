@@ -19,6 +19,15 @@ async function compressBlob(data: string): Promise<Blob> {
     return new Response(compressedStream).blob();
 }
 
+/** Replace a workspace table's data. The grid, the agent and derived tables read it there, not from the store. */
+export async function syncTableToWorkspace(tableName: string, rows: any[], workspaceId?: string): Promise<void> {
+    await apiRequest(getUrls().SYNC_TABLE_DATA, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', ...(workspaceId ? { 'X-Workspace-Id': workspaceId } : {}) },
+        body: await compressBlob(JSON.stringify({ table_name: tableName, rows })),
+    });
+}
+
 interface RefreshResult {
     tableId: string;
     success: boolean;
@@ -227,15 +236,7 @@ export function useDataRefresh() {
                         // Database sources don't need this — their backend refresh already updates workspace.
                         if (table.source?.type === 'stream' && table.virtual?.tableId) {
                             try {
-                                const compressedBody = await compressBlob(JSON.stringify({
-                                    table_name: table.virtual.tableId,
-                                    rows: result.newRows
-                                }));
-                                await apiRequest(getUrls().SYNC_TABLE_DATA, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' },
-                                    body: compressedBody
-                                });
+                                await syncTableToWorkspace(table.virtual.tableId, result.newRows);
                                 console.log(`[DataRefresh] Synced stream data for "${table.virtual.tableId}" to workspace`);
                             } catch (syncError) {
                                 console.warn(`[DataRefresh] Failed to sync stream data to workspace:`, syncError);
