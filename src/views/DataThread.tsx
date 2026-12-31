@@ -1288,7 +1288,7 @@ let SingleThreadGroupView: FC<{
         const settled = !runLive && !stepCalls.some(call => call.status === 'running' || call.status === 'awaiting_approval');
         const stopped = stoppedSteps.has(turn.id);
         if (stopped) pushPartialSteps(turn, highlighted);
-        const completed = settled && !stopped && !isWidget && stepCalls.every(call => call.status === 'completed');
+        const completed = settled && !stopped && stepCalls.every(call => call.status === 'completed');
         const ownMessage = !!turn.content && !stepCalls.some(call => activityLabel(call, t) === turn.content);
         const activityRow = (key: string, merge = false) => {
             const step: ToolStep = { nodeId: turn.id, calls: stepCalls };

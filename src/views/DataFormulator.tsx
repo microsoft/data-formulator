@@ -25,9 +25,7 @@ import {
     useTheme,
     useMediaQuery,
     alpha,
-    Backdrop,
     Link,
-    Alert,
     Tabs,
     Tab,
     CircularProgress,
@@ -88,7 +86,7 @@ import { listedAsSession, listWorkspaceFiles, listWorkspaces, deleteWorkspace, e
 import type { WorkspaceSummary } from '../app/workspaceService';
 import ScheduleOutlinedIcon from '@mui/icons-material/ScheduleOutlined';
 import { AppDispatch, store } from '../app/store';
-import { generateWorkspaceId, ensureActiveWorkspace, openSession } from '../app/sessionThunks';
+import { generateWorkspaceId, ensureActiveWorkspace, openSession, startNewSession } from '../app/sessionThunks';
 import { CappedCardGrid, cardSectionTitleSx, ItemCard, ItemCardAction, denseCardGridSx, StarAction, useDenseCardGridColumns } from '../components/ItemCard';
 import IconButton from '@mui/material/IconButton';
 import DeleteIcon from '@mui/icons-material/Delete';
@@ -1246,32 +1244,47 @@ export const DataFormulatorFC = ({ previewDemoLanding = false }: { previewDemoLa
         <Link href="/" sx={{ mt: 1, display: 'inline-block' }}>{t('space.openApp', { defaultValue: 'Open Data Formulator' })}</Link>
     </Box>;
     
+    const glass = {
+        backgroundColor: alpha(theme.palette.background.default, 0.3),
+        backdropFilter: 'blur(4px)',
+    };
+    const workspaceBlocked = sessionLoading || selectedModelId == undefined || !!activeWorkspace?.openElsewhere;
+
     return (
         <Box sx={{ display: 'block', width: "100%", height: '100%', position: 'relative' }}>
             <WorkflowRunObserver />
-            {activeWorkspace?.readOnly && (
-                <Alert severity="warning" sx={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', zIndex: 1200, maxWidth: 720 }}>
-                    {activeWorkspace.openElsewhere ? <>
-                        {t('workspace.openElsewhere', 'This session is being edited in another tab. Changes here are not saved.')}
-                        <Button size="small" sx={{ ml: 1 }} onClick={() => void dispatch(openSession(activeWorkspace.id, activeWorkspace.displayName, { saveCurrent: false }))}>
-                            {t('workspace.editHere', 'Edit here')}
-                        </Button></>
-                    : activeWorkspace.scheduledRun ? 'Scheduled run snapshot (read-only)'
-                        : t('workspace.expiredReadOnly', 'This temporary session has expired on the server. You are viewing a read-only browser snapshot.')}
-                </Alert>
+            {activeWorkspace?.readOnly && !workspaceBlocked && (
+                <Box sx={{
+                    ...glass, position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)',
+                    zIndex: 1200, width: 'max-content', maxWidth: 'min(720px, 90%)', px: 2, py: 1, borderRadius: radius.md,
+                    display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 1,
+                    border: 1, borderColor: 'divider', color: 'text.secondary', textAlign: 'center',
+                }}>
+                    <Typography role="status" variant="body2">
+                        {activeWorkspace.scheduledRun ? 'Scheduled run snapshot (read-only)'
+                            : t('workspace.expiredReadOnly', 'This session has expired. You can still view a read-only copy.')}
+                    </Typography>
+                    {!activeWorkspace.scheduledRun && (
+                        <Button size="small" sx={{ textTransform: 'none' }} onClick={() => void dispatch(startNewSession())}>
+                            {t('sidebar.newSession', 'New session')}
+                        </Button>
+                    )}
+                </Box>
             )}
             <DndProvider backend={HTML5Backend}>
-                {inSession ? (isPhone ? phoneWorkspace : fixedSplitPane) : missingSpace || (
-                    <Box sx={{ display: 'flex', flexDirection: 'row', height: '100%' }}>
-                        <DataSourceSidebar
-                            onOpenUploadDialog={(tab, tablePath) => openUploadDialog((tab ?? 'menu') as UploadTabType, tablePath)}
-                            connectorRefreshKey={connectorRefreshKey}
-                            onConnectorsChanged={handleConnectorsChanged}
-                            onAskAgent={(text) => startAnalystChat(text)}
-                        />
-                        {dataUploadRequestBox}
-                    </Box>
-                )}
+                <div style={{ display: 'contents' }} ref={node => { if (node) node.inert = workspaceBlocked; }}>
+                    {inSession ? (isPhone ? phoneWorkspace : fixedSplitPane) : missingSpace || (
+                        <Box sx={{ display: 'flex', flexDirection: 'row', height: '100%' }}>
+                            <DataSourceSidebar
+                                onOpenUploadDialog={(tab, tablePath) => openUploadDialog((tab ?? 'menu') as UploadTabType, tablePath)}
+                                connectorRefreshKey={connectorRefreshKey}
+                                onConnectorsChanged={handleConnectorsChanged}
+                                onAskAgent={(text) => startAnalystChat(text)}
+                            />
+                            {dataUploadRequestBox}
+                        </Box>
+                    )}
+                </div>
                 {deleteWorkspaceDialog}
                 {storyReopenDialog}
                 <UnifiedDataUploadDialog 
@@ -1282,19 +1295,11 @@ export const DataFormulatorFC = ({ previewDemoLanding = false }: { previewDemoLa
                     initialTablePath={uploadDialogTablePath}
                     onConnectorsChanged={handleConnectorsChanged}
                 />
-                {/* Loading overlay for session loading */}
-                <Backdrop
-                    open={sessionLoading}
-                    sx={{
-                        position: 'absolute',
-                        zIndex: 999,
-                        backgroundColor: alpha(theme.palette.background.default, 0.85),
-                        backdropFilter: 'blur(4px)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 2,
-                    }}
-                >
+                {workspaceBlocked && <Box sx={{
+                    ...glass, position: 'absolute', inset: 0, zIndex: 1000,
+                    display: 'flex', flexDirection: 'column',
+                }}>
+                {sessionLoading ? (
                     <AnvilLoader
                         height="100%"
                         label={sessionLoadingLabel || t('session.loadingSessions')}
@@ -1311,20 +1316,8 @@ export const DataFormulatorFC = ({ previewDemoLanding = false }: { previewDemoLa
                         )}
                         sx={{ width: '100%' }}
                     />
-                </Backdrop>
-                {selectedModelId == undefined && (
-                    <Box sx={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        backgroundColor: alpha(theme.palette.background.default, 0.85),
-                        backdropFilter: 'blur(4px)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        zIndex: 1000,
-                    }}>
+                ) : selectedModelId == undefined ? (
+                    <>
                         <Box sx={{margin:'auto', pb: '5%', px: 2, maxWidth: '100%', boxSizing: 'border-box', display: "flex", flexDirection: "column", textAlign: "center"}}>
                             <Box component="img" sx={{  width: 196, margin: "auto" }} alt="Data Formulator logo" src={dfLogo} fetchPriority="high" />
                             <Typography variant="h3" sx={{marginTop: "20px", fontWeight: weight(400), letterSpacing: 0, fontSize: { xs: 28, sm: Math.min(48, headingSize) }, overflowWrap: 'anywhere'}}>
@@ -1336,8 +1329,22 @@ export const DataFormulatorFC = ({ previewDemoLanding = false }: { previewDemoLa
                             <Typography color="text.secondary" variant="body2" sx={{mt: 2, width: 600, maxWidth: '100%'}}>{t('landing.modelTip')}</Typography>
                         </Box>
                         {footer}
+                    </>
+                ) : activeWorkspace?.openElsewhere && (
+                    <Box sx={{ m: 'auto', pb: '5%', px: 2, textAlign: 'center' }}>
+                        <Typography role="status" variant="h6" sx={{ fontWeight: weight(400) }}>
+                            {t('workspace.openElsewhere', 'This session is open in another tab.')}
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                            {t('workspace.editHereHint', 'Continue there, or move editing to this tab.')}
+                        </Typography>
+                        <Button variant="contained" disableElevation sx={{ mt: 2, textTransform: 'none' }}
+                            onClick={() => void dispatch(openSession(activeWorkspace.id, activeWorkspace.displayName, { saveCurrent: false }))}>
+                            {t('workspace.editHere', 'Edit here instead')}
+                        </Button>
                     </Box>
                 )}
+                </Box>}
             </DndProvider>
         </Box>);
 }

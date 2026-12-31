@@ -316,6 +316,7 @@ def register_error_handlers(app: flask.Flask) -> None:
       401/403 only for auth errors.
     * ``413`` handler — file too large.
     * ``404`` handler — JSON for ``/api/`` routes, SPA fallback otherwise.
+    * ``405`` handler — JSON with the router's allowed methods.
     * Catch-all ``Exception`` handler — generic 500 JSON.
     * ``before_request`` / ``after_request`` hooks for ``X-Request-Id``.
     """
@@ -393,6 +394,20 @@ def register_error_handlers(app: flask.Flask) -> None:
             }), 404
         # SPA fallback
         return app.send_static_file("index.html")
+
+    @app.errorhandler(405)
+    def _handle_405(e):
+        response = e.get_response()
+        response.set_data(app.json.dumps({
+            "status": "error",
+            "error": _with_request_id({
+                "code": "METHOD_NOT_ALLOWED",
+                "message": "Method not allowed",
+                "retry": False,
+            }),
+        }))
+        response.content_type = "application/json"
+        return response
 
     # -- Catch-all -----------------------------------------------------------
 

@@ -1179,6 +1179,23 @@ Data Formulator runs in default mode unless administrator-managed operation is
 enabled. The deployment profiles below describe authentication and storage choices,
 not separate product editions.
 
+### Sizing Gunicorn for hosted analysis
+
+Each streaming analysis holds an HTTP thread even while the agent waits for the
+model or retries a throttled request. If session loads and saves queue behind
+analyses, benchmark more threads per worker before adding worker processes.
+Requests can fill one worker's thread pool while others still have room.
+
+For a four-worker host expecting bursts of 50 analyses, `--workers 4 --threads 32`
+is a candidate to test, not a deployment default. In the [local benchmark](tests/eval/model_latency/README.md#http-thread-and-memory-comparison-2026-12-31),
+session load and save p95 stayed below 61 ms with 32 threads per worker, versus
+11–22 seconds with eight. With simulated limits of 2,000 RPM and 2M TPM, the
+32-thread configuration kept both at 19 ms, but only 42 of 50 analyses completed.
+
+Size model quotas separately. Before rollout, measure peak memory and thread
+counts during representative imports, transformations and sandbox runs. The
+benchmark's 50 streams did not all perform heavy computation at once.
+
 ### Managed Mode
 
 Start with `data_formulator --managed` or set `DF_MANAGED=true` to enable

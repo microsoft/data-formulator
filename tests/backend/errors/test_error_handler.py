@@ -257,6 +257,15 @@ class TestRegisterErrorHandlers:
             assert data["error"]["code"] == ErrorCode.FILE_TOO_LARGE
             assert data["error"]["request_id"] == resp.headers["X-Request-Id"]
 
+    def test_wrong_method_preserves_405_and_allow_header(self, client) -> None:
+        resp = client.post("/raise-unexpected")
+        assert resp.status_code == 405
+        assert "GET" in resp.allow and "POST" not in resp.allow
+        error = resp.get_json()["error"]
+        assert error["code"] == "METHOD_NOT_ALLOWED"
+        assert error["request_id"] == resp.headers["X-Request-Id"]
+        assert error["retry"] is False
+
     def test_api_404_returns_json(self, client) -> None:
         resp = client.get("/api/nonexistent-route")
         assert resp.status_code == 404

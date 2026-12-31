@@ -1308,6 +1308,21 @@ it('expands completed calls in their own thread row even when no answer arrived'
   expect(store.getState().textTurns.map(turn => turn.id)).toEqual(['ask']);
 });
 
+it('folds completed calls into the rail when the same step asks a follow-up question', () => {
+  const store = configureStore({ reducer: dataFormulatorReducer });
+  store.dispatch(userMessage('ask', 'What data is connected?', CONVERSATION_ROOT_ID, 1));
+  store.dispatch(agentMessage('read', 'Connected sources', 'ask', 2, { answered: true,
+    options: [{ text: 'What should I explore next?', responseType: 'free_text' }],
+    toolCalls: ['first', 'second'].map(id => ({ id, tool: 'read_file', args: { path: id }, status: 'completed' as const })),
+  }));
+  store.dispatch(userMessage('followup', 'Summarize the sources', 'read', 3));
+  renderDataThread(store);
+  const toggle = screen.getByRole('button', { name: 'View step tool calls' });
+  expect(toggle.textContent).toBe('');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+});
+
 it('updates the folded activity count as parallel reads finish out of order', () => {
   const store = configureStore({ reducer: dataFormulatorReducer });
   const reads = ['first', 'second'].map(id => ({ id, tool: 'read_file', args: { path: id }, status: 'running' as const }));
