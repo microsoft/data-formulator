@@ -133,19 +133,21 @@ export const resolveHeightClass = (height: number): HeightClass => {
     return 'tall';
 };
 
-/** Density a width class asks for. A user override always wins over this. */
-export const densityForWidthClass = (widthClass: WidthClass): Density => {
-    switch (widthClass) {
-        case 'floor':
-        case 'compact':
-            return 'compact';
-        case 'standard':
-            return 'reference';
-        case 'wide':
-            return 'comfortable';
-        case 'ultra':
-            return 'spacious';
-    }
+/**
+ * Density "Auto" picks, from the screen rather than the window.
+ *
+ * Text size is a reading-distance choice, like macOS's Small/Medium/Large, not
+ * a layout one: window width decides columns and collapsing, never type size.
+ * Following the window made text jump ~15% when a resize crossed a breakpoint,
+ * and fought browser zoom (Cmd+ shrinks `innerWidth`, which stepped density
+ * down). The screen only changes when the window moves to another display.
+ * Sizes are logical pixels, so the OS's own display scaling is already in.
+ */
+export const densityForScreen = (screenWidth: number, screenHeight: number): Density => {
+    if (screenWidth < 1280 || screenHeight < 720) return 'compact';
+    // A 27" display at its default 2560×1440 sits farther away than a laptop.
+    if (screenWidth >= 2560 && screenHeight >= 1300) return 'comfortable';
+    return 'reference';
 };
 
 /** Thread columns a width class asks for, before the user drags the pane. */
@@ -404,25 +406,37 @@ export const chartSizeStopIndex = (factor: number): number =>
         Math.abs(stop - factor) < Math.abs(CHART_SIZE_STOPS[best] - factor) ? i : best, 0);
 
 /**
- * The stop a screen suggests, until the user picks one themselves.
- *
- * This is the only thing that grows a chart with the window. The stretch
- * ceiling cannot: it is permission the compiler takes only when the *data*
- * wants it, so a five-bar chart renders identically at every ceiling — measured
- * step 27 from 1.5 through 3. Scaling the compiled output is also why this is
- * safe where inflating `baseSize` was not: that compounds through flint's step
- * sizing and blows sparse charts up.
+ * The stop a chart starts at, until the user picks one themselves: the UI
+ * size's own scale, so chart type keeps pace with UI type (13px Medium text
+ * beside chart text at the same factor). It is Size, not Space — it never
+ * follows the window, or a resize across a breakpoint would jump every chart
+ * by 25%. Space reaches a chart only through the stretch ceiling, which the
+ * compiler takes only when the *data* wants room. Scaling the compiled output
+ * is also why this is safe where inflating `baseSize` was not: that compounds
+ * through flint's step sizing and blows sparse charts up.
  */
-const CHART_SIZE_STOP_FOR_WIDTH: Record<WidthClass, number> = {
-    floor: 1,       // 0.8
+const CHART_SIZE_STOP_FOR_DENSITY: Record<Density, number> = {
     compact: 1,     // 0.8
-    standard: DEFAULT_CHART_SIZE_STOP_INDEX, // 1
-    wide: 3,        // 1.25
-    ultra: 4,       // 1.5
+    reference: DEFAULT_CHART_SIZE_STOP_INDEX, // 1
+    comfortable: 3, // 1.25
+    spacious: 4,    // 1.5
 };
 
-export const defaultChartSizeStop = (widthClass: WidthClass): number =>
-    CHART_SIZE_STOPS[CHART_SIZE_STOP_FOR_WIDTH[widthClass]];
+export const defaultChartSizeStop = (density: Density): number =>
+    CHART_SIZE_STOPS[CHART_SIZE_STOP_FOR_DENSITY[density]];
+
+/**
+ * Height the focused chart reserves above the data grid, as a CSS length.
+ *
+ * Space, so continuous: the tallest of `min(75vh, 800px)` that still leaves the
+ * shell, grid header and three rows on screen, never below the legible
+ * minimum. A short/standard switch at 800px moved the grid by ~240px in one
+ * pixel of resize.
+ */
+export const chartReserveHeight = (t: LayoutTokens = REFERENCE): string => {
+    const belowChart = minimumShellBudget(t).height - t.canvas.minChartHeight;
+    return `clamp(${t.canvas.minChartHeight}px, calc(100vh - ${belowChart}px), min(75vh, 800px))`;
+};
 
 // ── Dialogs ────────────────────────────────────────────────────────────
 
@@ -526,8 +540,8 @@ const DENSITY_ORDER: Density[] = ['compact', 'reference', 'comfortable', 'spacio
 /**
  * Step density down until the minimum shell fits the viewport.
  *
- * Makes the budget invariant true by construction: a width class (or a user)
- * may *ask* for `comfortable`, but a short viewport can't seat it, and silently
+ * Makes the budget invariant true by construction: Auto (or a user) may *ask*
+ * for `comfortable`, but a short viewport can't seat it, and silently
  * clipping the data grid is worse than slightly smaller text.
  */
 export const clampDensityForViewport = (density: Density, width: number, height: number): Density => {

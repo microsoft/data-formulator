@@ -9,7 +9,7 @@
 #   docker build -t data-formulator-sandbox \
 #       -f py-src/data_formulator/sandbox/Dockerfile.sandbox .
 
-FROM python:3.11-slim
+FROM python:3.14-slim
 
 # Ensure Unicode filenames work correctly (Chinese, Japanese, etc.)
 ENV LANG=C.UTF-8

@@ -47,6 +47,7 @@ from data_formulator.datalake.azure_blob_workspace import AzureBlobWorkspace
 # Metadata types and operations
 from data_formulator.datalake.workspace_metadata import (
     TableMetadata,
+    WorkspaceFileMetadata,
     ColumnInfo,
     WorkspaceMetadata,
     ImportedFrom,
@@ -96,6 +97,7 @@ __all__ = [
     "WorkspaceManager",
     # Metadata
     "TableMetadata",
+    "WorkspaceFileMetadata",
     "ColumnInfo",
     "WorkspaceMetadata",
     "ImportedFrom",
@@ -109,7 +111,6 @@ __all__ = [
     # File manager
     "save_uploaded_file",
     "save_uploaded_file_from_path",
-    "get_supported_extensions",
     "is_supported_file",
     "get_file_type",
     "get_file_info",

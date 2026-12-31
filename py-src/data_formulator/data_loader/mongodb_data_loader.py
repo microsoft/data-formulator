@@ -61,6 +61,7 @@ class MongoDBDataLoader(ExternalDataLoader):
         return "none"
 
     AUTH_GUIDE = "mongodb.md"
+    QUERY_EXECUTION = "server_query"
 
     def __init__(self, params: dict[str, Any]):
         self.params = params
@@ -396,6 +397,12 @@ class MongoDBDataLoader(ExternalDataLoader):
         if len(conds) == 1:
             return conds[0]
         return {"$and": conds}
+
+    def list_namespace(self, table_filter: str | None = None) -> list[dict[str, Any]]:
+        pinned = self.params.get("collection")
+        names = [pinned] if pinned else self.db.list_collection_names()
+        return [{"name": name, "path": [name], "metadata": {}} for name in names
+                if not table_filter or table_filter.lower() in name.lower()]
 
     def list_tables(self, table_filter: str | None = None) -> list[dict[str, Any]]:
         """

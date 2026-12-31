@@ -21,13 +21,16 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
+import time
+from contextlib import contextmanager
 from uuid import uuid4
 
 import flask
 from flask import g, jsonify, request
 
 from data_formulator.errors import AppError, ErrorCode
-from data_formulator.security.sanitize import classify_llm_error, sanitize_error_message
+from data_formulator.security.sanitize import classify_llm_error, llm_error_text, sanitize_error_message
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +57,15 @@ def _safe_unexpected_detail(exc: Exception, request_id: str) -> str:
 
 _LLM_CODE_PATTERNS: list[tuple[str, str, bool]] = [
     # (regex, ErrorCode, retryable?)
+    (r'response incomplete: \{"reason": "content_filter"',
+     ErrorCode.LLM_CONTENT_FILTERED, False),
+    (r'response incomplete: \{"reason": "max_output_tokens"',
+     ErrorCode.LLM_OUTPUT_LIMIT, False),
     (r"401|unauthorized|invalid.{0,15}api.?key|invalid.{0,15}key|auth\w*.{0,10}fail",
      ErrorCode.LLM_AUTH_FAILED, False),
     (r"429|rate.?limit|too many requests|quota",
      ErrorCode.LLM_RATE_LIMIT, True),
-    (r"context.{0,10}length|too many tokens|max.{0,10}tokens|token limit|maximum context",
+    (r"context.{0,10}(length|window)|input tokens exceed|prompt is too long|too many tokens|max.{0,10}tokens|token limit|maximum context",
      ErrorCode.LLM_CONTEXT_TOO_LONG, False),
     (r"model.{0,20}not.{0,5}found|model.{0,20}does not exist|no such model|decommissioned|deprecated model",
      ErrorCode.LLM_MODEL_NOT_FOUND, False),
@@ -81,8 +88,15 @@ def classify_and_wrap_llm_error(exc: Exception) -> AppError:
     The original exception text is preserved in ``detail`` for server-side
     logging but is **never** included in the client-facing ``message``.
     """
+    text = llm_error_text(exc)
+    if "unknown items in responses api response: []" in text:
+        return AppError(
+            ErrorCode.LLM_SERVICE_ERROR,
+            "Could not read the model's response. Try again.",
+            detail=str(exc),
+            retry=False,
+        )
     safe_message = classify_llm_error(exc)
-    text = str(exc).lower()
 
     error_code = ErrorCode.LLM_UNKNOWN_ERROR
     retry = False
@@ -134,6 +148,9 @@ def stream_error_event(error: AppError | Exception) -> str:
 # Streaming warning event
 # ---------------------------------------------------------------------------
 
+# Agent streams collect warnings in a worker thread and flush them from the request thread too.
+_stream_warnings_lock = threading.Lock()
+
 def stream_warning_event(
     message: str,
     *,
@@ -166,15 +183,16 @@ def collect_stream_warning(message: str, *, detail: str = "", message_code: str 
     :func:`flush_stream_warnings`.
     """
     try:
-        warnings = getattr(g, "_stream_warnings", None)
-        if warnings is None:
-            g._stream_warnings = warnings = []
         entry: dict = {"message": message}
         if detail:
             entry["detail"] = detail
         if message_code:
             entry["message_code"] = message_code
-        warnings.append(entry)
+        with _stream_warnings_lock:
+            warnings = getattr(g, "_stream_warnings", None)
+            if warnings is None:
+                g._stream_warnings = warnings = []
+            warnings.append(entry)
     except RuntimeError:
         pass
 
@@ -184,16 +202,60 @@ def flush_stream_warnings() -> list[str]:
 
     Call this inside a streaming generator (wrapped with
     ``stream_with_context``) to inject pending warnings into the stream.
+    Safe to call from the request thread while an agent thread collects.
     """
     try:
-        warnings = getattr(g, "_stream_warnings", None)
-        if not warnings:
-            return []
-        g._stream_warnings = []
+        with _stream_warnings_lock:
+            warnings = getattr(g, "_stream_warnings", None)
+            if not warnings:
+                return []
+            g._stream_warnings = []
         return [
             json.dumps({"type": "warning", "warning": w}, ensure_ascii=False) + "\n"
             for w in warnings
         ]
+    except RuntimeError:
+        return []
+
+
+# A step shows only once it has taken this long, so quick ones do not flicker.
+STREAM_STEP_SHOW_AFTER = 1.0
+
+
+@contextmanager
+def stream_step(step: str, name: str = ""):
+    """Mark slow work the run is waiting on (an action or a more specific source operation) so the
+    stream can tell the user what it is waiting for (see :func:`flush_stream_step`). Code that cannot
+    ``yield`` uses it; outside a request it does nothing."""
+    entry = {"step": step, "name": name, "since": time.monotonic()}
+    try:
+        with _stream_warnings_lock:
+            g.setdefault("_stream_steps", []).append(entry)
+    except RuntimeError:
+        yield
+        return
+    try:
+        yield
+    finally:
+        with _stream_warnings_lock:
+            # Parallel inspections may finish in a different order than they started.
+            g._stream_steps.remove(entry)
+
+
+def flush_stream_step() -> list[str]:
+    """Report changes to the innermost slow step, returning to its parent or clearing it when done."""
+    try:
+        with _stream_warnings_lock:
+            cutoff = time.monotonic() - STREAM_STEP_SHOW_AFTER
+            entry = next((step for step in reversed(getattr(g, "_stream_steps", ()))
+                          if step["since"] <= cutoff), None)
+            if entry is getattr(g, "_shown_stream_step", None):
+                return []
+            g._shown_stream_step = entry
+        if entry is None:
+            return [json.dumps({"type": "status", "phase": "step_finished"}) + "\n"]
+        return [json.dumps({"type": "status", "phase": "preparing", "step": entry["step"], "name": entry["name"]},
+                           ensure_ascii=False) + "\n"]
     except RuntimeError:
         return []
 
@@ -254,6 +316,7 @@ def register_error_handlers(app: flask.Flask) -> None:
       401/403 only for auth errors.
     * ``413`` handler — file too large.
     * ``404`` handler — JSON for ``/api/`` routes, SPA fallback otherwise.
+    * ``405`` handler — JSON with the router's allowed methods.
     * Catch-all ``Exception`` handler — generic 500 JSON.
     * ``before_request`` / ``after_request`` hooks for ``X-Request-Id``.
     """
@@ -331,6 +394,20 @@ def register_error_handlers(app: flask.Flask) -> None:
             }), 404
         # SPA fallback
         return app.send_static_file("index.html")
+
+    @app.errorhandler(405)
+    def _handle_405(e):
+        response = e.get_response()
+        response.set_data(app.json.dumps({
+            "status": "error",
+            "error": _with_request_id({
+                "code": "METHOD_NOT_ALLOWED",
+                "message": "Method not allowed",
+                "retry": False,
+            }),
+        }))
+        response.content_type = "application/json"
+        return response
 
     # -- Catch-all -----------------------------------------------------------
 

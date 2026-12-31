@@ -4,8 +4,7 @@
 // Shared chat-style input box for agent surfaces. Renders a rounded
 // border with focus glow, an inline image-preview row, a file-attach
 // affordance, a multiline `InputBase`, and a send/stop button. Used by
-// both the in-chat `DataLoadingChat` and the landing-page Data Loading
-// Agent quick-start box so they look and behave identically (paste
+// the landing-page and upload-menu quick-start boxes (paste
 // image, drag attach, Shift+Enter, etc.).
 
 import * as React from 'react';
@@ -14,20 +13,46 @@ import {
     Box,
     IconButton,
     InputBase,
+    MenuItem,
+    MenuList,
+    Paper,
+    Popper,
     Tooltip,
     Typography,
     alpha,
     useTheme,
 } from '@mui/material';
-import AddIcon from '@mui/icons-material/Add';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
 import CloseIcon from '@mui/icons-material/Close';
 import InsertDriveFileOutlinedIcon from '@mui/icons-material/InsertDriveFileOutlined';
-import UploadFileIcon from '@mui/icons-material/UploadFile';
 import ArrowUpwardRoundedIcon from '@mui/icons-material/ArrowUpwardRounded';
 import StopIcon from '@mui/icons-material/Stop';
 import { useTranslation } from 'react-i18next';
-import { borderColor, transition, radius } from '../app/tokens';
+import { borderColor, transition, ambientShadow, cardRadius, ink } from '../app/tokens';
+import { inputFocusShadow } from '../app/look';
 import { iconVar, textVar } from '../app/layout';
+import { pastedTextFile } from '../app/pastedText';
+import { FileDropOverlay, useFileDrop } from '../components/FileDrop';
+
+/** Something the user can point the agent at by typing @ (e.g. a connected data source). */
+export interface MentionOption {
+    id: string;
+    label: string;
+    /** Short note shown at the right, e.g. "not connected". */
+    detail?: string;
+    icon?: React.ReactNode;
+}
+
+/** The @ being typed at the end of the text, if any: where it starts and what follows it. */
+export const activeMention = (value: string, options: MentionOption[]): { start: number; query: string } | null => {
+    const start = value.lastIndexOf('@');
+    if (start < 0 || (start > 0 && !/\s/.test(value[start - 1]))) return null;
+    const query = value.slice(start + 1);
+    if (query.includes('\n')) return null;
+    // Names can contain spaces ("Seattle Open Data"), so a space ends the mention only once nothing matches.
+    if (/\s/.test(query) && !options.some(option => option.label.toLowerCase().startsWith(query.toLowerCase()))) return null;
+    return { start, query };
+};
 
 export interface AgentChatInputProps {
     value: string;
@@ -50,6 +75,7 @@ export interface AgentChatInputProps {
      * non-image files are silently ignored (image-only mode).
      */
     onNonImageFile?: (file: File) => void;
+    onFileCreated?: () => void;
     /**
      * Optional list of attached non-image files (e.g. uploaded Excel/CSV).
      * Rendered as removable chips above the input — mirrors the
@@ -73,6 +99,8 @@ export interface AgentChatInputProps {
      * instead of, or in addition to, the attach affordance.
      */
     leadingSlot?: React.ReactNode;
+    /** Rendered right after the attach button, as in the chat box (e.g. the Tools chip). */
+    trailingSlot?: React.ReactNode;
     /**
      * If false, the attach button is hidden (paste of images still works).
      */
@@ -96,26 +124,14 @@ export interface AgentChatInputProps {
      */
     tabSuggestion?: string;
     /**
-     * When provided and the input is focused & empty, surfaces these
-     * prompts as a Google-style overlay dropdown below the input.
-     * Each item's `onClick` is invoked when the user picks it — the
-     * caller is responsible for filling text / attaching images so
-     * suggestions can hand off arbitrary state (e.g. a sample image
-     * plus a long prompt). Does not push surrounding content.
+     * Things the user can mention with @, already in the order to offer them. Typing filters them
+     * (names starting with the text first); picking one inserts `@label `.
      */
-    focusSuggestions?: Array<{ label: string; onClick: () => void; kind?: string; icon?: React.ReactNode }>;
-    /**
-     * Optional header label shown above the focus-suggestion list.
-     * Defaults to "Try asking".
-     */
-    focusSuggestionsLabel?: string;
-    /**
-     * Where to anchor the focus-suggestion overlay relative to the input.
-     *  - 'bottom' (default): drops down below the input.
-     *  - 'top': pops up above the input. Use when the input is pinned to
-     *    the bottom of its container and downward overlays would clip.
-     */
-    focusSuggestionsPlacement?: 'top' | 'bottom';
+    mentionOptions?: MentionOption[];
+    /** Accessible name of the @ menu. */
+    mentionLabel?: string;
+    /** Shown when nothing matches what was typed after @. */
+    mentionEmptyText?: string;
     sx?: any;
 }
 
@@ -141,13 +157,14 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     minRows,
     maxRows = 8,
     leadingSlot,
+    trailingSlot,
     showAttachButton = true,
     layout = 'inline',
     topSlot,
     tabSuggestion,
-    focusSuggestions,
-    focusSuggestionsLabel,
-    focusSuggestionsPlacement = 'bottom',
+    mentionOptions,
+    mentionLabel,
+    mentionEmptyText,
     sx,
 }) => {
     const theme = useTheme();
@@ -156,17 +173,33 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     const localInputRef = useRef<HTMLTextAreaElement>(null);
     const actualInputRef = (inputRef as React.RefObject<HTMLTextAreaElement>) || localInputRef;
     const [focused, setFocused] = useState(false);
-    const showFocusSuggestions = focused
-        && value.length === 0
-        && !!focusSuggestions
-        && focusSuggestions.length > 0;
+    const cardRef = useRef<HTMLDivElement>(null);
+    const [mentionIndex, setMentionIndex] = useState(0);
+    const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
+    const mention = mentionOptions?.length ? activeMention(value, mentionOptions) : null;
+    const mentionMatches = React.useMemo(() => {
+        if (!mention || !mentionOptions) return [];
+        const query = mention.query.trim().toLowerCase();
+        const starts = mentionOptions.filter(option => option.label.toLowerCase().startsWith(query));
+        const contains = mentionOptions.filter(option => !starts.includes(option) && option.label.toLowerCase().includes(query));
+        return [...starts, ...contains];
+    }, [mention?.query, mentionOptions]);
+    // Escape hides the menu until the text before the cursor changes.
+    const mentionOpen = Boolean(mention) && focused && mentionDismissed !== value && !inProgress && !disabled;
+    React.useEffect(() => { setMentionIndex(0); }, [mention?.query]);
+    const confirmMention = (option: MentionOption) => {
+        if (!mention) return;
+        onChange(value.slice(0, mention.start) + `@${option.label} `);
+        setMentionIndex(0);
+        actualInputRef.current?.focus();
+    };
 
     React.useEffect(() => {
         if (autoFocus) actualInputRef.current?.focus();
          
     }, []);
 
-    const canSend = (value.trim().length > 0 || images.length > 0) && !inProgress && !disabled;
+    const canSend = (value.trim().length > 0 || images.length > 0 || !!attachments?.length) && !inProgress && !disabled;
 
     // Shared file intake: images become inline previews, everything else is
     // handed to `onNonImageFile` (scratch upload → attachment chip). Used by
@@ -186,38 +219,20 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
         });
     };
 
-    const [isDragActive, setIsDragActive] = useState(false);
+    const { active: isDragActive, handlers: dropHandlers } = useFileDrop({ enabled: !inProgress && !disabled, onFiles: processFiles });
 
-    const dragHasFiles = (e: React.DragEvent) =>
-        Array.from(e.dataTransfer?.types ?? []).includes('Files');
-
-    const handleDragOver = (e: React.DragEvent) => {
-        if (!dragHasFiles(e) || inProgress || disabled) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'copy';
-    };
-
-    const handleDragEnter = (e: React.DragEvent) => {
-        if (!dragHasFiles(e) || inProgress || disabled) return;
-        e.preventDefault();
-        setIsDragActive(true);
-    };
-
-    const handleDragLeave = (e: React.DragEvent) => {
-        // Ignore leaves that bubble up from child elements.
-        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-        setIsDragActive(false);
-    };
-
-    const handleDrop = (e: React.DragEvent) => {
-        if (!dragHasFiles(e) || inProgress || disabled) return;
-        e.preventDefault();
-        setIsDragActive(false);
-        const files = e.dataTransfer?.files;
-        if (files && files.length > 0) processFiles(Array.from(files));
-    };
-
+    const pasteCount = useRef(0);
     const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+        // A large text paste is attached as a document when this surface accepts files (see pastedText.ts).
+        if (!e.clipboardData?.files?.length && onNonImageFile) {
+            const pasted = pastedTextFile(e.clipboardData?.getData('text/plain') ?? '', pasteCount.current + 1);
+            if (pasted) {
+                e.preventDefault();
+                pasteCount.current += 1;
+                onNonImageFile(pasted);
+                return;
+            }
+        }
         if (e.clipboardData?.files?.length) {
             const imageFiles = Array.from(e.clipboardData.files).filter(f => f.type.startsWith('image/'));
             if (imageFiles.length > 0) {
@@ -241,6 +256,27 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     };
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
+        // While an IME composes (Korean, Japanese, Chinese), Enter and Tab belong to the IME.
+        // Safari reports the Enter that confirms a composition as keyCode 229.
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (mentionOpen) {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const step = e.key === 'ArrowDown' ? 1 : -1;
+                setMentionIndex(index => Math.max(0, Math.min(mentionMatches.length - 1, index + step)));
+                return;
+            }
+            if ((e.key === 'Enter' || e.key === 'Tab') && mentionMatches.length > 0) {
+                e.preventDefault();
+                confirmMention(mentionMatches[Math.min(mentionIndex, mentionMatches.length - 1)]);
+                return;
+            }
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                setMentionDismissed(value);
+                return;
+            }
+        }
         if (e.key === 'Enter' && !e.shiftKey) {
             e.preventDefault();
             if (canSend) onSend();
@@ -253,12 +289,13 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     };
 
     const attachButton = showAttachButton ? (
-        <Tooltip title={attachTooltip ?? t('dataLoading.attachTooltip')} placement="top">
-            <IconButton size="small" onClick={() => fileInputRef.current?.click()}
-                disabled={inProgress || disabled}
-                sx={{ color: 'text.secondary' }}>
-                <AddIcon sx={{ fontSize: 20 }} />
-            </IconButton>
+        <Tooltip title={attachTooltip ?? 'Attach file'}>
+            <span>
+                <IconButton size="small" aria-label={attachTooltip ?? 'Attach file'}
+                    disabled={inProgress || disabled} onClick={() => fileInputRef.current?.click()}>
+                    <AttachFileIcon sx={{ fontSize: iconVar.lg }} />
+                </IconButton>
+            </span>
         </Tooltip>
     ) : null;
 
@@ -314,10 +351,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             onFocus={() => setFocused(true)}
-            // Delay blur so a mousedown on a suggestion can fire first.
-            // Suggestion items also call preventDefault on mousedown, so
-            // in practice the textarea stays focused while we fill it.
-            onBlur={() => window.setTimeout(() => setFocused(false), 120)}
+            onBlur={() => setFocused(false)}
             placeholder={placeholder}
             disabled={inProgress || disabled}
             sx={{
@@ -337,23 +371,21 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
     return (
         <Box sx={{ position: 'relative', width: '100%' }}>
             <Box
-                onDrop={handleDrop}
-                onDragOver={handleDragOver}
-                onDragEnter={handleDragEnter}
-                onDragLeave={handleDragLeave}
+                ref={cardRef}
+                {...dropHandlers}
                 sx={{
                     position: 'relative',
                     border: `1px solid ${borderColor.divider}`,
-                    borderRadius: '12px',
+                    borderRadius: cardRadius('12px'),
                     bgcolor: theme.palette.background.paper,
-                    boxShadow: '0 1px 6px rgba(32, 33, 36, 0.10), 0 1px 2px rgba(32, 33, 36, 0.06)',
+                    boxShadow: ambientShadow('0 1px 6px rgba(32, 33, 36, 0.10), 0 1px 2px rgba(32, 33, 36, 0.06)'),
                     transition: transition.fast,
                     '&:hover': {
-                        boxShadow: '0 2px 10px rgba(32, 33, 36, 0.14), 0 1px 3px rgba(32, 33, 36, 0.08)',
+                        boxShadow: ambientShadow('0 2px 10px rgba(32, 33, 36, 0.14), 0 1px 3px rgba(32, 33, 36, 0.08)'),
                     },
                     '&:focus-within': {
                         borderColor: theme.palette.primary.main,
-                        boxShadow: `0 0 0 2px ${alpha(theme.palette.primary.main, 0.15)}, 0 2px 10px rgba(32, 33, 36, 0.14)`,
+                        boxShadow: inputFocusShadow(theme),
                     },
                     display: 'flex',
                     flexDirection: 'column',
@@ -361,36 +393,26 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                     ...sx,
                 }}
             >
-                {/* Drag-and-drop overlay — shown while a file is dragged over
-                    the composer. Uses the Data Formulator drop-zone language
-                    (2px dashed primary, tinted fill) inset from the container
-                    edge so it nests cleanly inside the border. Pointer events
-                    are disabled so the drop still lands on the container. */}
-                {isDragActive && (
-                    <Box sx={{
-                        position: 'absolute',
-                        inset: 4,
-                        zIndex: 2,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 1,
-                        pointerEvents: 'none',
-                        border: `2px dashed ${theme.palette.primary.main}`,
-                        borderRadius: radius.md,
-                        // Opaque paper base with a primary wash on top, so the
-                        // placeholder text underneath is fully masked while the
-                        // tint identity is preserved.
-                        bgcolor: theme.palette.background.paper,
-                        backgroundImage: `linear-gradient(${alpha(theme.palette.primary.main, 0.08)}, ${alpha(theme.palette.primary.main, 0.08)})`,
-                        transition: transition.normal,
-                    }}>
-                        <UploadFileIcon sx={{ fontSize: 22, color: 'primary.main' }} />
-                        <Typography variant="body2" sx={{ fontWeight: 500, color: 'primary.main' }}>
-                            {t('dataLoading.dropToAttach', { defaultValue: 'Drop file to attach' })}
-                        </Typography>
-                    </Box>
-                )}
+                <FileDropOverlay active={isDragActive} />
+                <Popper open={mentionOpen} anchorEl={cardRef.current} placement="bottom-start"
+                    style={{ zIndex: 1300 }}>
+                    <Paper elevation={4} sx={{ my: 0.5, maxHeight: 280, overflow: 'auto', minWidth: 240, maxWidth: 400 }}>
+                        <MenuList dense aria-label={mentionLabel} sx={{ py: 0.5 }}>
+                            {mentionMatches.map((option, index) => (
+                                <MenuItem key={option.id} selected={index === mentionIndex}
+                                    // Keep the textarea focused so the menu doesn't close before the click lands.
+                                    onMouseDown={event => event.preventDefault()}
+                                    onClick={() => confirmMention(option)}
+                                    sx={{ fontSize: textVar.sm, py: 0.5, gap: 1 }}>
+                                    {option.icon}
+                                    <Box component="span" sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>@{option.label}</Box>
+                                    {option.detail && <Box component="span" sx={{ color: 'text.secondary', fontSize: textVar.xs, flexShrink: 0 }}>{option.detail}</Box>}
+                                </MenuItem>
+                            ))}
+                            {mentionMatches.length === 0 && <MenuItem disabled sx={{ fontSize: textVar.sm, py: 0.5 }}>{mentionEmptyText}</MenuItem>}
+                        </MenuList>
+                    </Paper>
+                </Popper>
                 {/* Top slot (e.g. data-source chip bar) sits flush with the
                     input area below — no divider, same background. */}
                 {topSlot && (
@@ -414,8 +436,8 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                                     sx={{
                                         position: 'absolute', top: -4, right: -4,
                                         width: 18, height: 18,
-                                        bgcolor: 'rgba(0,0,0,0.55)', color: 'white',
-                                        '&:hover': { bgcolor: 'rgba(0,0,0,0.75)' },
+                                        bgcolor: ink(0.55), color: 'white',
+                                        '&:hover': { bgcolor: ink(0.75) },
                                     }}>
                                     <CloseIcon sx={{ fontSize: iconVar.xs }} />
                                 </IconButton>
@@ -469,7 +491,7 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                         <Box sx={{ px: 1, pt: 0.5, width: '100%', boxSizing: 'border-box', display: 'flex' }}>
                             {inputField}
                         </Box>
-                        {/* Bottom toolbar: leading slot + attach on the left, send on the right. */}
+                        {/* Bottom toolbar: leading slot, attach, trailing slot on the left; send on the right. */}
                         <Box sx={{
                             display: 'flex',
                             alignItems: 'center',
@@ -479,9 +501,10 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                             pt: 0.25,
                             gap: 0.5,
                         }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 {leadingSlot}
                                 {attachButton}
+                                {trailingSlot}
                             </Box>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                                 {sendButton}
@@ -495,106 +518,12 @@ export const AgentChatInput: React.FC<AgentChatInputProps> = ({
                         {showAttachButton && (
                             <Box sx={{ mb: 0.25 }}>{attachButton}</Box>
                         )}
+                        {trailingSlot}
                         {inputField}
                         <Box sx={{ mb: 0.25 }}>{sendButton}</Box>
                     </Box>
                 )}
             </Box>
-
-            {/* Google-style suggestion overlay. Anchored to the outer
-                relative wrapper so it overlays content below instead of
-                pushing layout. */}
-            {showFocusSuggestions && (
-                <Box
-                    sx={{
-                        position: 'absolute',
-                        ...(focusSuggestionsPlacement === 'top'
-                            ? { bottom: 'calc(100% + 4px)' }
-                            : { top: 'calc(100% + 4px)' }),
-                        left: 0,
-                        right: 0,
-                        zIndex: 20,
-                        borderRadius: '12px',
-                        border: `1px solid ${borderColor.divider}`,
-                        bgcolor: theme.palette.background.paper,
-                        boxShadow: '0 4px 16px rgba(32, 33, 36, 0.16), 0 2px 6px rgba(32, 33, 36, 0.08)',
-                        py: 0.5,
-                        overflow: 'hidden',
-                    }}
-                >
-                    <Typography
-                        variant="caption"
-                        sx={{
-                            display: 'block',
-                            px: 1.5,
-                            py: 0.5,
-                            color: 'text.secondary',
-                            fontSize: '0.7rem',
-                            letterSpacing: '0.02em',
-                        }}
-                    >
-                        {focusSuggestionsLabel ?? 'Try asking'}
-                    </Typography>
-                    {focusSuggestions!.map((s, i) => (
-                        <Box
-                            key={i}
-                            onMouseDown={(e) => {
-                                // Prevent the textarea from blurring so the
-                                // overlay doesn't disappear mid-click.
-                                e.preventDefault();
-                                s.onClick();
-                                actualInputRef.current?.focus();
-                            }}
-                            sx={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 1,
-                                px: 1.5,
-                                py: 0.5,
-                                cursor: 'pointer',
-                                color: 'text.primary',
-                                '&:hover': { bgcolor: 'action.hover', color: 'text.primary' },
-                            }}
-                        >
-                            {s.icon ? (
-                                <Box
-                                    aria-hidden
-                                    sx={{
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        justifyContent: 'center',
-                                        width: 16, flexShrink: 0,
-                                        color: 'text.secondary',
-                                    }}
-                                >
-                                    {s.icon}
-                                </Box>
-                            ) : null}
-                            <Typography
-                                variant="body2"
-                                sx={{
-                                    flex: 1, minWidth: 0,
-                                    fontSize: textVar.lg,
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap',
-                                    color: 'inherit',
-                                    ...(s.icon ? {} : {
-                                        '&::before': {
-                                            content: '"–"',
-                                            display: 'inline-block',
-                                            width: '1em',
-                                            color: 'text.disabled',
-                                        },
-                                    }),
-                                }}
-                            >
-                                {s.label}
-                            </Typography>
-                        </Box>
-                    ))}
-                </Box>
-            )}
         </Box>
     );
 };

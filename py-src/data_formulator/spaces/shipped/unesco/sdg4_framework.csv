@@ -1,0 +1,40 @@
+sdg_indicator,target,target_name,indicator_name,description
+4.1.0,4.1,Basic education,Preparedness for the future,"Proportion of children/young people prepared for the future, by sex"
+4.1.1,4.1,Basic education,Minimum proficiency,"Proportion of children and young people (a) in Grade 2 or 3; (b) at the end of primary education; and (c) at the end of lower secondary education achieving at least a minimum proficiency level in (i) reading and (ii) mathematics, by sex"
+4.1.2,4.1,Basic education,Completion rate,"Completion rate (primary education, lower secondary education, upper secondary education)"
+4.1.3,4.1,Basic education,Gross intake ratio to the last grade,"Gross intake ratio to the last grade (primary education, lower secondary education)"
+4.1.4,4.1,Basic education,Out-of-school rate,"Out-of-school rate (primary education, lower secondary education, upper secondary education)"
+4.1.5,4.1,Basic education,Over-age for grade,"Percentage of children over-age for grade (primary education, lower secondary education)"
+4.1.6,4.1,Basic education,Learning assessment,Administration of a nationally-representative learning assessment (a) in Grade 2 or 3; (b) at the end of primary education; and (c) at the end of lower secondary education
+4.1.7,4.1,Basic education,Free/compulsory education,Number of years of (a) free and (b) compulsory primary and secondary education guaranteed in legal frameworks
+4.2.1,4.2,Early childhood,Readiness,"Proportion of children aged 24-59 months who are developmentally on track in health, learning and psychosocial well-being, by sex"
+4.2.2,4.2,Early childhood,Participation rate in organized learning,"Participation rate in organized learning (one year before the official primary entry age), by sex"
+4.2.3,4.2,Early childhood,Home learning environment,Percentage of children under 5 years experiencing positive and stimulating home learning environments
+4.2.4,4.2,Early childhood,Enrolment,Net early childhood education enrolment rate in (a) pre-primary education and (b) early childhood educational development
+4.2.5,4.2,Early childhood,Free/compulsory education,Number of years of (a) free and (b) compulsory pre-primary education guaranteed in legal frameworks
+4.3.1,4.3,"Technical, vocational & tertiary education",Participation in education and training,"Participation rate of youth and adults in formal and non-formal education and training in the previous 12 months, by sex"
+4.3.2,4.3,"Technical, vocational & tertiary education",Gross enrolment ratio,Gross enrolment ratio for tertiary education by sex
+4.3.3,4.3,"Technical, vocational & tertiary education",Participation in formal vocational education,"Proportion of 15- to 24-year-olds enrolled in formal vocational education, by sex"
+4.4.1,4.4,Skills for employment,ICT,"Proportion of youth and adults with information and communications technology (ICT) skills, by type of skill"
+4.4.2,4.4,Skills for employment,Digital literacy,Percentage of youth/adults who have achieved at least a minimum level of proficiency in digital literacy skills
+4.4.3,4.4,Skills for employment,Educational attainment rates,Youth/adult educational attainment rates by age group and level of education
+4.5.1,4.5,Equity,Parity indices,"Parity indices (female/male, rural/urban, bottom/top wealth quintile and others such as disability status, indigenous peoples and conflict-affected, as data become available) for all education indicators on this list that can be disaggregated"
+4.5.2,4.5,Equity,Language of instruction,"Percentage of students in a) early grades, b) at the end of primary, and c) at the end of lower secondary education who have their first or home language as language of instruction"
+4.5.3,4.5,Equity,Funding mechanisms,Existence of funding mechanisms to reallocate education resources to disadvantaged populations
+4.5.4,4.5,Equity,Expenditure on education per student,Education expenditure per student by level of education and source of funding
+4.5.5,4.5,Equity,Education aid,Percentage of total aid to education allocated to least developed countries
+4.5.6,4.5,Equity,Expenditure on education by source of funding,"Expenditure on education by source of funding (public, private, international) as a percentage of GDP"
+4.6.1,4.6,Youth and Adults literacy and numeracy,Literacy rate,Youth/adult/elderly literacy rate
+4.6.2,4.6,Youth and Adults literacy and numeracy,Proficiency,"Percentage of population in a given age group achieving at least a fixed level of proficiency in functional (a) literacy and (b) numeracy skills, by sex"
+4.7.1,4.7,Education for sustainable development,Mainstreaming and greening education,"Extent to which (i) global citizenship education and (ii) education for sustainable development are mainstreamed at all levels in: (a) national education policies, (b) curricula, (c) teacher education and (d) student assessment"
+4.7.2,4.7,Education for sustainable development,HIV and sexuality education,Percentage of schools that provide life skills-based HIV and sexuality education
+4.7.4,4.7,Education for sustainable development,Understanding the issues,Percentage of students by age group (or education level) showing adequate understanding of issues relating to global citizenship and sustainability
+4.7.5,4.7,Education for sustainable development,Environmental science and geoscience,Percentage of 15-year-old students showing proficiency in knowledge of environmental science and geoscience
+4.a.1,4.a,School environment,Basic services,"Proportion of schools offering basic services, by type of service"
+4.a.2,4.a,School environment,Bullying,"Percentage of students experiencing bullying in the last 12 months in a) primary, and b) lower secondary education"
+4.a.3,4.a,School environment,Attacks,"Number of attacks on students, personnel and institutions"
+4.b.1,4.b,Scholarships,Official Development Assistance (ODA),Volume of official development assistance flows for scholarships
+4.c.1,4.c,Qualified teachers,Teachers meeting the minimum global academic qualification (ISCED level 6),"Percentage of teachers with at least the minimum academic qualification required (ISCED level 6), by education level and sex"
+4.c.2,4.c,Qualified teachers,Pupil-teacher ratio,"Pupil-teacher ratio, by education level"
+4.c.3,4.c,Qualified teachers,Teachers meeting the national minimum professional qualification,"Percentage of teachers with (national) minimum required professional qualification, by education level and type of institution"
+4.c.5,4.c,Qualified teachers,Average annual statutory teacher remuneration,"Average annual statutory teacher remuneration as percentage of GDP per capita, by level of education, teaching experience, and contract type"
