@@ -3,5 +3,6 @@
 
 import en from './en';
 import zh from './zh';
+import ur from './ur';
 
-export { en, zh };
+export { en, zh, ur };
