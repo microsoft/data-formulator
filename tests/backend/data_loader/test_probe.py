@@ -473,6 +473,24 @@ class TestSqlDialects:
         )
         assert sql == "SELECT `a` FROM `ds.tbl` LIMIT 5"
 
+    @pytest.mark.parametrize(("op", "value", "where"), [
+        ("EQ", "line one\nline two", "`note` = 'line one\\nline two'"),
+        ("ILIKE", "a\nb", "LOWER(`note`) LIKE LOWER('%a\\nb%')"),
+        ("EQ", "cr\rhere", "`note` = 'cr\\rhere'"),
+        ("EQ", "tab\tafter", "`note` = 'tab\\tafter'"),
+    ])
+    def test_bigquery_escapes_line_breaks_in_string_literals(self, op, value, where):
+        # BigQuery rejects a raw line break inside a single-quoted literal, so a
+        # filter value that contains one is escaped to \n rather than passed
+        # through, which would otherwise make the query fail to parse.
+        sql = compile_probe_sql(
+            {"filters": [{"column": "note", "op": op, "value": value}]},
+            out_limit=10,
+            dialect=probe_utils.BIGQUERY,
+        )
+        assert sql == f"SELECT * FROM t WHERE {where} LIMIT 10"
+        assert "\n" not in sql and "\r" not in sql and "\t" not in sql
+
 
 # ------------------------------------------------------------------
 # Kusto — native KQL compiler

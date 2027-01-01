@@ -149,6 +149,8 @@ class SqlDialect:
     ``"lower_like"`` to emulate it with ``LOWER(col) LIKE LOWER(val)``.
     ``true_literal``/``false_literal`` spell a boolean (T-SQL has only ``BIT``,
     compared with ``1`` and ``0``).
+    ``backslash_escapes`` is set when the backend reads ``\\`` in a string as an
+    escape. ``unicode_prefix`` marks a string with non-ASCII text (``N'…'``).
     """
 
     name: str = "ansi"
@@ -158,6 +160,8 @@ class SqlDialect:
     ilike: str = "native"        # "native" | "lower_like"
     true_literal: str = "TRUE"
     false_literal: str = "FALSE"
+    backslash_escapes: bool = False
+    unicode_prefix: str = ""
 
 
 ANSI = SqlDialect(name="ansi")
@@ -167,11 +171,15 @@ MYSQL = SqlDialect(name="mysql", open_quote="`", close_quote="`", ilike="lower_l
 CLICKHOUSE = SqlDialect(name="clickhouse", open_quote="`", close_quote="`")
 MSSQL = SqlDialect(
     name="mssql", open_quote="[", close_quote="]",
-    limit_style="top", ilike="lower_like",
+    limit_style="top", ilike="lower_like", unicode_prefix="N",
     true_literal="1", false_literal="0",
 )
 BIGQUERY = SqlDialect(
     name="bigquery", open_quote="`", close_quote="`", ilike="lower_like",
+    backslash_escapes=True,
+)
+DATABRICKS = SqlDialect(
+    name="databricks", open_quote="`", close_quote="`", backslash_escapes=True,
 )
 ATHENA = SqlDialect(name="athena", ilike="lower_like")  # Trino: "…" quoting, LIMIT
 SNOWFLAKE = SqlDialect(name="snowflake")  # "…" quoting, LIMIT, native ILIKE
@@ -224,6 +232,26 @@ def probe_filters_to_source_filters(
     return out
 
 
+def _quote_text(text: str, dialect: SqlDialect) -> str:
+    """Quote ``text`` as a SQL string, escaped the way ``dialect`` reads it."""
+    text = text.replace("\x00", "")
+    if dialect.backslash_escapes:
+        # A backslash backend (e.g. BigQuery) rejects a raw line break inside a
+        # single-quoted literal, so escape the backslash and quote, then the
+        # line breaks and tab, leaving a valid one-line literal.
+        text = (
+            text.replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        )
+        return f"'{text}'"
+    prefix = "" if text.isascii() else dialect.unicode_prefix
+    text = text.replace("'", "''")
+    return f"{prefix}'{text}'"
+
+
 def _lit(v: Any, dialect: SqlDialect) -> str:
     """Escape a value as a SQL literal (single-quoted, injection-safe)."""
     if v is None:
@@ -232,14 +260,12 @@ def _lit(v: Any, dialect: SqlDialect) -> str:
         return dialect.true_literal if v else dialect.false_literal
     if isinstance(v, (int, float)):
         return str(v)
-    s = str(v).replace("\x00", "").replace("'", "''")
-    return f"'{s}'"
+    return _quote_text(str(v), dialect)
 
 
-def _contains_lit(v: Any) -> str:
+def _contains_lit(v: Any, dialect: SqlDialect) -> str:
     """Escape a value as a ``%value%`` LIKE literal."""
-    s = str(v).replace("\x00", "").replace("'", "''")
-    return f"'%{s}%'"
+    return _quote_text(f"%{v}%", dialect)
 
 
 def _compile_where(filters: list[dict[str, Any]], dialect: SqlDialect,
@@ -288,12 +314,12 @@ def _compile_where(filters: list[dict[str, Any]], dialect: SqlDialect,
             else:
                 skip(f"BETWEEN filter on {col!r} requires a [low, high] value")
         elif op == "ILIKE" and dialect.ilike == "lower_like":
-            parts.append(f"LOWER({qcol}) LIKE LOWER({_contains_lit(val)})")
+            parts.append(f"LOWER({qcol}) LIKE LOWER({_contains_lit(val, dialect)})")
         elif op == "ILIKE" and dialect == DUCKDB:
             # DuckDB has no ILIKE for dates or numbers; a text match there means their text form.
-            parts.append(f"CAST({qcol} AS VARCHAR) ILIKE {_contains_lit(val)}")
+            parts.append(f"CAST({qcol} AS VARCHAR) ILIKE {_contains_lit(val, dialect)}")
         elif op == "ILIKE":
-            parts.append(f"{qcol} ILIKE {_contains_lit(val)}")
+            parts.append(f"{qcol} ILIKE {_contains_lit(val, dialect)}")
         else:
             parts.append(f"{qcol} {op} {_lit(val, dialect)}")
 
@@ -387,6 +413,15 @@ def query_from_import_options(options: dict[str, Any]) -> dict[str, Any]:
         "order_by": [{"column": column, "dir": options.get("sort_order", "asc")}
                      for column in options.get("sort_columns") or []],
     }
+
+
+def source_filters_where(options: dict[str, Any], dialect: SqlDialect) -> str:
+    """Compile an import's ``source_filters`` into a ``WHERE`` clause, or ``""``.
+
+    Raises ``ValueError`` on a filter it cannot compile, so an import never
+    loads more rows than its filters allow.
+    """
+    return _compile_where(query_from_import_options(options)["filters"], dialect, strict=True)
 
 
 def compile_probe_sql(

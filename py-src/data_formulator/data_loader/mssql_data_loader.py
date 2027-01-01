@@ -325,6 +325,10 @@ class MSSQLDataLoader(ExternalDataLoader):
         col_list = self._safe_select_list(schema, table)
         qualified = f"{_quote_mssql(schema)}.{_quote_mssql(table)}"
         base_query = f"SELECT TOP {int(size)} {col_list} FROM {qualified}"
+
+        where_clause = probe_utils.source_filters_where(opts, probe_utils.MSSQL)
+        if where_clause:
+            base_query = f"{base_query} {where_clause}"
         
         # Add ORDER BY if sort columns specified
         order_by_clause = ""
