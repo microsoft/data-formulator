@@ -60,7 +60,8 @@ const hasTabInHeader = (text: string): boolean => {
         } else if (char === '\n' || char === '\r') {
             if (started) return false;
         } else {
-            quoted = char === '"' && (i === 0 || ',\r\n'.includes(text[i - 1]));
+            // A quote that is never closed is part of the name.
+            quoted = char === '"' && (i === 0 || ',\r\n'.includes(text[i - 1])) && text.includes('"', i + 1);
             started ||= char.trim() !== '';
         }
     }
@@ -79,7 +80,13 @@ export const createTableFromText = (title: string, text: string, maxRows?: numbe
     // The header decides the delimiter. Tabs per line would not: a cell can hold line breaks, and the text can end in blank lines.
     const delimiter = hasTabInHeader(text) ? '\t' : ',';
     // d3 handles quoted fields, and leaves out a row when the callback returns null.
-    const rows = d3.dsvFormat(delimiter).parseRows(text, row => (isBlankLine(row) ? null : row));
+    // Below a one-column header, a blank line is a row with an empty cell.
+    let width = 0;
+    const rows = d3.dsvFormat(delimiter).parseRows(text, row => {
+        if (isBlankLine(row) && width !== 1) return null;
+        width ||= row.length;
+        return row;
+    });
     if (rows.length === 0) return undefined;
 
     const taken = new Set<string>();

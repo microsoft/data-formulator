@@ -91,6 +91,19 @@ describe('bounded file preview parsing', () => {
         ]);
     });
 
+    it.each([['a blank line', ''], ['an empty quoted cell', '""']])('keeps %s as a row in a one-column table', (_, line) => {
+        expect(createTableFromText('names', `\nName\nAlice\n${line}\nBob\n`)?.rows).toEqual([
+            { Name: 'Alice' }, { Name: null }, { Name: 'Bob' },
+        ]);
+    });
+
+    it('reads a tab-separated header with an unclosed quote after a comma', () => {
+        const table = createTableFromText('sizes', 'Size,"XL\tQty\n1\t2');
+
+        expect(table?.names).toEqual(['Size,"XL', 'Qty']);
+        expect(table?.rows).toEqual([{ 'Size,"XL': 1, Qty: 2 }]);
+    });
+
     it('returns nothing for text with only an empty quoted cell', () => {
         expect(createTableFromText('empty', '""')).toBeUndefined();
     });
