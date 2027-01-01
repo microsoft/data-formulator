@@ -267,12 +267,17 @@ export const RefreshDataDialog: React.FC<RefreshDataDialogProps> = ({
         const file = files[0];
         setIsLoading(true);
 
-        if (file.type === 'text/csv' ||
-            file.type === 'text/tab-separated-values' ||
-            file.type === 'application/json' ||
-            file.name.endsWith('.csv') ||
-            file.name.endsWith('.tsv') ||
-            file.name.endsWith('.json')) {
+        // The browser takes file.type from the system: Windows with Excel calls a .csv file application/vnd.ms-excel,
+        // and a .tsv file may have no type. So the extension goes first.
+        const lowerName = file.name.toLowerCase();
+        const fileType = lowerName.endsWith('.csv') ? 'text/csv'
+            : lowerName.endsWith('.tsv') ? 'text/tab-separated-values'
+            : lowerName.endsWith('.json') ? 'application/json'
+            : file.type;
+
+        if (fileType === 'text/csv' ||
+            fileType === 'text/tab-separated-values' ||
+            fileType === 'application/json') {
 
             readFileText(file).then((text) => {
                 let newRows: any[] = [];
@@ -286,7 +291,7 @@ export const RefreshDataDialog: React.FC<RefreshDataDialogProps> = ({
                         return;
                     }
                 } catch {
-                    const tempTable = loadTextDataWrapper('temp', text, file.type);
+                    const tempTable = loadTextDataWrapper('temp', text, fileType);
                     if (tempTable) {
                         newRows = tempTable.rows;
                     } else {
@@ -301,10 +306,10 @@ export const RefreshDataDialog: React.FC<RefreshDataDialogProps> = ({
             }).finally(() => {
                 setIsLoading(false);
             });
-        } else if (file.type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-            file.type === 'application/vnd.ms-excel' ||
-            file.name.endsWith('.xlsx') ||
-            file.name.endsWith('.xls')) {
+        } else if (fileType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+            fileType === 'application/vnd.ms-excel' ||
+            lowerName.endsWith('.xlsx') ||
+            lowerName.endsWith('.xls')) {
 
             const reader = new FileReader();
             reader.onload = async (e) => {
