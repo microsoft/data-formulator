@@ -61,4 +61,37 @@ describe('bounded file preview parsing', () => {
             { sales_total_1: 5, sales_total: 6, c2: 7, c3: 8 },
         ]);
     });
+
+    it('reads cells copied from a spreadsheet when one holds line breaks', () => {
+        const table = createTableFromText('notes', 'id\tnote\n1\t"first\nsecond\nthird"\n2\tshort');
+
+        expect(table?.names).toEqual(['id', 'note']);
+        expect(table?.rows).toEqual([
+            { id: 1, note: 'first\nsecond\nthird' },
+            { id: 2, note: 'short' },
+        ]);
+    });
+
+    it('reads a tab-separated header that holds a line break or a comma', () => {
+        expect(createTableFromText('wrapped', '"Unit\nprice"\tQty\n5\t2')?.names).toEqual(['Unit\nprice', 'Qty']);
+        expect(createTableFromText('comma', 'City, State\tQty\n"Boston, MA"\t2')?.names).toEqual(['City, State', 'Qty']);
+    });
+
+    it('keeps tabs inside the cells of a comma-separated table', () => {
+        const table = createTableFromText('tabs', 'id,note\n1,"a\tb"\n2,c\td');
+
+        expect(table?.rows).toEqual([{ id: 1, note: 'a\tb' }, { id: 2, note: 'c\td' }]);
+    });
+
+    it.each([['comma', ','], ['tab', '\t']])('skips blank lines in %s-separated text', (_, delimiter) => {
+        const lines = ['', `id${delimiter}note`, `1${delimiter}a`, '', `${delimiter}`, `2${delimiter}b`, '', ''];
+
+        expect(createTableFromText('blank', lines.join('\n'))?.rows).toEqual([
+            { id: 1, note: 'a' }, { id: null, note: null }, { id: 2, note: 'b' },
+        ]);
+    });
+
+    it('returns nothing for text with only an empty quoted cell', () => {
+        expect(createTableFromText('empty', '""')).toBeUndefined();
+    });
 });

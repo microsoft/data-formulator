@@ -45,6 +45,30 @@ const uniqueColumnName = (name: string, taken: Set<string>): string => {
     return candidate;
 };
 
+/** Whether the header, the first line that is not blank, has a tab outside quotes. */
+const hasTabInHeader = (text: string): boolean => {
+    let quoted = false;
+    let started = false;
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        if (quoted) {
+            if (char !== '"') continue;
+            if (text[i + 1] === '"') i++;
+            else quoted = false;
+        } else if (char === '\t') {
+            return true;
+        } else if (char === '\n' || char === '\r') {
+            if (started) return false;
+        } else {
+            quoted = char === '"' && (i === 0 || ',\r\n'.includes(text[i - 1]));
+            started ||= char.trim() !== '';
+        }
+    }
+    return false;
+};
+
+const isBlankLine = (row: string[]): boolean => row.length === 1 && isBlank(row[0]);
+
 export const createTableFromText = (title: string, text: string, maxRows?: number): DictTable | undefined => {
     // Check for empty strings, bad data, anything else?
     if (!text || text.trim() === '') {
@@ -52,28 +76,12 @@ export const createTableFromText = (title: string, text: string, maxRows?: numbe
         return undefined;
     }
 
-    // Determine if the input text is tab or comma separated values
-    // Compute the number of tabs and lines
-    let tabNum = 0,
-        lineNum = 0;
-    for (let i = 0; i < text.length; i++) {
-        if (text.charAt(i) === '\t') tabNum++;
-        if (text.charAt(i) === '\n') lineNum++;
-    }
+    // The header decides the delimiter. Tabs per line would not: a cell can hold line breaks, and the text can end in blank lines.
+    const delimiter = hasTabInHeader(text) ? '\t' : ',';
+    // d3 handles quoted fields, and leaves out a row when the callback returns null.
+    const rows = d3.dsvFormat(delimiter).parseRows(text, row => (isBlankLine(row) ? null : row));
+    if (rows.length === 0) return undefined;
 
-    // If one or more tab per line, then it is tab separated values
-    // Should check the data file as well for the ending
-    const isTabSeparated = tabNum / lineNum >= 1;
-
-    // Use d3.dsvFormat to create a custom parser that properly handles quoted fields
-    // This ensures commas inside quoted fields won't be treated as delimiters
-    const rows = isTabSeparated 
-        ? d3.tsvParseRows(text) 
-        : d3.dsvFormat(',').parseRows(text, (row, index) => {
-            // Process each row to ensure proper type handling
-            return row;
-          });
-    
     const taken = new Set<string>();
     const colNames = rows[0].map(name => uniqueColumnName(name, taken));
 
