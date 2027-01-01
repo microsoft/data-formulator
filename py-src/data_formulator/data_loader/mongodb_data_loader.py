@@ -1,11 +1,12 @@
 import logging
 from datetime import datetime
+from decimal import Decimal
 
 import re
 import pandas as pd
 import pyarrow as pa
 import pymongo
-from bson import ObjectId
+from bson import Decimal128, ObjectId
 
 from data_formulator.data_loader.external_data_loader import ExternalDataLoader, CatalogNode, MAX_IMPORT_ROWS, sanitize_table_name
 from data_formulator.data_loader import probe_utils
@@ -13,6 +14,56 @@ from data_formulator.datalake.parquet_utils import df_to_safe_records
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+# What ``pa.array`` raises for values it cannot store as one type: its own errors, and
+# plain Python ones for some values (an infinite Decimal, an integer past 64 bits).
+_NOT_ONE_TYPE = (pa.ArrowException, TypeError, ValueError, OverflowError)
+
+
+def _arrow_reads(column: pd.Series) -> bool:
+    """Whether Arrow stores this column's values as one type as they are."""
+    try:
+        pa.array(column, from_pandas=True)
+    except _NOT_ONE_TYPE:
+        return False
+    return True
+
+
+def _is_missing(value: Any) -> bool:
+    """Whether a cell is empty: None, or the NaN that pandas puts where a document has no such field."""
+    return value is None or (isinstance(value, float) and value != value)
+
+
+def _decimal_number(value: Decimal128) -> Any:
+    """A ``Decimal128`` as a number the app reads: a Decimal, which keeps it exact.
+
+    A decimal column has no NaN and no infinity, so those come out as a double
+    field would give them: no value, and a float infinity.
+    """
+    number = value.to_decimal()
+    if number.is_nan():
+        return None
+    return number if number.is_finite() else float(number)
+
+
+def _as_one_type(column: pd.Series) -> pd.Series:
+    """*column* with values that Arrow stores as one type.
+
+    A column Arrow reads is returned as it is. Numbers of kinds Arrow does not mix
+    (a ``Decimal128`` price next to a double one) become decimals, which hold each
+    of them exactly. Anything else is stored as the text of each value.
+    """
+    if _arrow_reads(column):
+        return column
+    values = [None if _is_missing(value) else value for value in column]
+    if all(isinstance(value, (int, float, Decimal)) and not isinstance(value, bool)
+           for value in values if value is not None):
+        numbers = pd.Series([None if value is None else Decimal(str(value)) for value in values],
+                            index=column.index, dtype=object)
+        if _arrow_reads(numbers):
+            return numbers
+    return pd.Series([None if value is None else str(value) for value in values],
+                     index=column.index, dtype=object)
 
 
 class MongoDBDataLoader(ExternalDataLoader):
@@ -154,6 +205,8 @@ class MongoDBDataLoader(ExternalDataLoader):
                 result[key] = str(value)
             elif isinstance(value, datetime):
                 result[key] = value.isoformat()
+            elif isinstance(value, Decimal128):
+                result[key] = _decimal_number(value)
             elif isinstance(value, bytes):
                 result[key] = value.decode('utf-8', errors='ignore')
             elif isinstance(value, dict):
@@ -163,6 +216,7 @@ class MongoDBDataLoader(ExternalDataLoader):
                     MongoDBDataLoader._convert_special_types(item) if isinstance(item, dict)
                     else str(item) if isinstance(item, ObjectId)
                     else item.isoformat() if isinstance(item, datetime)
+                    else _decimal_number(item) if isinstance(item, Decimal128)
                     else item
                     for item in value
                 ]
@@ -185,6 +239,23 @@ class MongoDBDataLoader(ExternalDataLoader):
         
         df = pd.DataFrame(processed_docs)
         return df
+
+    @staticmethod
+    def _to_arrow(df: pd.DataFrame) -> pa.Table:
+        """The documents' table as Arrow.
+
+        MongoDB does not hold a field to one type, and Arrow holds a column to one.
+        The columns Arrow cannot take as they are get one type first, so that one
+        such field does not keep the whole collection from being read.
+        """
+        try:
+            return pa.Table.from_pandas(df, preserve_index=False)
+        except _NOT_ONE_TYPE:
+            df = df.copy()
+            for name in df.columns:
+                if df[name].dtype == object:
+                    df[name] = _as_one_type(df[name])
+            return pa.Table.from_pandas(df, preserve_index=False)
 
     def fetch_data_as_arrow(
         self,
@@ -238,7 +309,7 @@ class MongoDBDataLoader(ExternalDataLoader):
         df = self._process_documents(data_list)
         
         # Convert to Arrow
-        arrow_table = pa.Table.from_pandas(df, preserve_index=False)
+        arrow_table = self._to_arrow(df)
         
         logger.info(f"Fetched {arrow_table.num_rows} rows from MongoDB collection '{collection_name}'")
         
@@ -269,9 +340,7 @@ class MongoDBDataLoader(ExternalDataLoader):
                 "rows": [], "columns": [], "row_count": 0,
                 "exact": True, "compiled_note": None,
             }
-        arrow = pa.Table.from_pandas(
-            self._process_documents(docs), preserve_index=False,
-        )
+        arrow = self._to_arrow(self._process_documents(docs))
         return probe_utils.shape_probe_payload(arrow, out_limit, exact=True)
 
     # -- Aggregation-pipeline probe compiler -------------------------------
