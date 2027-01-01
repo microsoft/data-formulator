@@ -43,6 +43,24 @@ def test_native_text_reader_compatibility(tmp_path, extension, content, expected
         assert connection.sql("SELECT * FROM t").to_arrow_table().to_pylist() == expected
 
 
+@pytest.mark.parametrize("extension,first_rows,last_row,expected", [
+    ("csv", "value\n" + "1\n" * 21_000, "1.5\n", {"value": 1.5}),
+    ("csv", "value\n" + "1\n" * 21_000, "N/A\n", {"value": "N/A"}),
+    ("csv", "value\n" + "2024-01-31\n" * 21_000, "unknown\n", {"value": "unknown"}),
+    ("csv", "value\n" + "plain\n" * 21_000, "Caf\u00e9\n", {"value": "Caf\u00e9"}),
+    ("json", "[" + '{"value": 1},\n' * 21_000, '{"value": 1.5, "late": "x"}]', {"value": 1.5, "late": "x"}),
+    ("jsonl", '{"value": 1}\n' * 21_000, '{"value": 1.5, "late": "x"}\n', {"value": 1.5, "late": "x"}),
+])
+def test_types_fit_rows_after_the_sample(tmp_path, extension, first_rows, last_row, expected):
+    path = tmp_path / f"data.{extension}"
+    path.write_text(first_rows + last_row, encoding="cp1252")
+    with duckdb.connect() as connection:
+        probe_utils.register_file_scan(connection, str(path))
+        rows = connection.sql("SELECT * FROM t").to_arrow_table().to_pylist()
+    assert len(rows) == 21_001
+    assert rows[-1] == expected
+
+
 @pytest.mark.parametrize("content", ['[1, 2]', '[{"value": 1}, 2]', '{"value": invalid}'])
 def test_native_json_rejects_invalid_records(tmp_path, content):
     path = tmp_path / "invalid.json"

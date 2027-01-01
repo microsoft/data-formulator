@@ -336,12 +336,16 @@ def register_file_scan(connection, source: str, *, preview: bool = False):
 
     extension = source.lower().rsplit(".", 1)[-1]
     path = escape(source)
+    local_source = "://" not in source
+    # DuckDB takes the types of text files from their first 20,480 rows. Decimals that come later in an integer
+    # column are rounded, a later "N/A" fails, and a later JSON key is dropped. So look at all rows, except for a
+    # preview and for remote files, which would have to be downloaded twice.
+    all_rows = {"sample_size": -1} if local_source else {}
     if extension == "parquet":
         relation = connection.read_parquet(path, hive_partitioning=False)
     elif extension in ("csv", "tsv"):
         delimiter = "\t" if extension == "tsv" else ","
         encoding = "utf-8"
-        local_source = "://" not in source
         if local_source:
             with open(source, "rb") as source_file:
                 prefix = source_file.read(4)
@@ -351,7 +355,7 @@ def register_file_scan(connection, source: str, *, preview: bool = False):
             try:
                 relation = connection.read_csv(
                     path, header=True, sep=delimiter, hive_partitioning=False,
-                    **({"sample_size": 2048} if preview else {}),
+                    **({"sample_size": 2048} if preview else all_rows),
                 )
             except duckdb.InvalidInputException as error:
                 if not local_source or "not utf-8 encoded" not in str(error):
@@ -367,7 +371,7 @@ def register_file_scan(connection, source: str, *, preview: bool = False):
         relation = connection.read_json(
             path, format="newline_delimited" if extension == "jsonl" else "auto",
             records="true", hive_partitioning=False,
-            **({"sample_size": 256} if preview else {}),
+            **({"sample_size": 256} if preview else all_rows),
         )
     else:
         raise ValueError(f"Unsupported file type: {source}")
