@@ -788,6 +788,10 @@ class TestExtractJsonObjects:
         objs = _extract_json_objects(text)
         assert objs == ['{"tool": "visualize"}']
 
+    def test_single_quote_character_in_prose(self):
+        text = 'Bars for the 5" pipes: {"tool": "visualize"}'
+        assert _extract_json_objects(text) == ['{"tool": "visualize"}']
+
     def test_no_object_returns_empty(self):
         assert _extract_json_objects("just prose, no json") == []
 

@@ -191,7 +191,8 @@ def _extract_json_objects(text):
                 in_str = False
             continue
         if ch == '"':
-            in_str = True
+            # A quote in the prose around the objects may have no partner
+            in_str = depth > 0
         elif ch == "{":
             if depth == 0:
                 start = i

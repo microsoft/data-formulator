@@ -329,8 +329,17 @@ def extract_code_from_gpt_response(code_raw, language):
     return results
 
 
+# What matters when matching brackets: strings and comments, which may contain
+# brackets of their own, and the brackets themselves.
+_BRACKET_TOKEN = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|[{}\[\]]', re.DOTALL)
+_HALF_OPEN_INTERVAL = re.compile(r'\[[^\[\]{}()"]*\)')
+
+
 def find_matching_bracket(text, start_index, bracket_type='curly'):  
-    """Find the index of the matching closing bracket for JSON objects or arrays."""  
+    """Find the index of the matching closing bracket for JSON objects or arrays.
+
+    Brackets inside quoted strings and ``//`` comments don't count.
+    """
     if bracket_type == 'curly':  
         open_bracket, close_bracket = '{', '}'  
     elif bracket_type == 'square':  
@@ -338,19 +347,17 @@ def find_matching_bracket(text, start_index, bracket_type='curly'):
     else:  
         raise ValueError("Invalid bracket_type. Use 'curly' or 'square'.")  
   
-    stack = []  
-    for index in range(start_index, len(text)):  
-        char = text[index]  
-        if char == open_bracket:  
-            stack.append(char)  
-        elif char == close_bracket:  
-            if not stack:  
-                return -1  
-            stack.pop()  
-            if not stack:  
-                return index  
-    return -1  
-  
+    depth = 0
+    for token in _BRACKET_TOKEN.finditer(text, start_index):
+        if token.group() == open_bracket:
+            depth += 1
+        elif token.group() == close_bracket:
+            depth -= 1
+            if depth <= 0:
+                return token.start() if depth == 0 else -1
+    return -1
+
+
 def _strip_json_comments(s: str) -> str:
     """Remove single-line ``//`` comments from a JSON-like string.
 
@@ -431,6 +438,12 @@ def extract_json_objects(text):
             start_index = min(object_start, array_start)  
             bracket_type = 'square' if start_index == array_start else 'curly'  
           
+        # An interval in the prose, such as [0, 10), has no closing bracket
+        interval = _HALF_OPEN_INTERVAL.match(text, start_index)
+        if interval:
+            start_index = interval.end()
+            continue
+
         # Find the matching closing bracket  
         end_index = find_matching_bracket(text, start_index, bracket_type)  
         if end_index == -1:  
