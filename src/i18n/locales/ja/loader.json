@@ -69,6 +69,13 @@
     "ckan": {
       "authInstructions": "**例**\n\nurl: `https://data.boston.gov` · dataset: `cityscore`\n\n**ポータルの URL を確認する**\n\nCKAN は `https://data.gov.au/data`（オーストラリア）、`https://open.canada.ca/data`（カナダ）、`https://data.boston.gov`（ボストン）、`https://data.wprdc.org`（ピッツバーグ）、`https://data.stadt-zuerich.ch`（チューリッヒ）などのオープンデータポータルで使われています。ポータルのトップページのアドレスを使います。`/data` のようなパスの下で CKAN を提供しているポータルもあるので、そのパスは残してください。データセットのページを貼り付けた場合は、ポータルのアドレスまで自動で切り詰められます。\n\n**API トークン（任意）**\n\n公開済みのデータセットはトークンなしで読み込めます。トークンが必要なのは、非公開のデータセットや、データへのアクセスにログインが必要なポータルだけです。ポータルにサインインしてユーザーページを開き、**API Tokens** でトークンを作成して貼り付けます。トークンはそのポータルにだけ送られ、リソースのリンク先の他サイトには送られません。\n\n**カタログを絞り込む（任意）**\n\n大規模なポータルでは、最近更新された 2,000 件のデータセットが一覧に表示されます。それ以外は検索で見つけてください。組織の URL 名（`city-of-boston`）を入力するとその組織のデータセットだけが、データセットの URL 名を入力するとそのデータセットだけが表示されます。\n\n**データ**\n\n各データセットには、アプリが読み込めるリソースが表示されます。ポータルの DataStore にあるテーブルと、CSV、TSV、Excel、JSON、Parquet ファイルです。リソースは ID で指定され、ポータル上のリソース名がタイトルになります。列名は DataStore のフィールド名で、ラベルと注記は列の説明に表示されます。Excel ファイルは最初のシートを読み込みます。\n\n**制限**\n\nDataStore のテーブルでは、ポータルが SQL 検索を許可していれば、フィルター、グループ化、集計、並べ替え、行数の上限がポータル上で実行されるため、結果はテーブル全体を対象とします。それ以外のポータルでは等価条件での絞り込みだけをポータルで行い、残りは一致した最大 500,000 行に対してアプリ内で計算します。多くの DataStore テーブルはすべての列をテキストとして保存しています。合計と平均には数値の列が必要です。ファイルは接続ごとに一度だけダウンロードされ、1 ファイルあたり最大 512 MB です。"
     },
+    "world_bank": {
+      "countries": "世界銀行の国・地域コード",
+      "countries_hint": "複数のコードは半角カンマで区切ります。世界全体は WLD です。",
+      "start_year": "開始年（含む）",
+      "end_year": "終了年（含む）",
+      "authInstructions": "**入力例**\n\ncountries: `CHN,USA,IND` · start_year: `2000` · end_year: `2023`\n\n**対象範囲**\n\nAPI キーは不要です。世界銀行の英字 3 文字の国・地域コードを半角カンマで区切って 30 件まで入力できます。既定値は `CHN,USA,IND` です。世界全体には `WLD` を使います。\n\n1960 年から今年までの範囲で選択します。既定の期間は 2000 年から今年までで、開始年と終了年を含みます。\n\n**データ**\n\n[世界開発指標](https://databank.worldbank.org/source/world-development-indicators) の `world_development_indicators` テーブルには、国・地域（`country`、`country_code`）と年（`year`）ごとに 3 つの指標が入ります。欠損値は `null` のままです。\n\n- `gdp_usd` — [GDP（名目、当年の米ドル建て）](https://data.worldbank.org/indicator/NY.GDP.MKTP.CD)\n- `inflation_pct` — [消費者物価の年間変化率（%）](https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG)\n- `exports_pct_gdp` — [財・サービス輸出の対 GDP 比（%）](https://data.worldbank.org/indicator/NE.EXP.GNFS.ZS)\n\n**質問例**\n\n2000 年から 2023 年までの財・サービス輸出の対 GDP 比を、中国、米国、インドの国別に折れ線グラフで比較してください。"
+    },
     "athena": {
       "aws_profile": "default",
       "aws_access_key_id": "アクセスキー ID",
