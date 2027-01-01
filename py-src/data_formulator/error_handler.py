@@ -30,7 +30,8 @@ import flask
 from flask import g, jsonify, request
 
 from data_formulator.errors import AppError, ErrorCode
-from data_formulator.security.sanitize import classify_llm_error, llm_error_text, sanitize_error_message
+from data_formulator.security.sanitize import (
+    CONTEXT_TOO_LONG_PATTERN, classify_llm_error, llm_error_text, sanitize_error_message)
 
 logger = logging.getLogger(__name__)
 
@@ -61,11 +62,11 @@ _LLM_CODE_PATTERNS: list[tuple[str, str, bool]] = [
      ErrorCode.LLM_CONTENT_FILTERED, False),
     (r'response incomplete: \{"reason": "max_output_tokens"',
      ErrorCode.LLM_OUTPUT_LIMIT, False),
-    (r"401|unauthorized|invalid.{0,15}api.?key|invalid.{0,15}key|auth\w*.{0,10}fail",
+    (r"\b401\b|unauthorized|invalid.{0,15}api.?key|invalid.{0,15}key|auth\w*.{0,10}fail",
      ErrorCode.LLM_AUTH_FAILED, False),
-    (r"429|rate.?limit|too many requests|quota",
+    (r"\b429\b|rate.?limit|too many requests|quota",
      ErrorCode.LLM_RATE_LIMIT, True),
-    (r"context.{0,10}(length|window)|input tokens exceed|prompt is too long|too many tokens|max.{0,10}tokens|token limit|maximum context",
+    (CONTEXT_TOO_LONG_PATTERN,
      ErrorCode.LLM_CONTEXT_TOO_LONG, False),
     (r"model.{0,20}not.{0,5}found|model.{0,20}does not exist|no such model|decommissioned|deprecated model",
      ErrorCode.LLM_MODEL_NOT_FOUND, False),
@@ -75,7 +76,7 @@ _LLM_CODE_PATTERNS: list[tuple[str, str, bool]] = [
      ErrorCode.LLM_SERVICE_ERROR, True),
     (r"content.?filter|content.?policy|responsible.?ai|safety|flagged",
      ErrorCode.LLM_CONTENT_FILTERED, False),
-    (r"403|forbidden|access.?denied|not.?allowed|insufficient.{0,10}permission",
+    (r"\b403\b|forbidden|access.?denied|not.?allowed|insufficient.{0,10}permission",
      ErrorCode.ACCESS_DENIED, False),
 ]
 

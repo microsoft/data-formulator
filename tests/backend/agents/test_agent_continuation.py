@@ -753,9 +753,10 @@ def test_a_failed_action_is_shown_to_the_user_and_its_reason_returned_to_the_age
     assert "FAILED" in finished.value.value
 
 
-def _overflowing_client(overflows: int, summary: str = "The user compared regions; North leads.", prompt_tokens=None):
-    """A model that finds the first ``overflows`` requests too long, then answers "Done." (counting
-    ``prompt_tokens`` input tokens); ``summary`` is what it writes when asked to summarize."""
+def _overflowing_client(overflows: int, summary: str = "The user compared regions; North leads.", prompt_tokens=None,
+                        error: str = "Your input exceeds the context window of this model."):
+    """A model that finds the first ``overflows`` requests too long (saying ``error``), then answers "Done."
+    (counting ``prompt_tokens`` input tokens); ``summary`` is what it writes when asked to summarize."""
     from types import SimpleNamespace
 
     def chunk(content=None, finish_reason=None):
@@ -766,7 +767,7 @@ def _overflowing_client(overflows: int, summary: str = "The user compared region
     client.model = "m"
     client.reasoning_effort = None
     sent: list = []
-    replies = [RuntimeError("Your input exceeds the context window of this model.")] * overflows + [
+    replies = [RuntimeError(error)] * overflows + [
         iter([chunk("Done."), chunk(finish_reason="stop"),
               SimpleNamespace(choices=[], usage=SimpleNamespace(prompt_tokens=prompt_tokens))])]
 
@@ -817,6 +818,21 @@ def test_a_request_still_too_long_summarizes_then_drops_the_earlier_conversation
     final = sent[3]
     assert "question 3" not in json.dumps(final) and "North leads" not in json.dumps(final)
     assert "[SESSION INDEX]" in json.dumps(final) and final[-1]["content"].endswith("[USER QUESTION]\n\nnext")
+
+
+@pytest.mark.parametrize("error", [
+    "<400> InternalError.Algo.InvalidParameter: Range of input length should be [1, 129024]",
+    "Prompt exceeds max length",
+    "This model's maximum context length is 128000 tokens. However, your messages resulted in 140123 tokens.",
+])
+def test_a_request_is_made_smaller_however_the_provider_says_it_is_too_long(workspace, error) -> None:
+    _long_conversation(SessionHistory(workspace))
+    client, sent = _overflowing_client(1, error=error)
+    events = list(AnalystAgent(client=client, workspace=workspace).run(
+        [], "next", session_state=json.loads(json.dumps(STATE)), conversation_id="c"))
+
+    assert events[-1]["type"] == "completion" and events[-1]["content"]["summary"] == "Done."
+    assert "y" * 8_000 in json.dumps(sent[0]) and "y" * 8_000 not in json.dumps(sent[1])
 
 
 def test_a_response_ended_early_is_reported_for_the_reason_the_provider_gave() -> None:

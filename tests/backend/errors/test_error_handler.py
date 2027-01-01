@@ -92,6 +92,57 @@ class TestClassifyAndWrapLlmError:
         result = self.classify(exc)
         assert result.code == ErrorCode.LLM_CONTEXT_TOO_LONG
 
+    @pytest.mark.parametrize("text", [
+        # Gemini
+        "Unable to submit request because the input token count is 131335 but model only supports up to 131072.",
+        "The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).",
+        # Qwen (DashScope)
+        "<400> InternalError.Algo.InvalidParameter: Range of input length should be [1, 129024]",
+        # GLM (Z.ai, BigModel), code 1261
+        "Prompt exceeds max length",
+        "Prompt too long",
+        # GitHub Copilot
+        "prompt token count of 131835 exceeds the limit of 128000",
+        # llama.cpp
+        "request (518 tokens) exceeds the available context size (512 tokens), try increasing it",
+        # Bedrock
+        "Input is too long for requested model",
+        # xAI
+        "This model's maximum prompt length is 131072 but the request contains 540312 tokens.",
+    ])
+    def test_context_too_long_in_each_providers_words(self, text) -> None:
+        result = self.classify(Exception(text))
+        assert result.code == ErrorCode.LLM_CONTEXT_TOO_LONG
+        assert result.message.startswith("Input too long")
+
+    @pytest.mark.parametrize("text", [
+        "This model's maximum context length is 128000 tokens. However, your messages resulted in 140123 tokens.",
+        "prompt is too long: 214013 tokens > 200000 maximum",
+        "This model's maximum context length is 131072 tokens. However, you requested 142957 tokens.",
+    ])
+    def test_a_token_count_is_not_read_as_a_status_code(self, text) -> None:
+        """140123 and 214013 contain 401; 142957 contains 429."""
+        result = self.classify(Exception(text))
+        assert result.code == ErrorCode.LLM_CONTEXT_TOO_LONG
+        assert result.message.startswith("Input too long")
+
+    @pytest.mark.parametrize("text", [
+        "The model stopped after 540312 tokens",
+        "The model stopped after 140012 tokens",
+    ])
+    def test_a_token_count_is_not_read_as_access_denied_or_a_bad_request(self, text) -> None:
+        """540312 contains 403; 140012 contains 400."""
+        result = self.classify(Exception(text))
+        assert result.code == ErrorCode.LLM_UNKNOWN_ERROR
+        assert result.message == "Model request failed"
+
+    @pytest.mark.parametrize("text", [
+        "<400> InternalError.Algo.InvalidParameter: Range of top_p should be (0.0, 1.0]",
+        "Range of n should be [1, 4]",
+    ])
+    def test_other_parameter_errors_are_not_too_long(self, text) -> None:
+        assert self.classify(Exception(text)).code == ErrorCode.LLM_UNKNOWN_ERROR
+
     def test_model_not_found(self) -> None:
         exc = Exception("The model 'gpt-99' does not exist")
         result = self.classify(exc)
