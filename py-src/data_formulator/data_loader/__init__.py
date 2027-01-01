@@ -75,6 +75,7 @@ _LOADER_SPECS: list[tuple[str, str, str, str]] = [
     ("superset",   "data_formulator.data_loader.superset_data_loader",   "SupersetLoader",       "requests"),
     ("local_folder", "data_formulator.data_loader.local_folder_data_loader", "LocalFolderDataLoader", "pyarrow"),
     ("sample_datasets", "data_formulator.data_loader.sample_datasets_loader", "SampleDatasetsLoader", "requests"),
+    ("open_meteo", "data_formulator.data_loader.open_meteo_data_loader", "OpenMeteoDataLoader", "requests"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -88,6 +89,13 @@ PLUGIN_ERRORS: list[dict] = []         # rejected plugin attempts (override / du
 _BUILTIN_KEYS: frozenset[str] = frozenset(spec[0] for spec in _LOADER_SPECS)
 
 _BUILTIN_CATALOG_POLICIES: dict[str, CatalogCachePolicy] = {
+    "open_meteo": CatalogCachePolicy(
+        listing_ttl_seconds=86_400,
+        metadata_ttl_seconds=86_400,
+        refresh_cost="free",
+        automatic_refresh="while_connected",
+        automatic_refresh_kind="full",
+    ),
     "sample_datasets": CatalogCachePolicy(
         listing_ttl_seconds=86_400,
         metadata_ttl_seconds=86_400,
