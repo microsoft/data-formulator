@@ -435,10 +435,11 @@ def _build_parquet_sample_sql(
     base = f"(SELECT ROW_NUMBER() OVER () AS \"#rowId\", t.* FROM {{parquet}} AS t{where_clause}) AS t"
     if method == "random":
         order_by = " ORDER BY RANDOM()"
-    elif method == "head" and valid_order:
-        order_by = " ORDER BY " + ", ".join(f"t.{_quote_duckdb(c)} ASC" for c in valid_order)
-    elif method == "bottom" and valid_order:
-        order_by = " ORDER BY " + ", ".join(f"t.{_quote_duckdb(c)} DESC" for c in valid_order)
+    elif method in ("head", "bottom") and valid_order:
+        direction = "ASC" if method == "head" else "DESC"
+        # Rows with equal values need a fixed order, or paging repeats some of them and skips others.
+        keys = [f"{_quote_duckdb(c)} {direction}" for c in valid_order] + ['"#rowId"']
+        order_by = " ORDER BY " + ", ".join(f"t.{key}" for key in keys)
     else:
         order_by = ""
     offset_clause = f" OFFSET {offset}" if offset > 0 else ""

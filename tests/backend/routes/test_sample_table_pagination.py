@@ -145,6 +145,18 @@ class TestSampleTablePagination:
             offset += len(rows)
         assert all_values == list(range(50))
 
+    @pytest.mark.parametrize("method", ["head", "bottom"])
+    def test_pages_cover_all_rows_when_the_sorted_column_repeats(self, client, tmp_workspace, method):
+        groups = [i % 3 for i in range(3000)]
+        tmp_workspace.write_parquet(pd.DataFrame({"id": range(3000), "group": groups}), "repeats")
+        ids = []
+        for offset in range(0, 3000, 500):
+            with patch("data_formulator.routes.tables._LARGE_TABLE_THRESHOLD", 0):
+                result = _sample(client, "repeats", size=500, offset=offset, method=method, order_by_fields=["group"])
+            ids.extend(row["id"] for row in result["rows"])
+        # Rows with the same group keep the order they have in the table.
+        assert ids == sorted(range(3000), key=lambda i: groups[i], reverse=method == "bottom")
+
 
 class TestSampleTableAggregateOrdering:
     """Aggregated rows can be ordered by aggregate outputs (top-N queries)."""
