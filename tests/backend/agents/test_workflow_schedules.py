@@ -51,6 +51,15 @@ def test_window_starts_on_selected_days_and_includes_its_end():
     assert next_occurrence(config, friday + timedelta(minutes=90)) == "2026-10-05T13:15:00+00:00"
 
 
+def test_window_has_no_runs_before_its_start():
+    config = {"every": 20, "unit": "minutes", "start_time": "09:30", "end_time": "10:30", "timezone": "UTC", "model_id": "m"}
+    runs, after = [], datetime(2026, 9, 30, tzinfo=timezone.utc)
+    for _ in range(5):
+        runs.append(next_occurrence(config, after)[:16])
+        after = datetime.fromisoformat(runs[-1] + "+00:00")
+    assert runs == ["2026-09-30T09:30", "2026-09-30T09:50", "2026-09-30T10:10", "2026-09-30T10:30", "2026-10-01T09:30"]
+
+
 def test_monthly_skips_missing_dates():
     config = {"day_of_month": 31, "time": "09:00", "timezone": "America/New_York", "model_id": "m"}
     assert next_occurrence(config, NOW) == "2026-10-31T13:00:00+00:00"
