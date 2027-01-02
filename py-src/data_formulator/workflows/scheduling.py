@@ -55,7 +55,8 @@ def schedule_trigger(config: dict) -> BaseTrigger:
     hours_by_minutes: dict[tuple[int, ...], list[int]] = {}
     for hour in range(start // 60, end // 60 + 1):
         base = hour * 60
-        minutes = tuple(range((start - base) % step, min(60, end - base + 1), step))
+        first = max(start - base, (start - base) % step)
+        minutes = tuple(range(first, min(60, end - base + 1), step))
         if minutes:
             hours_by_minutes.setdefault(minutes, []).append(hour)
     triggers = [CronTrigger(hour=",".join(map(str, hours)), minute=",".join(map(str, minutes)),
